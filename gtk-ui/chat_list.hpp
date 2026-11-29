@@ -24,8 +24,9 @@ class ChatList final {
   void startSearch(const std::string &query = {});
   void openRow(int index);
 
-  void debugMenu(int index);
+  void debugMenu(int index, bool touch = false);
   void debugAction(int index, const std::string &action);
+  void debugSwipe(int index, double dx, double dy);
   // "Delete chat" / "Leave group" with the question, as the row's menu asks it (from the chat's card).
   void askToDelete(Td::ChatId id) { confirmDelete(id); }
   void debugScroll(const std::string &where);
@@ -54,6 +55,7 @@ class ChatList final {
     GtkWidget *preview = nullptr;
     GtkWidget *pinned = nullptr;
     GtkWidget *badge = nullptr;
+    GtkGesture *swipe = nullptr;
     std::string previewMarkup;
   };
 
@@ -81,10 +83,13 @@ class ChatList final {
   void activate(const Entry &entry);
   void loadMoreIfNear();
 
-  void showContextMenu(Td::ChatId id, GtkWidget *parent, double x, double y);
+  void showContextMenu(Td::ChatId id, GtkWidget *parent, double x, double y, bool touch = false);
+  void closeTouchMenu();
+  [[nodiscard]] const char *swipeAction(Td::ChatId id, int direction) const;
   void rowAction(Td::ChatId id, const std::string &action);
   void send(Td::FunctionPtr function);
   void toggleArchived(Td::ChatId id);
+  void archiveChat(Td::ChatId id, bool archive, bool undo);
   void confirmDelete(Td::ChatId id);
   void deleteChat(Td::ChatId id, bool revoke);
   void openSavedMessages();
@@ -107,6 +112,7 @@ class ChatList final {
   GtkWidget *_searchBar = nullptr;
   GtkWidget *_searchEntry = nullptr;
   GtkWidget *_stack = nullptr;
+  AdwDialog *_touchMenu = nullptr;
 
   std::vector<Entry> _shown;  // What the model holds, in its order.
   std::unordered_map<Td::ChatId, Row *> _bound;  // Rows on the screen, the only ones worth updating.

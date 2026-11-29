@@ -1,5 +1,6 @@
 #include "main_window.hpp"
 
+#include "accounts.hpp"
 #include "scroll_helpers.hpp"
 #include "calls.hpp"
 
@@ -89,18 +90,22 @@ void MainWindow::buildWindow() {
   _callBar = adw_banner_new("");
   g_object_add_weak_pointer(G_OBJECT(_callBar), reinterpret_cast<gpointer *>(&_callBar));
   adw_banner_set_use_markup(ADW_BANNER(_callBar), FALSE);
-  Connect<void(AdwBanner *)>(_callBar, "button-clicked", [this](AdwBanner *) { if (_call) _call->present(); });
+  Connect<void(AdwBanner *)>(_callBar, "button-clicked", [this](AdwBanner *) {
+    if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->present();
+  });
   gtk_box_append(GTK_BOX(pages), _callBar);
   gtk_widget_set_vexpand(GTK_WIDGET(_stack), TRUE);
   gtk_box_append(GTK_BOX(pages), GTK_WIDGET(_stack));
-  adw_toast_overlay_set_child(_toasts, pages);
+  _surface = GTK_STACK(gtk_stack_new());
+  gtk_stack_add_named(_surface, pages, "main");
+  adw_toast_overlay_set_child(_toasts, GTK_WIDGET(_surface));
   adw_application_window_set_content(ADW_APPLICATION_WINDOW(_window), GTK_WIDGET(_toasts));
   gtk_stack_add_named(_stack, MakeLoadingPage(), "loading");
   buildChats();
 
   // Section calls: closing the chat window must leave an ongoing call alive.
   Connect<gboolean(GtkWindow *)>(_window, "close-request", [this](GtkWindow *) -> gboolean {
-    if (!_call || !_call->active() || Settings().background) return FALSE;
+    if (!_accounts || !_accounts->activeCall() || Settings().background) return FALSE;
     gtk_widget_set_visible(_window, FALSE);
     return TRUE;
   });
@@ -122,7 +127,7 @@ void MainWindow::buildWindow() {
     g_idle_add_once(+[](gpointer data) { static_cast<MainWindow *>(data)->closeToBackground(); }, this);
     return TRUE;
   });
-  if (_call) _call->setParentWindow(GTK_WINDOW(_window));
+  if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->setParentWindow(GTK_WINDOW(_window));
   setCallStatus(_callStatus);
   _memoryGuard->setForeground(true);
 }
@@ -185,17 +190,11 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::clearChats() {
-  _call = nullptr;
-  setCallStatus({});
   clearViews();
   _forwardDrafts.clear();
-  _notifier = nullptr;
-  _network = nullptr;
-  _unreadLifetime.reset();
-  _unreadUnmuted = 0;
-  updateTray();
   _authorized = false;
   _saved = std::nullopt;
+  _notificationChat = std::nullopt;
   _player = nullptr;
   _recorder = nullptr;
   _store = nullptr;
@@ -246,9 +245,15 @@ void MainWindow::present() {
   gtk_window_present(GTK_WINDOW(_window));
 }
 
-void MainWindow::showToast(const std::string &text) {
+void MainWindow::showToast(const std::string &text, const std::string &button, std::function<void()> clicked) {
   if (g_getenv("CONTRAIL_DEBUG")) g_message("toast: %s", text.c_str());
-  if (_toasts) adw_toast_overlay_add_toast(_toasts, adw_toast_new(text.c_str()));
+  if (!_toasts) return;
+  auto *toast = adw_toast_new(text.c_str());
+  if (clicked) {
+    adw_toast_set_button_label(toast, button.c_str());
+    Connect<void(AdwToast *)>(toast, "button-clicked", [clicked = std::move(clicked)](AdwToast *) { clicked(); });
+  }
+  adw_toast_overlay_add_toast(_toasts, toast);
 }
 
 void MainWindow::searchChats(const std::string &query) {
@@ -260,42 +265,74 @@ void MainWindow::searchChats(const std::string &query) {
 }
 
 void MainWindow::detach() {
-  Live().setStore(nullptr);
+  if (_stringsTimeout) g_source_remove(std::exchange(_stringsTimeout, 0));
+  if (_window) {
+    auto *dialogs = adw_application_window_get_dialogs(ADW_APPLICATION_WINDOW(_window));
+    for (auto index = g_list_model_get_n_items(dialogs); index > 0; --index) {
+      if (auto *dialog = static_cast<AdwDialog *>(g_list_model_get_item(dialogs, index - 1))) {
+        adw_dialog_force_close(dialog);
+        g_object_unref(dialog);
+      }
+    }
+    g_object_unref(dialogs);
+  }
+  if (_login && _stack) gtk_stack_remove(_stack, _login->widget());
+  _login = nullptr;
   clearChats();
+  ReleaseAvatars();
   _sessionLifetime.reset();
   _session = nullptr;
+  _store = nullptr;
+  _account = nullptr;
 }
 
-void MainWindow::attach(Td::Session &session, const std::string &language) {
-  clearChats();
-  _session = &session;
-  _sessionLifetime.reset();
-  // From the first update on: TDLib sends what it knows about chats only once.
-  Live().setStore(nullptr);
-  _store = std::make_unique<Td::Store>(session.client(), [this](const api::message &message) {
-    return Td::MessagePreview(message, *_store);
-  });
-  _call = std::make_unique<CallView>(*this, *_store);
+void MainWindow::attach(Account &account, const std::string &language) {
+  detach();
+  _account = &account;
+  _session = &account.session();
+  _store = &account.store();
   // The card of a person calls too, as in 0.3.1.
   SetProfileCallHandler([this](Td::UserId user, bool video) { startCall(user, video); });
-  // Live locations go on in the background, with or without a window on the screen.
-  Live().setStore(_store.get());
-  _network = std::make_unique<NetworkWatch>(session.client());
-  // The tray icon's badge: chats with unread messages that aren't muted, as Telegram Desktop counts them.
-  session.client().subscribe([this](api::Update &update) {
-    if (update.get_id() != api::updateUnreadChatCount::ID) return;
-    auto &data = static_cast<api::updateUnreadChatCount &>(update);
-    if (!data.chat_list_ || data.chat_list_->get_id() != api::chatListMain::ID) return;
-    _unreadUnmuted = data.unread_unmuted_count_;
-    updateTray();
-  }, _unreadLifetime);
   _language = language;
   _stringsAsked = false;
   _stringsReady = false;
   _loginShown = false;
   _login = nullptr;
-  gtk_stack_set_visible_child_name(_stack, "loading");
-  session.setAuthorizationHandler([this](api::AuthorizationState &state) { authorization(state); });
+  if (_stack) gtk_stack_set_visible_child_name(_stack, "loading");
+  // An account that has been running: its state won't come by itself.
+  if (account.state()) {
+    _session->client().send(api::make_object<api::getAuthorizationState>(),
+                            [this](Td::ObjectPtr object) {
+                              if (object && object->get_id() != api::error::ID) {
+                                authorization(static_cast<api::AuthorizationState &>(*object));
+                              }
+                            },
+                            _sessionLifetime);
+  }
+}
+
+void MainWindow::showAccount(int slot) {
+  if (_accounts) _accounts->switchTo(slot);
+}
+
+void MainWindow::openAccountChat(int slot, Td::ChatId chat, std::int32_t topic, std::int64_t message) {
+  if (!_accounts || !_accounts->bySlot(slot)) return;
+  _accounts->switchTo(slot);
+  if (!_chatList || !_authorized) {
+    _notificationChat = SavedChat{chat, topic, message};
+  } else if (topic) {
+    openTopic(chat, topic, message);
+  } else {
+    openChat(chat, message);
+  }
+}
+
+Notifier *MainWindow::notifier() const {
+  return _account ? _account->notifier() : nullptr;
+}
+
+NetworkWatch *MainWindow::networkWatch() const {
+  return _account ? _account->networkWatch() : nullptr;
 }
 
 void MainWindow::stringsReady() {
@@ -330,8 +367,6 @@ void MainWindow::authorization(api::AuthorizationState &state) {
   }
   if (!_stringsReady) return;
   _authorized = state.get_id() == api::authorizationStateReady::ID;
-  if (_authorized && !_notifier) _notifier = std::make_unique<Notifier>(*_store, *this);
-  if (!_authorized) _notifier = nullptr;
   // Started again in the background: the chat the window comes back to is known before the chats are loaded.
   if (_authorized && !_window && _saved && _saved->chat && !_store->chat(_saved->chat)) {
     _session->client().send(api::make_object<api::getChat>(_saved->chat));
@@ -371,6 +406,8 @@ void MainWindow::authorization(api::AuthorizationState &state) {
 void MainWindow::showLogin(api::AuthorizationState &state) {
   if (!_login) {
     _login = std::make_unique<LoginView>(*_session);
+    // Another account added: the sign-in can be given up for the one before.
+    if (_accounts && _accounts->canCancelLogin()) _login->setCancel([this] { _accounts->cancelLogin(); });
     if (auto *old = gtk_stack_get_child_by_name(_stack, "login")) gtk_stack_remove(_stack, old);
     gtk_stack_add_named(_stack, _login->widget(), "login");
   }
@@ -398,6 +435,9 @@ void MainWindow::showChats() {
     warnAboutConfirmation();
   }
   if (!_pendingLink.empty()) openLinkWhenReady(std::exchange(_pendingLink, std::string()));
+  if (const auto chat = std::exchange(_notificationChat, std::nullopt)) {
+    openAccountChat(_accounts->activeSlot(), chat->chat, chat->topic, chat->message);
+  }
 }
 
 void MainWindow::setCurrent(Td::ChatId chat, std::int32_t topic) {
@@ -603,6 +643,22 @@ void MainWindow::debugOpenChat(int index) {
   if (_chatList) _chatList->openRow(index);
 }
 
+void MainWindow::showMediaPage(GtkWidget *page) {
+  if (!_window) return;
+  gtk_stack_add_child(_surface, page);
+  gtk_stack_set_visible_child(_surface, page);
+  _wasFullscreen = gtk_window_is_fullscreen(GTK_WINDOW(_window));
+  if (!_wasFullscreen) gtk_window_fullscreen(GTK_WINDOW(_window));
+  gtk_widget_grab_focus(page);
+}
+
+void MainWindow::hideMediaPage(GtkWidget *page) {
+  if (!_window || gtk_widget_get_parent(page) != GTK_WIDGET(_surface)) return;
+  gtk_stack_set_visible_child_name(_surface, "main");
+  if (!_wasFullscreen) gtk_window_unfullscreen(GTK_WINDOW(_window));
+  gtk_stack_remove(_surface, page);
+}
+
 void MainWindow::debugOpenTopic(int index) {
   if (_topics) _topics->openRow(index);
 }
@@ -713,7 +769,7 @@ void MainWindow::backgroundChanged() {
 }
 
 void MainWindow::updateTray() {
-  if (_tray) _tray->setUnread(_unreadUnmuted);
+  if (_tray) _tray->setUnread(_accounts ? _accounts->unreadTotal() : 0);
 }
 
 void MainWindow::closeToBackground() {
@@ -733,7 +789,7 @@ void MainWindow::releaseWindow() {
     _saved->y = place.y;
   }
   clearViews();
-  if (_call) _call->setParentWindow(nullptr);
+  if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->setParentWindow(nullptr);
   if (_callBar) g_object_remove_weak_pointer(G_OBJECT(_callBar), reinterpret_cast<gpointer *>(&_callBar));
   _callBar = nullptr;
   if (_sidebarNav) g_object_remove_weak_pointer(G_OBJECT(_sidebarNav), reinterpret_cast<gpointer *>(&_sidebarNav));
@@ -744,6 +800,7 @@ void MainWindow::releaseWindow() {
   _toasts = nullptr;
   _callBar = nullptr;
   _stack = nullptr;
+  _surface = nullptr;
   _split = nullptr;
   _contentPage = nullptr;
   g_object_unref(std::exchange(_placeholder, nullptr));
@@ -777,15 +834,14 @@ const char *MainWindow::restartBlocker() const {
   if (!Settings().background) return "foreground";
   if (!SurfacesUsed()) return "no-gpu";
   if (!_authorized || !_store) return "signing-in";
-  if (_call && _call->active()) return "call";
+  if (_accounts && _accounts->activeCall()) return "call";
   if (_recorder && _recorder->active()) return "recording";
   if (_player) {
     const auto status = _player->state().status;
     if (status == AudioPlayer::Status::Playing || status == AudioPlayer::Status::Loading) return "playing";
   }
-  if (_store->transferring()) return "files";
-  if (_notifier && _notifier->busy()) return "notifying";
-  return nullptr;
+  // Every account's files and notifications, not only the shown one's.
+  return _accounts ? _accounts->restartBlocker() : nullptr;
 }
 
 void MainWindow::restartIfIdle() {
@@ -796,7 +852,7 @@ void MainWindow::restartIfIdle() {
       chat = std::to_string(_saved->chat) + ' ' + std::to_string(_saved->topic) + ' ' + std::to_string(_saved->message)
           + ' ' + std::to_string(_saved->y);
     }
-    RestartWithoutWindow(chat, _notifier ? _notifier->handOver() : std::string());
+    RestartWithoutWindow(chat, _accounts ? _accounts->handOverNotifications() : std::string());
     return;
   }
   const auto blocking = std::string(blocker);
@@ -863,7 +919,10 @@ void MainWindow::openLinkWhenReady(const std::string &link) {
 
 // Section calls: shared window hooks kept together for the TDLib migration.
 namespace Contrail {
-void MainWindow::startCall(Td::UserId user, bool video) { if (_call) _call->start(user, video); }
+void MainWindow::startCall(Td::UserId user, bool video) {
+  if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->present();
+  else if (_account) _account->callView().start(user, video);
+}
 void MainWindow::setCallStatus(const std::string &text) {
   _callStatus = text;
   if (!_callBar) return;
@@ -872,6 +931,7 @@ void MainWindow::setCallStatus(const std::string &text) {
   adw_banner_set_revealed(ADW_BANNER(_callBar), !text.empty());
 }
 void MainWindow::debugCall(const std::string &action, const std::string &argument) {
-  if (_call) _call->debug(action, argument);
+  if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->debug(action, argument);
+  else if (_account) _account->callView().debug(action, argument);
 }
 } // namespace Contrail

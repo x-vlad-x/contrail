@@ -43,7 +43,7 @@ api::object_ptr<api::callProtocol> CallBackend::protocol() const {
 }
 
 void CallBackend::start(std::int64_t user, bool video) {
-  if (active() || !user) return;
+  if (active() || !user || (_canStart && !_canStart())) return;
   if (Calls::Versions().empty() && !g_getenv("CONTRAIL_SCENARIO")) {
     fail("This build has no call media support.");
     return;
@@ -154,7 +154,8 @@ void CallBackend::updated(api::Update &update) {
 void CallBackend::call(const api::call &source) {
   const auto state = source.state_->get_id();
   if (source.id_ != _call.id) {
-    if (active() && !(_creating && !_call.id && source.is_outgoing_ && source.user_id_ == _call.user)) {
+    const auto own = _creating && !_call.id && source.is_outgoing_ && source.user_id_ == _call.user;
+    if ((active() && !own) || (_canStart && !_canStart())) {
       if (!source.is_outgoing_ && state == api::callStatePending::ID) {
         _client.send(api::make_object<api::discardCall>(source.id_, false, std::string(), 0, false, 0));
       }

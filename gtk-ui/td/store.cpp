@@ -144,6 +144,29 @@ void SetGroupStatus(Group &group, const api::ChatMemberStatus *status, bool chan
   }
 }
 
+// A bot's commands as the interface keeps them: the ones for everybody only (ephemeral ones are a bot's own
+// business), without the slash.
+std::vector<BotCommand> Commands(const std::vector<api::object_ptr<api::botCommand>> &commands) {
+  auto result = std::vector<BotCommand>();
+  for (const auto &command : commands) {
+    if (!command || command->command_.empty() || command->is_ephemeral_) continue;
+    auto name = command->command_;
+    if (name.front() == '/') name.erase(0, 1);
+    result.push_back({std::move(name), command->description_});
+  }
+  return result;
+}
+
+std::vector<GroupBot> GroupBots(const std::vector<api::object_ptr<api::botCommands>> &bots) {
+  auto result = std::vector<GroupBot>();
+  for (const auto &bot : bots) {
+    if (!bot) continue;
+    auto commands = Commands(bot->commands_);
+    if (!commands.empty()) result.push_back({bot->bot_user_id_, std::move(commands)});
+  }
+  return result;
+}
+
 std::string DraftText(const api::object_ptr<api::draftMessage> &draft) {
   if (!draft || !draft->content_) return {};
   if (draft->content_->get_id() != api::draftMessageContentText::ID) return {};
@@ -214,6 +237,42 @@ void Store::setSupergroupFullInfo(std::int64_t supergroup, const api::supergroup
   known.slowModeDelay = info.slow_mode_delay_;
   const auto left = info.slow_mode_delay_expires_in_;
   known.slowModeUntil = left > 0 ? g_get_monotonic_time() + std::int64_t(left * 1e6) : 0;
+  known.bots = GroupBots(info.bot_commands_);
+  groupChanged(supergroup, true);
+}
+
+void Store::setBasicGroupFullInfo(std::int64_t group, const api::basicGroupFullInfo &info) {
+  _basicGroups[group].bots = GroupBots(info.bot_commands_);
+  groupChanged(group, false);
+}
+
+const BotInfo *Store::botInfo(UserId bot) const {
+  const auto it = _bots.find(bot);
+  return it == _bots.end() ? nullptr : &it->second;
+}
+
+void Store::loadBotInfo(UserId bot) {
+  if (_bots.contains(bot) || !_botsAsked.insert(bot).second) return;
+  _client.request<api::userFullInfo>(
+      api::make_object<api::getUserFullInfo>(bot), _lifetime,
+      [this, bot](api::userFullInfo &full) { setBotInfo(bot, full); },
+      // Asked again with the next chat opened.
+      [this, bot](api::error &) { _botsAsked.erase(bot); });
+}
+
+void Store::setBotInfo(UserId bot, const api::userFullInfo &full) {
+  auto &info = _bots[bot];
+  info = BotInfo();
+  info.blocked = full.block_list_ && full.block_list_->get_id() == api::blockListMain::ID;
+  if (const auto details = full.bot_info_.get()) {
+    info.commands = Commands(details->commands_);
+    if (details->menu_button_ && !details->menu_button_->url_.empty()) {
+      info.menuText = details->menu_button_->text_;
+      info.menuUrl = details->menu_button_->url_;
+    }
+    info.description = details->description_.empty() ? details->short_description_ : details->description_;
+  }
+  notify(_userHandlers, bot);
 }
 
 bool Store::slowModeApplies(const Chat &chat) const {
@@ -290,12 +349,13 @@ bool Store::transferring() const {
   return std::ranges::any_of(_files, [](const auto &entry) { return entry.second.downloading || entry.second.uploading; });
 }
 
-void Store::download(FileId id, int priority) {
+void Store::download(FileId id, int priority, Failed failed) {
   if (const auto known = file(id); known && known->complete) return;
   // A file already on disk gets no update: the answer is all there is.
   _client.send(api::make_object<api::downloadFile>(id, priority, 0, 0, false),
-               [this](ObjectPtr object) {
+               [this, failed = std::move(failed)](ObjectPtr object) {
                  if (const auto file = As<api::file>(object.get())) addFile(*file);
+                 else if (failed && object && object->get_id() == api::error::ID) failed(static_cast<api::error &>(*object));
                },
                _lifetime);
 }
@@ -483,6 +543,7 @@ void Store::addChat(api::chat &source) {
   chat.canSendBasic = !source.permissions_ || source.permissions_->can_send_basic_messages_;
   chat.canPinAll = source.permissions_ && source.permissions_->can_pin_messages_;
   chat.canSendFilesAll = !source.permissions_ || CanSendFiles(source.permissions_.get());
+  chat.replyMarkupMessage = source.reply_markup_message_id_;
   if (const auto type = source.type_.get()) {
     switch (type->get_id()) {
       case api::chatTypePrivate::ID:
@@ -678,6 +739,26 @@ void Store::updated(api::Update &update) {
       known.members = group.member_count_;
       SetGroupStatus(known, group.status_.get(), false);
       groupChanged(group.id_, false);
+      break;
+    }
+    case api::updateBasicGroupFullInfo::ID: {
+      auto &data = static_cast<api::updateBasicGroupFullInfo &>(update);
+      if (data.basic_group_full_info_) setBasicGroupFullInfo(data.basic_group_id_, *data.basic_group_full_info_);
+      break;
+    }
+    case api::updateUserFullInfo::ID: {
+      // Only of the bots asked about: the full info of everybody else is the profile card's business.
+      auto &data = static_cast<api::updateUserFullInfo &>(update);
+      if (data.user_full_info_ && (_bots.contains(data.user_id_) || _botsAsked.contains(data.user_id_))) {
+        setBotInfo(data.user_id_, *data.user_full_info_);
+      }
+      break;
+    }
+    case api::updateChatReplyMarkup::ID: {
+      auto &data = static_cast<api::updateChatReplyMarkup &>(update);
+      withChat(data.chat_id_, [&](Chat &chat) {
+        chat.replyMarkupMessage = data.reply_markup_message_ ? data.reply_markup_message_->id_ : 0;
+      });
       break;
     }
     case api::updateChatPermissions::ID: {

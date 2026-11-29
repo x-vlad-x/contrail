@@ -61,6 +61,10 @@ std::string DataDirectory() {
   return result;
 }
 
+std::string AccountDirectory(int slot) {
+  return slot <= 1 ? DataDirectory() : DataDirectory() + "-" + std::to_string(slot);
+}
+
 void SetUpLog(const std::string &directory) {
   // TDLib says why it lost a session only from level 2, and wipes its database then: the log lives beside it.
   auto *parent = g_path_get_dirname(directory.c_str());
@@ -79,6 +83,11 @@ Session::Session(std::unique_ptr<Transport> transport, SessionConfig config)
 void Session::logOut() {
   _loggingOutByUser = true;
   _client.send(api::make_object<api::logOut>());
+}
+
+void Session::destroy() {
+  _loggingOutByUser = true;
+  _client.send(api::make_object<api::destroy>());
 }
 
 void Session::setOnline(bool online) {

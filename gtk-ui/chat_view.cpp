@@ -1,5 +1,8 @@
 #include "chat_view.hpp"
 
+#include "accounts.hpp"
+#include "touch_actions.hpp"
+#include "bot_panel.hpp"
 #include "chat_live_locations.hpp"
 #include "forward.hpp"
 #include "live_location.hpp"
@@ -466,34 +469,14 @@ void DescribeMenu(GMenuModel *model, std::string &out) {
 
 // Saves waiting for their downloads. They outlive the chat that asked, as in 0.3.1: the download goes on and the
 // file is saved when it ends, wherever the window is.
-struct PendingSave {
-  std::string name;  // Empty: the downloaded file's.
-  bool photo = false;
-};
-struct PendingSaves {
-  Td::Lifetime lifetime;
-  std::unordered_map<Td::FileId, PendingSave> files;
-};
-PendingSaves &Saves() {
-  static auto saves = PendingSaves();
-  return saves;
-}
-
 void SaveWhenLoaded(Td::Store &store, Td::FileId file, std::string name, bool photo) {
-  auto &saves = Saves();
-  if (saves.files.empty()) {
-    // The first one since the last ended: the session's store is the one to listen to.
-    saves.lifetime.reset();
-    store.onFile([](const Td::File &file) {
-      auto &saves = Saves();
-      const auto i = saves.files.find(file.id);
-      if (i == saves.files.end() || !file.complete) return;
-      const auto save = std::move(i->second);
-      saves.files.erase(i);
-      CopySaved(file.path, save.name, save.photo);
-    }, saves.lifetime);
-  }
-  saves.files[file] = {std::move(name), photo};
+  const auto lifetime = std::make_shared<Td::Lifetime>();
+  store.onFile([file, name = std::move(name), photo, lifetime](const Td::File &changed) {
+    if (changed.id != file || !changed.complete) return;
+    // Expire this handler once saved. File ids belong to this account's store.
+    lifetime->reset();
+    CopySaved(changed.path, name, photo);
+  }, *lifetime);
 }
 
 }  // namespace
@@ -602,11 +585,17 @@ void ChatView::start() {
 }
 
 ChatView::~ChatView() {
+  ClosePhotoViewer(*this);
+  auto *controller = GTK_EVENT_CONTROLLER(_replySwipe);
+  if (controller) {
+    if (auto *widget = gtk_event_controller_get_widget(controller)) gtk_widget_remove_controller(widget, controller);
+  }
   // Files prepared for this chat never go to another one.
   _pasteReader = nullptr;
   if (const auto attach = _attach.lock()) attach->close();
   // A menu open on a message goes before the rows do (GTK warns of a row finalized with it).
   dropMessageMenu(nullptr);
+  _botPanel = nullptr;
   if (_pinnedDialog) adw_dialog_force_close(ADW_DIALOG(_pinnedDialog));
   for (auto *dialog : std::exchange(_dialogs, {})) adw_dialog_force_close(ADW_DIALOG(dialog));
   _signals.clear();
@@ -635,7 +624,11 @@ void ChatView::subscribe() {
   }, _lifetime);
   _store.onUser([this](Td::UserId id) {
     const auto known = _store.chat(_chat);
-    if (known && known->kind == Td::ChatKind::Private && known->peerId == id) refreshHeader();
+    if (known && known->kind == Td::ChatKind::Private && known->peerId == id) {
+      refreshHeader();
+      // A bot's info came: its menu, its description over Start.
+      if (_botPanel) refreshComposerState();
+    }
   }, _lifetime);
   _store.onFile([this](const Td::File &file) {
     if (_pinnedFile && file.id == _pinnedFile && file.complete) {
@@ -733,6 +726,11 @@ void ChatView::updated(api::Update &update) {
       refresh(data.chat_id_, data.message_id_,
               [&](api::message &message) { message.content_ = std::move(data.new_content_); });
       if (data.chat_id_ == _chat && data.message_id_ == _pinnedCurrent) fetchPinnedMessage();
+      break;
+    }
+    case api::updateChatReplyMarkup::ID: {
+      auto &data = static_cast<api::updateChatReplyMarkup &>(update);
+      if (_botPanel && data.chat_id_ == _chat) _botPanel->replyMarkupChanged(data.reply_markup_message_.get());
       break;
     }
     case api::updateMessageEdited::ID: {
@@ -1125,7 +1123,7 @@ bool ChatView::canPinMessages() const {
 
 bool ChatView::pinnedHiddenByUser() const {
   if (canPinMessages() || _pinnedIds.empty()) return false;
-  return HiddenPinnedMessage(_chat, _topic) == _pinnedIds.back();
+  return HiddenPinnedMessage(_window.accounts()->activeSlot(), _chat, _topic) == _pinnedIds.back();
 }
 
 void ChatView::confirmPin(std::int64_t id) {
@@ -1216,7 +1214,7 @@ void ChatView::confirmHidePinned() {
   const auto topic = _topic;
   Connect<void(AdwAlertDialog *, const char *)>(dialog, "response", [=, this](AdwAlertDialog *, const char *response) {
     if (token.expired() || g_strcmp0(response, "hide") != 0 || _pinnedIds.empty()) return;
-    SetHiddenPinnedMessage(chat, topic, _pinnedIds.back());
+    SetHiddenPinnedMessage(_window.accounts()->activeSlot(), chat, topic, _pinnedIds.back());
     refreshPinnedBar();
   });
   adw_dialog_present(ADW_DIALOG(dialog), _window.widget());
@@ -1435,6 +1433,38 @@ void ChatView::buildList() {
   if (GTK_IS_VIEWPORT(viewport)) gtk_viewport_set_scroll_to_focus(GTK_VIEWPORT(viewport), FALSE);
   gtk_widget_set_vexpand(_scroll, TRUE);
   gtk_widget_add_css_class(_scroll, "chat-background");
+  // Take an interior horizontal swipe before libadwaita sees motion in its navigation view. The window handles
+  // the gesture once for the whole chat, leaving vertical movement and the system's edge gestures alone.
+  const auto swipeRow = [this]() -> MessageWidget * {
+    const auto item = _swipeMessage ? find(_swipeMessage) : nullptr;
+    return item ? rowFor(item) : nullptr;
+  };
+  auto *window = _window.widget();
+  _replySwipe = AddTouchSwipe(window,
+      [swipeRow](int) {
+        const auto row = swipeRow();
+        return row && row->canSwipeToReply();
+      },
+      [this, swipeRow](int direction, bool armed) {
+        if (const auto row = swipeRow()) row->showReplyHint(direction, armed);
+        if (!direction) {
+          _touchActive = false;
+          _reserveTimer.callOnce(300);
+        }
+      },
+      [swipeRow](int) { if (const auto row = swipeRow()) row->replyFromSwipe(); },
+      &_signals, [this, window](double x, double y) {
+        _swipeMessage = 0;
+        for (auto *widget = gtk_widget_pick(window, x, y, GTK_PICK_DEFAULT); widget && widget != _scroll;
+             widget = gtk_widget_get_parent(widget)) {
+          if (gtk_widget_get_parent(widget) != _list || !GTK_IS_LIST_BOX_ROW(widget)) continue;
+          const auto row = RowMessage(GTK_LIST_BOX_ROW(widget));
+          if (!row || !row->canSwipeToReply()) return false;
+          _swipeMessage = row->item()->id();
+          return true;
+        }
+        return false;
+      });
   auto *touch = gtk_event_controller_legacy_new();
   gtk_event_controller_set_propagation_phase(touch, GTK_PHASE_CAPTURE);
   _signals.connect<gboolean(GtkEventControllerLegacy *, GdkEvent *)>(touch, "event",
@@ -1570,6 +1600,8 @@ void ChatView::applyPage(api::messages &messages, Page page) {
   const auto known = readState();
   if (known && newestId() >= known->lastMessageId) _reachedBottom = true;
   _initialLoaded = true;
+  // A bot's chat with nothing in it shows Start from now on.
+  if (_botPanel && page == Page::Initial) refreshComposerState();
   sync();
   if (keepPosition) {
     if (const auto grown = listHeight() - heightBefore; grown > 0) {
@@ -1798,6 +1830,8 @@ void ChatView::sync() {
   gtk_list_box_invalidate_sort(GTK_LIST_BOX(_list));
   gtk_list_box_invalidate_headers(GTK_LIST_BOX(_list));
   scheduleViewportUpdate();
+  // A bot's Start goes with the first message, and comes back when the chat is cleared.
+  if (_botPanel && _initialLoaded && _wasEmpty != _items.empty()) refreshComposerState();
 }
 
 MessageWidget *ChatView::addRow(Items items) {
@@ -2490,6 +2524,7 @@ void ChatView::buildComposer() {
   _signals.connect<void(GtkTextBuffer *)>(buffer, "changed", [this, placeholder](GtkTextBuffer *changed) {
     gtk_widget_set_visible(placeholder, gtk_text_buffer_get_char_count(changed) == 0);
     composerChanged();
+    if (_botPanel) _botPanel->textChanged(composerText());
   });
 
   _sendButton = MakeIconButton("contrail-send-symbolic", Tr("lng_send_button").c_str(), "suggested-action");
@@ -2542,6 +2577,12 @@ void ChatView::buildComposer() {
   });
   gtk_stack_add_named(GTK_STACK(_composerStack), _joinButton, "join");
   gtk_box_append(GTK_BOX(composer), _composerStack);
+  // Bots: their commands, keyboards and Start, in a bot's own chat and in groups (which may have bots). Other chats
+  // don't pay for it.
+  const auto peer = known && known->kind == Td::ChatKind::Private ? _store.user(known->peerId) : nullptr;
+  if ((peer && peer->bot) || (known && known->kind == Td::ChatKind::Group)) {
+    _botPanel = std::make_unique<BotPanel>(*this, composer, field, inputScroll, _composerStack);
+  }
   adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(_root), composer);
   // With an empty field the send button records a voice message while it is held.
   _recordBar = std::make_unique<VoiceRecordBar>(*this, composer, _composerStack, _sendButton, _toBottom);
@@ -2567,13 +2608,17 @@ void ChatView::refreshComposerState() {
     closed = true;
     gtk_button_set_label(GTK_BUTTON(_joinButton), Tr("lng_forum_topic_closed").c_str());
     gtk_stack_set_visible_child_name(GTK_STACK(_composerStack), "join");
+  } else if (_botPanel && _botPanel->startWanted()) {
+    // A bot's chat with nothing in it: Start, as the phone apps show it.
+    gtk_stack_set_visible_child_name(GTK_STACK(_composerStack), "bot-start");
   } else {
     gtk_stack_set_visible_child_name(GTK_STACK(_composerStack), "field");
   }
   gtk_widget_set_sensitive(_joinButton, !closed);
-  if (_recordBar) {
-    _recordBar->composerShown(g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(_composerStack)), "field") == 0);
-  }
+  _wasEmpty = _items.empty();
+  const auto fieldShown = g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(_composerStack)), "field") == 0;
+  if (_recordBar) _recordBar->composerShown(fieldShown);
+  if (_botPanel) _botPanel->composerStateChanged(fieldShown);
 }
 
 std::string ChatView::composerText() const {
@@ -2817,9 +2862,23 @@ void ChatView::sendText(const std::string &text) {
   else reload(0);
 }
 
+void ChatView::putInField(const std::string &text) {
+  setComposerText(text);
+  gtk_widget_grab_focus(_input);
+}
+
+bool ChatView::historyEmpty() const {
+  return _initialLoaded && _items.empty();
+}
+
+void ChatView::debugBot(const std::string &name, const std::string &rest) {
+  if (_botPanel) _botPanel->debug(name, rest);
+  else g_message("bot: no panel in this chat");
+}
+
 // --- the menu of a message -----------------------------------------------------
 
-void ChatView::showMessageMenu(const MessageItem &item, GtkWidget *widget, double x, double y) {
+void ChatView::showMessageMenu(const MessageItem &item, GtkWidget *widget, double x, double y, bool touch) {
   // A sponsored message has no menu, as in 0.3.1.
   if (item.sponsored) return;
   const auto id = item.id();
@@ -2831,7 +2890,9 @@ void ChatView::showMessageMenu(const MessageItem &item, GtkWidget *widget, doubl
     std::shared_ptr<api::availableReactions> reactions;
   };
   const auto asked = std::make_shared<Asked>();
-  const auto show = [this, id, widget, x, y, asked] {
+  const auto anchor = std::shared_ptr<GtkWidget>(GTK_WIDGET(g_object_ref(widget)), g_object_unref);
+  const auto show = [this, id, anchor, x, y, asked, touch] {
+    auto *widget = anchor.get();
     const auto [left, canEdit, canForward, canPin, forAll, onlyForSelf, reactions] = *asked;
     const auto found = find(id);
     if (!found || !gtk_widget_get_mapped(widget)) return;
@@ -2842,7 +2903,7 @@ void ChatView::showMessageMenu(const MessageItem &item, GtkWidget *widget, doubl
     auto *menu = g_menu_new();
     // The reactions on top, as in the phone apps.
     auto *strip = (service || found->local()) ? nullptr : MakeReactionsStrip(*this, *found->data, reactions, nullptr);
-    if (strip) {
+    if (strip && !touch) {
       auto *section = g_menu_new();
       auto *custom = g_menu_item_new(nullptr, nullptr);
       g_menu_item_set_attribute(custom, "custom", "s", "reactions");
@@ -2867,39 +2928,17 @@ void ChatView::showMessageMenu(const MessageItem &item, GtkWidget *widget, doubl
     if (!found->local() && SavedOf(*found->data).file) {
       g_menu_append(menu, Tr("lng_context_save_file").c_str(), "msg.save");
     }
-    if (Live().sharing(_chat, found->id())) {
+    if (Live(_store).sharing(_chat, found->id())) {
       g_menu_append(menu, Tr("lng_group_call_screen_share_stop").c_str(), "msg.stop-live");
     }
     if (CanShowWhoReacted(*this, *found->data)) {
       g_menu_append(menu, TrCount("lng_context_seen_reacted", ReactionsCount(*found->data)).c_str(), "msg.reacted");
     }
     if (forAll || onlyForSelf) g_menu_append(menu, Tr("lng_context_delete_msg").c_str(), "msg.delete");
-    if (!g_menu_model_get_n_items(G_MENU_MODEL(menu))) {
+    if (!strip && !g_menu_model_get_n_items(G_MENU_MODEL(menu))) {
       g_object_unref(menu);
       return;
     }
-    auto *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
-    g_object_unref(menu);
-    if (strip) {
-      // Choosing a reaction closes the menu (the popover is destroyed after it is closed).
-      auto *frame = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
-      gtk_box_append(GTK_BOX(frame), strip);
-      gtk_popover_menu_add_child(GTK_POPOVER_MENU(popover), frame, "reactions");
-      for (auto *child = gtk_widget_get_first_child(strip); child; child = gtk_widget_get_next_sibling(child)) {
-        if (GTK_IS_BUTTON(child)) {
-          Connect<void(GtkButton *)>(child, "clicked", [popover](GtkButton *) { gtk_popover_popdown(GTK_POPOVER(popover)); });
-        }
-      }
-    }
-    // One menu at a time; it goes with the row it is on (dropMessageMenu()).
-    dropMessageMenu(nullptr);
-    gtk_widget_set_parent(popover, widget);
-    _messageMenu = popover;
-    g_object_add_weak_pointer(G_OBJECT(popover), reinterpret_cast<gpointer *>(&_messageMenu));
-    const GdkRectangle rect = {int(x), int(y), 1, 1};
-    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
-    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-    DestroyPopoverOnClose(popover);
     auto *group = g_simple_action_group_new();
     const auto add = [&](const char *name, std::function<void()> callback) {
       auto *action = g_simple_action_new(name, nullptr);
@@ -2920,7 +2959,7 @@ void ChatView::showMessageMenu(const MessageItem &item, GtkWidget *widget, doubl
       ShowToast(Tr("lng_text_copied"));
     });
     add("save", [this, id] { saveFile(id); });
-    add("stop-live", [this, id] { Live().stop(_chat, id); });
+    add("stop-live", [this, id] { Live(_store).stop(_chat, id); });
     add("forward", [this, id] {
       if (const auto item = find(id)) forward(*item);
     });
@@ -2933,9 +2972,47 @@ void ChatView::showMessageMenu(const MessageItem &item, GtkWidget *widget, doubl
     add("reacted", [this, id] {
       if (const auto item = find(id)) ShowWhoReacted(*this, *item->data);
     });
-    gtk_widget_insert_action_group(popover, "msg", G_ACTION_GROUP(group));
+    const auto closeAfterReaction = [strip](std::function<void()> close) {
+      if (!strip) return;
+      for (auto *child = gtk_widget_get_first_child(strip); child; child = gtk_widget_get_next_sibling(child)) {
+        if (GTK_IS_BUTTON(child)) OnClicked(child, close);
+      }
+    };
+    // One menu at a time; it goes with the row it is on.
+    dropMessageMenu(nullptr);
+    if (touch && _window.widget()) {
+      auto *sheet = MakeTouchMenu(G_MENU_MODEL(menu), G_ACTION_GROUP(group), strip);
+      _messageSheet = sheet;
+      _messageSheetAnchor = widget;
+      const auto token = _lifetime.token();
+      Connect<void(AdwDialog *)>(sheet, "closed", [this, token](AdwDialog *dialog) {
+        if (!token.expired() && _messageSheet == dialog) {
+          _messageSheet = nullptr;
+          _messageSheetAnchor = nullptr;
+        }
+      });
+      closeAfterReaction([this, sheet] { if (_messageSheet == sheet) adw_dialog_force_close(sheet); });
+      adw_dialog_present(sheet, _window.widget());
+    } else {
+      auto *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+      if (strip) {
+        auto *frame = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        gtk_box_append(GTK_BOX(frame), strip);
+        gtk_popover_menu_add_child(GTK_POPOVER_MENU(popover), frame, "reactions");
+        closeAfterReaction([popover] { gtk_popover_popdown(GTK_POPOVER(popover)); });
+      }
+      gtk_widget_set_parent(popover, widget);
+      _messageMenu = popover;
+      g_object_add_weak_pointer(G_OBJECT(popover), reinterpret_cast<gpointer *>(&_messageMenu));
+      const GdkRectangle rect = {int(x), int(y), 1, 1};
+      gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+      gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+      DestroyPopoverOnClose(popover);
+      gtk_widget_insert_action_group(popover, "msg", G_ACTION_GROUP(group));
+      gtk_popover_popup(GTK_POPOVER(popover));
+    }
     g_object_unref(group);
-    gtk_popover_popup(GTK_POPOVER(popover));
+    g_object_unref(menu);
   };
   if (item.local()) {
     asked->onlyForSelf = true;
@@ -3118,7 +3195,7 @@ void ChatView::openChat(Td::ChatId chat) {
 // The row downloads its photo by itself: a tap opens the viewer, which asks for the largest size first.
 void ChatView::openPhoto(const MessageItem &item, Td::FileId file) {
   if (const auto photo = PhotoWithFile(item.data ? item.data->content_.get() : nullptr, file)) {
-    ShowPhotoViewer(*this, item.id(), *photo);
+    ShowPhotoViewer(*this, *item.data, *photo, bool(item.sponsored));
     return;
   }
   if (const auto known = _store.file(file); known && known->complete) {
@@ -3149,6 +3226,10 @@ bool ChatView::opensWhenLoaded(Td::FileId file) const {
 }
 
 void ChatView::dropMessageMenu(GtkWidget *row) {
+  if (_messageSheet && (!row || _messageSheetAnchor == row || gtk_widget_is_ancestor(_messageSheetAnchor, row))) {
+    _messageSheetAnchor = nullptr;
+    adw_dialog_force_close(std::exchange(_messageSheet, nullptr));
+  }
   auto *menu = _messageMenu;
   if (!menu) return;
   auto *parent = gtk_widget_get_parent(menu);
@@ -3164,16 +3245,20 @@ void ChatView::saveFile(std::int64_t id) {
   const auto item = find(id);
   const auto saved = item ? SavedOf(*item->data) : Saved();
   if (!saved.file) return;
-  const auto known = _store.file(saved.file->id_);
-  auto path = (known && known->complete) ? known->path : std::string();
-  if (!known && saved.file->local_ && saved.file->local_->is_downloading_completed_) path = saved.file->local_->path_;
+  const auto local = saved.file->local_.get();
+  saveMedia(saved.file->id_, local && local->is_downloading_completed_ ? local->path_ : std::string(),
+            saved.name, saved.photo);
+}
+
+void ChatView::saveMedia(Td::FileId file, std::string path, std::string name, bool photo) {
+  if (const auto known = _store.file(file)) path = known->complete ? known->path : std::string();
   if (!path.empty()) {
-    CopySaved(path, saved.name, saved.photo);
+    CopySaved(path, name, photo);
     return;
   }
   // As in 0.3.1: the download starts, and the file is saved when it ends.
-  SaveWhenLoaded(_store, saved.file->id_, saved.name, saved.photo);
-  _store.download(saved.file->id_, 32);
+  SaveWhenLoaded(_store, file, std::move(name), photo);
+  _store.download(file, 32);
   ShowToast(Tr("lng_downloads_section"));
 }
 
@@ -3329,6 +3414,12 @@ void ChatView::debugReply() {
   if (const auto newest = find(newestId())) replyTo(*newest);
 }
 
+void ChatView::debugSwipe(std::int64_t number, double dx, double dy) {
+  if (const auto item = debugItem(number)) {
+    if (const auto row = rowFor(item)) row->debugSwipe(dx, dy);
+  }
+}
+
 void ChatView::debugEdit(const std::string &text) {
   for (auto i = _items.rbegin(); i != _items.rend(); ++i) {
     if ((*i)->data->is_outgoing_ && !(*i)->local()) {
@@ -3387,7 +3478,7 @@ void ChatView::debugDelete() {
 }
 
 // The message of this server number among the loaded ones, the newest without one.
-void ChatView::debugMessageMenu(std::int64_t number) {
+void ChatView::debugMessageMenu(std::int64_t number, bool touch) {
   const auto item = number ? debugItem(number) : debugItem(0);
   const auto row = item ? rowFor(item) : nullptr;
   if (!row) {
@@ -3398,7 +3489,7 @@ void ChatView::debugMessageMenu(std::int64_t number) {
   double y = 0;
   const auto height = gtk_widget_get_height(row->row());
   if (WidgetViewportY(row->row(), _scroll, y) && y + height > 0 && y < gtk_adjustment_get_page_size(_adjustment)) {
-    showMessageMenu(*item, row->widgetFor(item), 10, 10);
+    showMessageMenu(*item, row->widgetFor(item), 10, 10, touch);
     return;
   }
   scrollToItem(item, false);
@@ -3406,15 +3497,16 @@ void ChatView::debugMessageMenu(std::int64_t number) {
     ChatView *self;
     std::weak_ptr<void> token;
     std::int64_t id;
+    bool touch;
   };
   g_timeout_add_once(400, +[](gpointer data) {
     const auto later = std::unique_ptr<Later>(static_cast<Later *>(data));
     if (later->token.expired()) return;
     const auto item = later->self->find(later->id);
     if (const auto row = item ? later->self->rowFor(item) : nullptr) {
-      later->self->showMessageMenu(*item, row->widgetFor(item), 10, 10);
+      later->self->showMessageMenu(*item, row->widgetFor(item), 10, 10, later->touch);
     }
-  }, new Later{this, _lifetime.token(), item->id()});
+  }, new Later{this, _lifetime.token(), item->id(), touch});
 }
 
 void ChatView::debugPin(std::int64_t number, bool pin) {

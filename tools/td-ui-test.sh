@@ -23,8 +23,8 @@
 #      live locations: the bar, one's own sent, moved, on the shared map and stopped there, and going on after a
 #      restart; the chat's card with a group's members, a member's card, muting from it; the contacts with a
 #      search; About; a call from a person's card;
-#   11. the photo viewer: the full size shown, a pinch up to 6x and no further, a drag within the edges, a double
-#      tap and Ctrl+wheel, Save to Pictures, its textures gone once it is closed, by itself or with its chat.
+#   11. the fullscreen media viewer: full size, zoom, pan, save, swipes between media and down to dismiss,
+#      hidden panels and spoiler media, video, and textures released when closed.
 #   12. the player: a voice message downloading plays, pauses, plays on, the next voice message follows by itself; a
 #      song downloaded slower than it plays waits for its data, a seek far ahead moves the download there, the next
 #      song follows; a drag along the bar; it plays on with the chat closed; stopped, its thread is gone.
@@ -38,6 +38,14 @@
 #      time, then the time left;
 #   15. invite links: a chat joined opens, another asks to join and opens, an expired one says so; tg://settings; a
 #      file saved before it came is saved with its chat closed.
+#   16. bots: the menu with the commands, the suggestions for a "/", a command sent from the menu and answered; the
+#      reply keyboard: a button sends its text, the bot takes the keyboard away and brings a one-time one, the toggle;
+#      the inline keyboard: a link, a callback as a toast and as an alert, a text copied, a login with its question,
+#      a disabled button; a group's bots in its menu; a bot's empty chat with Restart, started with a keyboard.
+#   17. accounts: a second account added and shown, the settings' list of accounts and a switch from it, a third
+#      account's sign-in given up from its login, the state file, logging out of one account leaves the other, and
+#      out of the last one the login comes.
+#   18. touch: the chat list's swipes, message reply without catching vertical scrolling, bottom sheet actions.
 #   tools/td-ui-test.sh [binary]        default build-td/agent-chat/contrail
 set -euo pipefail
 BIN=$(realpath "${1:-build-td/agent-chat/contrail}")
@@ -192,7 +200,7 @@ start 120
 c 'chat 1' 3
 c forward 1
 line=$(asked 'forward picker:' forward-picker)
-[[ $line == *'page=chats forum=0 shown=44 messages=1 rows: "Saved Messages" "Friend 1" "Friend 2" '* ]] \
+[[ $line == *'page=chats forum=0 shown=46 messages=1 rows: "Saved Messages" "Friend 1" "Friend 2" '* ]] \
   || fail "the chats to forward to: $line"
 c 'forward-search club' 0.5
 line=$(asked 'forward picker:' forward-picker)
@@ -834,7 +842,7 @@ section_background
 viewer() { asked 'viewer:' viewer-state; }
 section_media_view_viewer() {
   echo "11. The photo viewer"
-  start 150
+  CONTRAIL_SCENARIO_GALLERY=1 start 150
   c 'chat 42' 3
   c 'tap 20' 1.5
   local line
@@ -869,8 +877,28 @@ section_media_view_viewer() {
   # Save copies the photo to Pictures.
   c viewer-save 1
   ls "$WORK"/pictures/photo_*.jpg > /dev/null 2>&1 || fail "Save in the viewer put nothing in Pictures"
+  # A right swipe goes to the previous photo, skipping the hidden one. Left goes back.
+  c 'viewer-swipe 100 10' 1
+  [[ $(viewer) == *'open=1 message=17825792 '*'panels=1 gallery=3 video=0 '* ]] || fail "the previous picture: $(viewer)"
+  c 'viewer-swipe 100 0' 0.5
+  [[ $(viewer) == *'open=1 message=4194304 '*'video=1 '* ]] || fail "the video in the gallery: $(viewer)"
+  if [[ -n ${CONTRAIL_SCENARIO_VIDEO_FILE:-} ]]; then
+    for _ in $(seq 20); do
+      [[ $(viewer) == *'video=1 playable=1 '* ]] && break
+      sleep 0.4
+    done
+    c viewer-play 0.8
+    [[ $(viewer) == *'video=1 playable=1 playing=1 '* ]] || fail "playing the video: $(viewer)"
+  fi
+  c viewer-next 0.5
+  c 'viewer-swipe -100 0' 0.5
+  [[ $(viewer) == *'open=1 message=20971520 '* ]] || fail "the newest picture: $(viewer)"
+  c viewer-tap 0.3
+  [[ $(viewer) == *'panels=0 '* ]] || fail "a tap left the controls up"
+  c viewer-tap 0.3
+  [[ $(viewer) == *'panels=1 '* ]] || fail "a tap didn't bring the controls back"
   # Closed, its textures go.
-  c 'viewer-close' 1.5
+  c 'viewer-swipe 4 120' 1.5
   line=$(viewer)
   [[ $line == *'open=0 textures=0'* ]] || fail "the textures stayed after closing: $line"
   # A chat closed under the viewer takes it along.
@@ -1202,6 +1230,10 @@ section_calls() {
   c 'call-mute' 0.2
   [[ $(asked 'call-state:' call-state) == *'muted=1'* ]] || fail "microphone not muted"
   c 'call-hide' 0.2
+  c account-add 2
+  [[ $(asked 'accounts: count=' accounts-state) == *'count=2 active=2 '* ]] || fail "the second account didn't open"
+  [[ $(asked 'call-state:' call-state) == *'active=1'*'muted=1'*'visible=0'* ]] || fail "switching accounts interrupted the call"
+  c 'account-switch 1' 1
   c bg-open 0.5
   c 'chat 0' 1
   [[ $(asked 'call-state:' call-state) == *'active=1'*'visible=0'* ]] || fail "navigation ended or showed the call"
@@ -1252,4 +1284,184 @@ section_calls() {
   stop
 }
 section_calls
+
+# Section bots: the commands, the keyboards, the inline buttons, Start.
+section_bots() {
+  echo "16. Bots"
+  start 150
+  c 'chat 45' 3
+  # Helper Bot: the menu with its three commands, the keyboard of its last message open.
+  line=$(asked 'bot: bot=' bot-state)
+  [[ $line == *'bot=3301 info=1 commands=3 menu=1 menuLabel="" start=0 '*'keyboard=1 open=1 rows=2 oneTime=0 '*'stack=field commands: ["/help — Show help"] ["/weather — Weather today"] ["/news — Latest news"] rows=["Weather" "News"|"Help"]' ]] \
+    || fail "the bot's panel: $line"
+  # The commands suggested while a "/" is typed.
+  [[ $(asked 'bot suggestions:' 'bot-suggest /we') == *'shown=1 ["/weather — Weather today"]' ]] || fail "no suggestion for /we"
+  [[ $(asked 'bot suggestions:' 'bot-suggest /') == *'shown=1 ["/help — Show help"] ["/weather'* ]] || fail "not every command for /"
+  [[ $(asked 'bot suggestions:' 'bot-suggest hi') == *'shown=0' ]] || fail "suggestions without a /"
+  c 'bot-suggest ' 0.3
+  # The menu: a command tapped there is sent, and the bot answers.
+  [[ $(asked 'bot menu:' bot-menu) == *'open=1 ["/help — Show help"]'* ]] || fail "the menu of commands"
+  c 'bot-command 0' 1.5
+  grep -q 'Scenario: sent to Helper Bot: "/help"' "$WORK/log.txt" || fail "the command wasn't sent from the menu"
+  grep -q 'Helper Bot answers "Command /help received"' "$WORK/log.txt" || fail "the bot didn't answer"
+  [[ $(state newest) == 5 ]] || fail "the answer isn't in the chat: $(state newest)"
+  # The reply keyboard: a button sends its text; this bot takes the keyboard away then, and brings a one-time one
+  # for /news, which closes once used and opens again with the toggle.
+  c 'keyboard-tap 0 0' 1.5
+  grep -q 'Scenario: sent to Helper Bot: "Weather"' "$WORK/log.txt" || fail "the keyboard's button didn't send"
+  [[ $(asked 'bot: bot=' bot-state) == *'keyboard=0 open=0 rows=0 '* ]] || fail "the keyboard stayed: $(grep 'bot: bot=' "$WORK/log.txt" | tail -1)"
+  c 'send /news' 1.5
+  [[ $(asked 'bot: bot=' bot-state) == *'keyboard=1 open=1 rows=1 oneTime=1 '*'rows=["More" "Done"]' ]] \
+    || fail "no one-time keyboard: $(grep 'bot: bot=' "$WORK/log.txt" | tail -1)"
+  c 'keyboard-tap 0 1' 1.5
+  grep -q 'Scenario: sent to Helper Bot: "Done"' "$WORK/log.txt" || fail "Done wasn't sent"
+  [[ $(asked 'bot: bot=' bot-state) == *'keyboard=1 open=0 rows=1 '* ]] || fail "the one-time keyboard stayed open"
+  c keyboard-toggle 0.5
+  [[ $(asked 'bot: bot=' bot-state) == *'keyboard=1 open=1 rows=1 '* ]] || fail "the toggle didn't open the keyboard"
+  # The inline keyboard of the welcome: five taps, the disabled button none.
+  line=$(asked 'chat media:' 'media 1')
+  [[ $line == *'taps=5 keyboard=["Open" "Hello"|"Copy" "Login"|"Alert" "Disabled"*]'* ]] || fail "the inline keyboard: $line"
+  c 'tap 1 0' 0.5
+  grep -q 'open: https://example.org/bot' "$WORK/log.txt" || fail "the link button didn't open"
+  c 'tap 1 1' 1
+  grep -q 'Scenario: callback "hello" on 1' "$WORK/log.txt" || fail "no callback for Hello"
+  grep -q 'toast: Hello back!' "$WORK/log.txt" || fail "the callback's answer isn't a toast"
+  c 'tap 1 2' 0.5
+  grep -q 'toast: Text copied to clipboard.' "$WORK/log.txt" || fail "Copy didn't copy"
+  c 'tap 1 3' 1
+  line=$(asked 'dialog:' dialog)
+  [[ $line == *'body="Do you want to open https://example.org/login?'* ]] || fail "the login question: $line"
+  [[ $(grep -A2 'dialog: heading' "$WORK/log.txt" | tail -3 | tr '\n' ' ') == *'Log in to example.org as Vlad" check="Allow Helper Bot to send me messages" checked=1'* ]] \
+    || fail "the login question's details: $(grep -A2 'dialog: heading' "$WORK/log.txt" | tail -3 | tr '\n' ' ')"
+  c 'dialog-answer open' 1
+  grep -q 'Scenario: login url for button 7 allow=1' "$WORK/log.txt" || fail "the login url wasn't asked for"
+  grep -q 'open: https://example.org/login?token=1' "$WORK/log.txt" || fail "the login link didn't open"
+  c 'tap 1 4' 1
+  [[ $(asked 'dialog:' dialog) == *'body="An alert from the bot"'* ]] || fail "the callback's alert"
+  c 'dialog-answer ok' 0.5
+  c back 1
+  # A group's bots: Helper Bot's command with its name.
+  c 'chat 43' 3
+  [[ $(asked 'bot: bot=' bot-state) == *'bot=0 info=0 commands=1 menu=1 '*'commands: ["/help@helperbot — Show help"]'* ]] \
+    || fail "the group's bot commands: $(grep 'bot: bot=' "$WORK/log.txt" | tail -1)"
+  c back 1
+  # Fresh Bot: nothing in the chat, blocked: Restart with the description; started, its keyboard comes.
+  c 'chat 46' 3
+  [[ $(asked 'bot: bot=' bot-state) == *'bot=3302 info=1 commands=3 menu=0 '*'start=1 startLabel="Restart" description=1 keyboard=0 '*'stack=bot-start'* ]] \
+    || fail "Restart isn't shown: $(grep 'bot: bot=' "$WORK/log.txt" | tail -1)"
+  c bot-start 1.5
+  grep -q 'Scenario: Fresh Bot unblocked' "$WORK/log.txt" || fail "the bot wasn't unblocked"
+  grep -q 'Scenario: Fresh Bot started ""' "$WORK/log.txt" || fail "the bot wasn't started"
+  [[ $(asked 'bot: bot=' bot-state) == *'menu=1 '*'start=0 startLabel="Start" '*'keyboard=1 open=1 rows=2 '*'stack=field'* ]] \
+    || fail "after Start: $(grep 'bot: bot=' "$WORK/log.txt" | tail -1)"
+  [[ $(state messages) == 2 ]] || fail "the start and the answer aren't in the chat"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about bots"
+  stop
+}
+section_bots
+
+# Section accounts: several accounts in one process, the window on the active one.
+section_accounts() {
+  echo "17. Accounts"
+  start 120
+  accounts() { asked 'accounts: count=' accounts-state; }
+  [[ $(accounts) == *'count=1 active=1 [1:"Vlad" ready=1 unread=10]' ]] || fail "one account at the start: $(accounts)"
+  # Added: its client starts, and the window shows it (the scenario signs it in by itself).
+  c account-add 2.5
+  [[ $(accounts) == *'count=2 active=2 [1:"Vlad" ready=1 unread=10] [2:"Vlad 2" ready=1 unread=10]' ]] \
+    || fail "the second account: $(accounts)"
+  c 'chat 42' 2
+  [[ $(asked 'chat topic=' state) == *' id=-600'* ]] || fail "the second account's chats don't open: $(asked 'chat topic=' state)"
+  c back 1
+  # The settings list both, the shown one marked; a tap on the other shows it, with the first one's own chats.
+  c settings 1.5
+  line=$(asked 'settings:' settings-state)
+  [[ $line == *'account="Vlad 2" phone=15550001001 accounts=[1:"Vlad";2:"Vlad 2"*] add=1' ]] || fail "the accounts in the settings: $line"
+  c 'settings-account 1' 2.5
+  [[ $(accounts) == *'count=2 active=1 '* ]] || fail "the switch from the settings: $(accounts)"
+  c settings 1.5
+  [[ $(asked 'settings:' settings-state) == *'account="Vlad" phone=15550001000 accounts=[1:"Vlad"*;2:"Vlad 2"] add=1' ]] \
+    || fail "the settings after the switch: $(asked 'settings:' settings-state)"
+  # A third account: its login comes, with Cancel under the phone number; given up, the first one is back.
+  c 'settings-account add' 2
+  [[ $(accounts) == *'count=3 active=3 '*'[3:"" ready=0 unread=0]' ]] || fail "the third account's login: $(accounts)"
+  c tree 0.5
+  grep -q 'GtkButton "Cancel"' "$WORK/log.txt" || fail "no Cancel under the phone number"
+  c 'login cancel' 2
+  [[ $(accounts) == *'count=2 active=1 [1:"Vlad" ready=1 unread=10] [2:"Vlad 2" ready=1 unread=10]' ]] \
+    || fail "after the sign-in given up: $(accounts)"
+  grep -q 'accounts: slot 3 closed, 2 left' "$WORK/log.txt" || fail "the third slot stayed"
+  state_file=$(find "$WORK/data" -name contrail-state.ini | head -1)
+  [[ -n $state_file ]] || fail "no state file"
+  grep -q '^slots=1;2;$' "$state_file" || fail "the slots in the state file: $(grep slots "$state_file")"
+  grep -q '^active=1$' "$state_file" || fail "the active slot in the state file: $(grep active "$state_file")"
+  grep -q '^name-2=Vlad 2$' "$state_file" || fail "the second account's name isn't cached"
+  # A new account signs in through the phone number, as the scenario has it from the third client on.
+  c account-add 2
+  c 'login phone +15550001003' 2.5
+  grep -q 'Scenario: phone number +15550001003' "$WORK/log.txt" || fail "the phone number wasn't sent"
+  [[ $(accounts) == *'count=3 active=3 '*'[3:"Vlad 4" ready=1 unread=10]' ]] || fail "the account signed in: $(accounts)"
+  # Logging out of the shown account: its slot goes, the one before it comes back.
+  c settings 1.5
+  c settings-logout 1
+  c 'dialog-answer logout' 1.5
+  [[ $(accounts) == *'count=2 active=1 [1:"Vlad" ready=1 unread=10] [2:"Vlad 2" ready=1 unread=10]' ]] \
+    || fail "after logging out of the third: $(accounts)"
+  grep -q '^slots=1;2;$' "$state_file" || fail "the slots after a logout: $(grep slots "$state_file")"
+  c account-logout 1.5
+  c 'account-logout' 1.5
+  # The last account logged out: a new client in its slot asks to sign in.
+  [[ $(accounts) == *'count=1 active=2 [2:"" ready=0 unread=0]' ]] || fail "the last account logged out: $(accounts)"
+  c tree 0.5
+  grep -q 'GtkLabel "Phone Number"\|GtkLabel "Your Phone Number"' "$WORK/log.txt" || fail "no login after the last logout"
+  c 'login phone +15550001004' 2
+  for slot in 1 3 4 5; do
+    c account-add 1
+    c "login phone +1555000101$slot" 1.5
+  done
+  [[ $(accounts) == *'count=5 active=5 '*'ready=1 unread=10]' ]] || fail "five accounts were not signed in: $(accounts)"
+  [[ $(asked 'accounts: add=' account-add) == *'add=0' ]] || fail "a sixth account was allowed"
+  grep -q '^slots=1;2;3;4;5;$' "$state_file" || fail "five account slots were not saved"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about accounts"
+  stop
+}
+section_accounts
+
+section_touch() {
+  echo "18. Touch actions"
+  start 150
+  local sheet
+  c 'list-touch-menu 0' 0.5
+  sheet=$(asked 'touch menu:' touch-menu-state)
+  [[ $sheet == *'open=1'*'[Archive]'* ]] || fail "chat actions in a bottom sheet: $sheet"
+  c touch-menu-close 0.4
+  c 'list-swipe 0 -18 80' 0.5
+  c 'list-touch-menu 0' 0.5
+  [[ $(asked 'touch menu:' touch-menu-state) == *'[Archive]'* ]] || fail "vertical scrolling archived the chat"
+  c touch-menu-close 0.4
+  c 'list-swipe 0 110 12' 0.5
+  c 'list-touch-menu 0' 0.5
+  [[ $(asked 'touch menu:' touch-menu-state) == *'[Mark as read]'* ]] || fail "swiping right didn't mark the chat unread"
+  c touch-menu-close 0.4
+  c 'list-swipe 0 -110 12' 0.7
+  grep -q 'toast: Chat archived' "$WORK/log.txt" || fail "swiping left didn't archive"
+  c 'chat 1' 2
+  c 'message-swipe 0 12 110' 0.4
+  [[ $(state replyTo) == 0 ]] || fail "a vertical gesture started a reply"
+  c 'message-swipe 0 32 9' 0.4
+  [[ $(state replyTo) == 0 ]] || fail "a short gesture started a reply"
+  c 'message-swipe 0 -110 15' 0.4
+  [[ $(state replyTo) == 150 ]] || fail "the left swipe didn't reply"
+  c 'message-swipe 149 110 15' 0.4
+  [[ $(state replyTo) == 149 ]] || fail "the right swipe didn't reply"
+  c 'message-touch-menu 0' 0.8
+  sheet=$(asked 'touch menu:' touch-menu-state)
+  [[ $sheet == *'open=1 [Reply]'* ]] || fail "message actions in a bottom sheet: $sheet"
+  c 'touch-menu-pick 0' 0.6
+  [[ $(asked 'touch menu:' touch-menu-state) == *'open=0'* ]] || fail "the sheet stayed after Reply"
+  [[ $(state replyTo) == 150 ]] || fail "Reply from the sheet didn't open the composer"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about touch actions"
+  stop
+}
+section_touch
 echo "PASS"

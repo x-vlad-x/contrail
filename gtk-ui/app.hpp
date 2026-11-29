@@ -17,6 +17,7 @@ namespace Contrail {
 // on TDLib runs next to the stable one under an ID of its own.
 inline constexpr char kProjectUrl[] = "https://github.com/x-vlad-x/contrail";
 
+class Accounts;
 class MainWindow;
 namespace Td {
 class Session;
@@ -25,7 +26,7 @@ class Session;
 // Global application state. Everything here lives on the main thread.
 struct App {
   MainWindow *window = nullptr;
-  Td::Session *session = nullptr;  // Replaced when Telegram ends a session: TDLib can't reopen a closed client.
+  Accounts *accounts = nullptr;  // The accounts signed in, with their TDLib clients; the window shows the active one.
 };
 
 App &GetApp();

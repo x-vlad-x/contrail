@@ -3,12 +3,14 @@
 #include "zoom_geometry.hpp"
 
 #include <cmath>
+#include <utility>
 
 namespace Contrail {
 namespace {
 
 struct ZoomData {
   GdkTexture *texture = nullptr;
+  GtkMediaStream *video = nullptr;
   Zoom::Size image;
   Zoom::Size view;
   Zoom::State state;
@@ -16,9 +18,15 @@ struct ZoomData {
   Zoom::State pinchStart;
   Zoom::Point pinchCenter;
   bool pinching = false;
+  bool pinched = false;
   // A drag going on: how far it went already (it goes on with one finger after a pinch).
   Zoom::Point dragged;
+  Zoom::Point slide;
   Zoom::Point pointer;
+  bool navigating = false;
+  guint tapSource = 0;
+  std::function<void()> tap;
+  std::function<void(double, double)> swipe;
 };
 
 }  // namespace
@@ -51,11 +59,18 @@ Zoom::Point Center(GtkGesture *gesture) {
   return {x, y};
 }
 
+void CancelTap(ZoomData &data) {
+  if (data.tapSource) g_source_remove(std::exchange(data.tapSource, 0));
+}
+
 void SetupGestures(GtkWidget *widget) {
   auto *pinch = gtk_gesture_zoom_new();
   g_signal_connect(pinch, "begin", G_CALLBACK((+[](GtkGesture *gesture, GdkEventSequence *, GtkWidget *widget) {
     auto &data = Data(widget);
     data.pinching = true;
+    data.pinched = true;
+    data.slide = {};
+    CancelTap(data);
     data.pinchStart = data.state;
     data.pinchCenter = Center(gesture);
   })), widget);
@@ -76,15 +91,39 @@ void SetupGestures(GtkWidget *widget) {
   // Moving a zoomed photo. A second finger turns the drag into a pinch.
   auto *drag = gtk_gesture_drag_new();
   g_signal_connect(drag, "drag-begin", G_CALLBACK((+[](GtkGestureDrag *, double, double, GtkWidget *widget) {
-    Data(widget).dragged = {};
+    auto &data = Data(widget);
+    data.dragged = {};
+    data.slide = {};
+    data.pinched = data.pinching;
+    data.navigating = data.state.scale <= Zoom::kMinScale;
   })), widget);
   g_signal_connect(drag, "drag-update", G_CALLBACK((+[](GtkGestureDrag *, double dx, double dy, GtkWidget *widget) {
     auto &data = Data(widget);
     const auto delta = Zoom::Point{dx - data.dragged.x, dy - data.dragged.y};
     data.dragged = {dx, dy};
+    if (std::hypot(dx, dy) > 10.) CancelTap(data);
     // While pinching the fingers move the photo already.
-    if (data.pinching || data.state.scale <= Zoom::kMinScale) return;
-    Apply(widget, Zoom::Pan(data.state, delta, data.image, data.view));
+    if (data.pinching) return;
+    if (data.state.scale > Zoom::kMinScale) {
+      Apply(widget, Zoom::Pan(data.state, delta, data.image, data.view));
+    } else if (data.navigating && !data.pinched && data.swipe) {
+      const auto horizontal = std::abs(dx) > std::abs(dy) * 1.2;
+      data.slide = horizontal ? Zoom::Point{dx, 0.} : Zoom::Point{0., std::max(dy, 0.)};
+      gtk_widget_queue_draw(widget);
+    }
+  })), widget);
+  g_signal_connect(drag, "drag-end", G_CALLBACK((+[](GtkGestureDrag *, double dx, double dy, GtkWidget *widget) {
+    auto &data = Data(widget);
+    data.slide = {};
+    gtk_widget_queue_draw(widget);
+    if (data.navigating && !data.pinched && data.state.scale <= Zoom::kMinScale && data.swipe) {
+      const auto swipe = data.swipe;
+      swipe(dx, dy);
+    }
+  })), widget);
+  g_signal_connect(drag, "cancel", G_CALLBACK((+[](GtkGesture *, GdkEventSequence *, GtkWidget *widget) {
+    Data(widget).slide = {};
+    gtk_widget_queue_draw(widget);
   })), widget);
   gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(drag));
   gtk_gesture_group(GTK_GESTURE(pinch), GTK_GESTURE(drag));
@@ -93,7 +132,20 @@ void SetupGestures(GtkWidget *widget) {
   g_signal_connect(click, "pressed", G_CALLBACK((+[](GtkGestureClick *, int count, double x, double y, GtkWidget *widget) {
     if (count != 2) return;
     auto &data = Data(widget);
+    CancelTap(data);
     Apply(widget, Zoom::DoubleTap(data.state, {x, y}, data.image, data.view));
+  })), widget);
+  g_signal_connect(click, "released", G_CALLBACK((+[](GtkGestureClick *, int count, double, double, GtkWidget *widget) {
+    auto &data = Data(widget);
+    if (count != 1 || !data.tap || data.pinched || std::hypot(data.dragged.x, data.dragged.y) > 10.) return;
+    CancelTap(data);
+    guint doubleClickTime = 250;
+    g_object_get(gtk_widget_get_settings(widget), "gtk-double-click-time", &doubleClickTime, nullptr);
+    data.tapSource = g_timeout_add_once(doubleClickTime, +[](gpointer widget) {
+      auto &current = Data(GTK_WIDGET(widget));
+      current.tapSource = 0;
+      if (const auto tap = current.tap) tap();
+    }, widget);
   })), widget);
   gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(click));
 
@@ -123,10 +175,31 @@ GtkWidget *ZoomViewNew() {
 
 void ZoomViewSetPhoto(GtkWidget *view, GdkTexture *texture, int width, int height) {
   auto &data = Data(view);
+  if (data.video) {
+    g_signal_handlers_disconnect_by_data(data.video, view);
+    gtk_media_stream_pause(data.video);
+    g_clear_object(&data.video);
+  }
   g_set_object(&data.texture, texture);
   data.image = {double(std::max(width, 1)), double(std::max(height, 1))};
   data.state = Zoom::State();
+  data.slide = {};
   gtk_widget_queue_draw(view);
+}
+
+void ZoomViewSetVideo(GtkWidget *view, GtkMediaStream *stream, int width, int height) {
+  ZoomViewSetPhoto(view, nullptr, width, height);
+  auto &data = Data(view);
+  data.video = GTK_MEDIA_STREAM(g_object_ref(stream));
+  g_signal_connect_swapped(stream, "invalidate-contents", G_CALLBACK(gtk_widget_queue_draw), view);
+  gtk_widget_queue_draw(view);
+}
+
+void ZoomViewSetNavigation(GtkWidget *view, std::function<void()> tap, std::function<void(double, double)> swipe) {
+  auto &data = Data(view);
+  CancelTap(data);
+  data.tap = std::move(tap);
+  data.swipe = std::move(swipe);
 }
 
 void ZoomViewSetTexture(GtkWidget *view, GdkTexture *texture) {
@@ -187,11 +260,19 @@ void ZoomViewDebug(GtkWidget *view, const std::string &action) {
 
 static void contrail_zoom_view_snapshot(GtkWidget *widget, GtkSnapshot *snapshot) {
   const auto &data = Contrail::Data(widget);
-  if (!data.texture) return;
+  if (!data.texture && !data.video) return;
   const auto rect = Contrail::Zoom::Displayed(data.state, data.image, data.view);
-  const auto bounds = graphene_rect_t{{float(rect.x), float(rect.y)}, {float(rect.width), float(rect.height)}};
+  const auto start = graphene_point_t{float(rect.x + data.slide.x), float(rect.y + data.slide.y)};
+  const auto bounds = graphene_rect_t{start, {float(rect.width), float(rect.height)}};
   // Mipmapped: a 2560 px photo shown small stays sharp, without shimmering while it is zoomed.
-  gtk_snapshot_append_scaled_texture(snapshot, data.texture, GSK_SCALING_FILTER_TRILINEAR, &bounds);
+  if (data.texture) {
+    gtk_snapshot_append_scaled_texture(snapshot, data.texture, GSK_SCALING_FILTER_TRILINEAR, &bounds);
+  } else {
+    gtk_snapshot_save(snapshot);
+    gtk_snapshot_translate(snapshot, &start);
+    gdk_paintable_snapshot(GDK_PAINTABLE(data.video), snapshot, rect.width, rect.height);
+    gtk_snapshot_restore(snapshot);
+  }
 }
 
 static void contrail_zoom_view_size_allocate(GtkWidget *widget, int width, int height, int) {
@@ -209,6 +290,12 @@ static void contrail_zoom_view_measure(GtkWidget *, GtkOrientation, int, int *mi
 
 static void contrail_zoom_view_finalize(GObject *object) {
   auto *self = CONTRAIL_ZOOM_VIEW(object);
+  Contrail::CancelTap(*self->data);
+  if (self->data->video) {
+    g_signal_handlers_disconnect_by_data(self->data->video, object);
+    gtk_media_stream_pause(self->data->video);
+    g_clear_object(&self->data->video);
+  }
   g_clear_object(&self->data->texture);
   delete self->data;
   G_OBJECT_CLASS(contrail_zoom_view_parent_class)->finalize(object);

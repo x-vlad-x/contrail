@@ -14,7 +14,7 @@ namespace Contrail {
 
 class CallView final {
  public:
-  CallView(MainWindow &window, Td::Store &store);
+  CallView(MainWindow &window, Td::Store &store, CallBackend &backend);
   ~CallView();
   void start(Td::UserId user, bool video = false);
   void present();
@@ -22,6 +22,7 @@ class CallView final {
   void debug(const std::string &action, const std::string &argument);
   [[nodiscard]] bool active() const { return _backend.active(); }
  private:
+  friend class Account;
   void refresh();
   void showFrame(Calls::Frame frame, bool local);
   void stopVideo();
@@ -40,7 +41,7 @@ class CallView final {
 
   MainWindow &_parent;
   Td::Store &_store;
-  CallBackend _backend;
+  CallBackend &_backend;
   std::unique_ptr<Calls::TonePlayer> _tones;
   GtkWidget *_window = nullptr;
   GtkWidget *_avatarBox = nullptr;

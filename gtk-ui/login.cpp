@@ -253,6 +253,17 @@ void LoginView::buildPhonePage() {
   _phoneEdited = false;
 }
 
+void LoginView::setCancel(std::function<void()> cancel) {
+  if (_cancel) return;
+  _cancel = gtk_button_new_with_label(Tr("lng_cancel").c_str());
+  gtk_widget_add_css_class(_cancel, "flat");
+  gtk_widget_add_css_class(_cancel, "pill");
+  gtk_widget_set_halign(_cancel, GTK_ALIGN_CENTER);
+  OnClicked(_cancel, std::move(cancel));
+  // Under Next, in the phone page's column.
+  gtk_box_append(GTK_BOX(gtk_widget_get_parent(gtk_widget_get_parent(_phonePage.button))), _cancel);
+}
+
 void LoginView::prefillCallingCode() {
   const auto country = SystemCountry();
   if (country.empty()) return;
@@ -413,6 +424,9 @@ void LoginView::debugSubmit(const std::string &step, const std::string &value) {
     gtk_editable_set_text(GTK_EDITABLE(_firstName), value.substr(0, space).c_str());
     gtk_editable_set_text(GTK_EDITABLE(_lastName), space == std::string::npos ? "" : value.c_str() + space + 1);
     submitSignup();
+  } else if (step == "cancel") {
+    if (_cancel) g_signal_emit_by_name(_cancel, "clicked");
+    else g_message("login: no Cancel");
   }
 }
 

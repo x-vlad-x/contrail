@@ -392,7 +392,44 @@ avatar.archive-avatar {
 
 /* --- photo viewer --- */
 .photo-viewer {
-  background-color: black;
+  background-color: #080808;
+  color: white;
+}
+
+.viewer-panel,
+.viewer-arrow {
+  background-color: rgba(0, 0, 0, 0.72);
+  color: white;
+}
+
+.swipe-hint {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+  border-radius: 999px;
+  min-height: 28px;
+  margin: 0 6px;
+  padding: 4px 12px;
+  font-weight: 600;
+}
+
+.touch-menu-button {
+  min-height: 44px;
+  padding: 0 14px;
+}
+
+.viewer-panel {
+  padding: 6px 10px;
+}
+
+.viewer-panel button {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.viewer-arrow {
+  min-width: 44px;
+  min-height: 44px;
+  margin: 6px;
 }
 
 /* --- history loading --- */
@@ -492,4 +529,46 @@ avatar.archive-avatar {
 .lockscreen-call-button.lockscreen-call-accept {
   background: #2ec27e;
   color: white;
+}
+
+/* --- bots --- */
+.inline-keyboard {
+  margin-top: 2px;
+}
+.inline-keyboard-button {
+  min-height: 34px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  background-color: alpha(currentColor, 0.1);
+  font-weight: normal;
+}
+.bot-keyboard {
+  padding: 4px 6px 6px 6px;
+}
+.bot-keyboard-button {
+  min-height: 40px;
+  border-radius: 10px;
+  font-weight: normal;
+}
+.bot-suggestions {
+  background-color: transparent;
+}
+.bot-command-row {
+  padding: 8px 12px;
+}
+.bot-command {
+  color: var(--accent-color);
+  font-weight: bold;
+}
+.bot-menu-label {
+  padding: 0 10px;
+  border-radius: 14px;
+  color: var(--accent-fg-color);
+  background-color: var(--accent-bg-color);
+}
+.bot-description {
+  margin: 0 12px;
+}
+.bot-start {
+  margin-top: 4px;
 }

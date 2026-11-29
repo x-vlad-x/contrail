@@ -1,11 +1,10 @@
+#include "accounts.hpp"
 #include "app.hpp"
 #include "call_media.hpp"
-#include "contrail_version.h"
 #include "debug.hpp"
 #include "local_state.hpp"
 #include "main_window.hpp"
 #include "notifications.hpp"
-#include "td/scenario.hpp"
 #include "td/session.hpp"
 #include "td/strings.hpp"
 
@@ -27,7 +26,7 @@ constexpr char kRestartedNotifications[] = "CONTRAIL_RESTARTED_NOTIFICATIONS";
 struct Program {
   AdwApplication *application = nullptr;
   std::unique_ptr<MainWindow> window;
-  std::unique_ptr<Td::Session> session;
+  std::unique_ptr<Accounts> accounts;
   bool quitting = false;
   bool restart = false;  // Starts again without the window once the application has quit.
   std::optional<std::string> restartedChat;  // This process was started so: the window's chat, possibly empty.
@@ -38,32 +37,14 @@ Program &Instance() {
   return program;
 }
 
-void StartSession();
-
-void SessionClosed(bool lost) {
-  auto &program = Instance();
-  if (program.quitting) return;
-  // TDLib can't reopen a closed client, and this call comes from inside it: the new one starts from the main loop.
-  g_idle_add_once(+[](gpointer data) {
-    StartSession();
-    if (data) Instance().window->showSessionLost();
-  }, lost ? GINT_TO_POINTER(1) : nullptr);
-}
-
-void StartSession() {
+void StartAccounts() {
   auto &program = Instance();
   // The language Contrail 0.3 used, if this one came after it; otherwise the system's.
   const auto chosen = ChosenLanguage();
   const auto language = chosen.empty() ? SystemLanguage() : chosen;
-  // The window's store and open chat go with the client they talk to, while it is still there.
-  program.window->detach();
-  GetApp().session = nullptr;
-  program.session.reset();
-  program.session = std::make_unique<Td::Session>(
-      g_getenv("CONTRAIL_SCENARIO") ? Td::MakeScenarioTransport() : Td::MakeTdTransport(), Td::SessionConfig{Td::DataDirectory(), language, kContrailVersion});
-  GetApp().session = program.session.get();
-  program.session->setClosedHandler(SessionClosed);
-  program.window->attach(*program.session, language);
+  // Every account's TDLib client starts now; the window shows the one that was active.
+  program.accounts = std::make_unique<Accounts>(*program.window, language);
+  GetApp().accounts = program.accounts.get();
 }
 
 void Activate(GApplication *) {
@@ -75,7 +56,7 @@ void Activate(GApplication *) {
     program.window = std::make_unique<MainWindow>(GTK_APPLICATION(program.application));
     GetApp().window = program.window.get();
     if (g_getenv("CONTRAIL_DEBUG")) RegisterDebugActions(G_APPLICATION(program.application), *program.window);
-    StartSession();
+    StartAccounts();
     if (const auto chat = std::exchange(program.restartedChat, std::nullopt)) {
       // Before GTK has put anything on the screen: the GPU's driver isn't set up at all.
       program.window->startWithoutWindow(*chat);
@@ -98,10 +79,10 @@ void Open(GApplication *application, GFile **files, int count, const char *) {
 void Shutdown(GApplication *) {
   auto &program = Instance();
   program.quitting = true;
-  // Closes TDLib properly: its database must not be left in the middle of a write.
+  // Closes every TDLib client properly: a database must not be left in the middle of a write.
   if (program.window) program.window->detach();
-  GetApp().session = nullptr;
-  program.session.reset();
+  GetApp().accounts = nullptr;
+  program.accounts.reset();
   GetApp().window = nullptr;
   program.window.reset();
   Calls::WaitForStoppedMedia();

@@ -83,6 +83,9 @@ class MessageWidget final {
   // In a run of messages from the same sender only the first shows the name and the avatar.
   void setFirstInGroup(bool first);
   void highlight(const MessageItem *item = nullptr);
+  [[nodiscard]] bool canSwipeToReply() const;
+  void showReplyHint(int direction, bool armed);
+  void replyFromSwipe();
   // Only the rows near the screen keep their pictures decoded: far off they show the blurred thumbnail, and the
   // texture and its memory go. The downloads and the sizes stay. A new row of a chat has its pictures decoded
   // once the chat finds it near.
@@ -91,6 +94,7 @@ class MessageWidget final {
   // texts; a tap on the media (or the button) `index`, as a finger does it; a tap on a link or spoiler with `part`.
   [[nodiscard]] std::string debugDescribe() const;
   void debugTap(int index);
+  void debugSwipe(double dx, double dy);
   [[nodiscard]] bool debugTapText(const std::string &part);
 
  private:
@@ -162,7 +166,7 @@ class MessageWidget final {
   void showPicture(Cell &cell, const Td::File &file);
   void updateDocumentState(Cell &cell, const Td::File &file);
   void updateStatus(Cell &cell, const Td::File &file);
-  void setupGestures(GtkWidget *widget, MessageItem *item, bool swipe);
+  void setupGestures(GtkWidget *widget, MessageItem *item);
   void openOnTap(GtkWidget *widget, MessageItem *item, Td::FileId file);
   void clearFiles();
   [[nodiscard]] MessageItem *mainItem() const;
@@ -171,12 +175,14 @@ class MessageWidget final {
   ChatView &_chat;
   GtkWidget *_row = nullptr;
   GtkWidget *_content = nullptr;
+  GtkWidget *_swipeHint = nullptr;
   GtkWidget *_name = nullptr;
   GtkWidget *_avatar = nullptr;
   GtkWidget *_footer = nullptr;
   GtkWidget *_footerTime = nullptr;
   GtkWidget *_footerStatus = nullptr;
   GtkWidget *_reactions = nullptr;
+  GtkWidget *_inlineKeyboard = nullptr;  // A bot's buttons under the bubble (bot_buttons.hpp).
   std::string _reactionsLayout;  // What the chips show (ReactionsLayoutKey), and their numbers.
   std::string _reactionsCounts;
   bool _replyPending = false;

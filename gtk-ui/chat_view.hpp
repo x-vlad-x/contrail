@@ -17,6 +17,7 @@
 
 namespace Contrail {
 
+class BotPanel;
 class ChatLiveBar;
 class AttachDialog;
 class AudioPlayer;
@@ -57,18 +58,22 @@ class ChatView final {
   void openChat(Td::ChatId chat);
   // A photo opens in the viewer (photo_viewer.hpp); a picture that isn't one of a photo's sizes opens outside.
   void openPhoto(const MessageItem &item, Td::FileId file);
-  // The viewer's Save: as the menu's, the photo copied to Pictures once it is downloaded.
-  void saveFromViewer(std::int64_t id) { saveFile(id); }
+  // The viewer can show media from farther back than the rows held here.
+  void saveMedia(Td::FileId file, std::string path, std::string name, bool photo);
   // A tap on a file: opens it if it is here, stops its download if it runs, starts one otherwise. Videos, GIFs,
   // stickers and pictures open by themselves once downloaded, as in 0.3.1; other files with a second tap.
   void openDocument(const MessageItem &item, Td::FileId file);
   [[nodiscard]] bool opensWhenLoaded(Td::FileId file) const;
-  void showMessageMenu(const MessageItem &item, GtkWidget *widget, double x, double y);
+  void showMessageMenu(const MessageItem &item, GtkWidget *widget, double x, double y, bool touch = false);
   // The menu open on a message inside `row` goes now: the row is being destroyed or built again.
   void dropMessageMenu(GtkWidget *row);
   void replyTo(const MessageItem &item);
   [[nodiscard]] ReplyPreview replyPreview(const MessageItem &item) const;
   void sendText(const std::string &text);  // Bot commands from links.
+  // Bots: text into the field, as if typed ("@bot query" of an inline button); a chat with nothing in it, where
+  // the Start button goes.
+  void putInField(const std::string &text);
+  [[nodiscard]] bool historyEmpty() const;
   // The sponsored message's button, text or media was tapped (`media`): Telegram counts it.
   void sponsoredClicked(const MessageItem &item, bool media);
   // Locations: the picker sends to this chat (or topic), as a reply to the message chosen; a location's message
@@ -100,6 +105,7 @@ class ChatView final {
   void debugSend(const std::string &text);
   void debugType(const std::string &text);  // Into the field, not sent: a draft.
   void debugReply();
+  void debugSwipe(std::int64_t number, double dx, double dy);
   void debugEdit(const std::string &text);
   void debugDelete();
   void debugEditLast();  // The up arrow in an empty field.
@@ -107,7 +113,7 @@ class ChatView final {
   void debugForwardMode(bool names);
   void debugForwardCancel();
   void debugForwardMenu();
-  void debugMessageMenu(std::int64_t number);  // Of message N (its server number), 0: the newest.
+  void debugMessageMenu(std::int64_t number, bool touch = false);  // 0: the newest.
   void debugPin(std::int64_t number, bool pin);  // As the menu's Pin or Unpin does: the question comes.
   void debugPinnedBar(const std::string &what);  // tap | close | list | state
   void debugPinnedList(const std::string &what);  // state | pick N | action
@@ -142,6 +148,8 @@ class ChatView final {
   // play N (message N's voice or song, as its button) | pause | seek FRACTION | drag FRACTION (along the bar,
   // let go there) | stop.
   void debugPlayer(const std::string &what);
+  // The bot panel's commands (BotPanel::debug); "bot: no panel" in a chat without one.
+  void debugBot(const std::string &name, const std::string &rest);
 
  private:
   // One call of a function some time later. Started again, it waits from the start.
@@ -305,6 +313,8 @@ class ChatView final {
   GtkWidget *_list = nullptr;
   GtkWidget *_topSpacer = nullptr;
   GtkWidget *_scroll = nullptr;
+  GtkGesture *_replySwipe = nullptr;
+  std::int64_t _swipeMessage = 0;
   GtkWidget *_toBottom = nullptr;
   GtkWidget *_toBottomBadge = nullptr;  // The unread count on it.
   GtkWidget *_jumpBox = nullptr;  // The buttons to the unread mentions and reactions, above _toBottom.
@@ -333,6 +343,8 @@ class ChatView final {
   GtkWidget *_pinnedDialog = nullptr;  // The list of them while it is open.
   std::vector<GtkWidget *> _dialogs;  // holdDialog()
   std::unique_ptr<ChatLiveBar> _liveBar;
+  std::unique_ptr<BotPanel> _botPanel;  // In a bot's chat and in groups only.
+  bool _wasEmpty = false;  // Whether the chat had messages when the composer was last refreshed.
   SignalConnections _signals;
 
   std::vector<std::unique_ptr<MessageItem>> _items;
@@ -401,6 +413,8 @@ class ChatView final {
   double _lastScrollValue = 0.;
   std::uint64_t _interactionUpdates = 0;  // Of held messages, for the debug state.
   GtkWidget *_messageMenu = nullptr;  // Open on a message (a weak pointer).
+  AdwDialog *_messageSheet = nullptr;
+  GtkWidget *_messageSheetAnchor = nullptr;
 
   // True: opens by itself once downloaded (a video); false: only if the answer finds it here already.
   std::unordered_map<Td::FileId, bool> _openWhenLoaded;

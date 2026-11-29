@@ -1,4 +1,5 @@
 #include "calls.hpp"
+#include "accounts.hpp"
 #include "call_camera.hpp"
 
 #include "main_window.hpp"
@@ -64,9 +65,9 @@ std::vector<Calls::Camera> Cameras() {
 }
 } // namespace
 
-CallView::CallView(MainWindow &window, Td::Store &store)
+CallView::CallView(MainWindow &window, Td::Store &store, CallBackend &backend)
     : _parent(window), _store(store)
-    , _backend(store.client(), g_getenv("CONTRAIL_SCENARIO") ? Calls::MakeScenarioMedia : Calls::StartMedia)
+    , _backend(backend)
     , _tones(Calls::MakeTonePlayer())
     , _audio([this] { updateAudioRoute(); }, Td::DataDirectory() + "/call-volumes.ini")
     , _proximity([this](bool near) { setProximityShield(near); })
@@ -181,14 +182,11 @@ CallView::CallView(MainWindow &window, Td::Store &store)
   });
   _signals.clicked(_switchCamera, [this] { switchCamera(); });
   _signals.clicked(_speaker, [this] { chooseAudioOutput(); });
-  _backend.setChanged([this] { refresh(); });
   _backend.setFrames([this](Calls::Frame frame, bool local) { showFrame(std::move(frame), local); });
 }
 
 CallView::~CallView() {
-  _backend.setChanged(nullptr);
   _backend.setFrames(nullptr);
-  _backend.hangup();
   _proximity.setEnabled(false);
   _idle.set(false);
   _ringer.stop();
@@ -310,7 +308,8 @@ void CallView::refresh() {
   } else _notification.showOngoing(name(), text);
   updateProximity();
   updateLockScreen();
-  _parent.setCallStatus(active ? name() + " · " + text : std::string());
+  const auto otherCall = _parent.accounts() ? _parent.accounts()->activeCall() : nullptr;
+  if (!otherCall || otherCall == this) _parent.setCallStatus(active ? name() + " · " + text : std::string());
   if (active && !_timer) _timer = g_timeout_add_seconds(1, +[](gpointer data) -> gboolean {
     static_cast<CallView *>(data)->refresh(); return G_SOURCE_CONTINUE;
   }, this);

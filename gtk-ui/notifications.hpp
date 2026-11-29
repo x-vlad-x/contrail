@@ -21,7 +21,8 @@ class MainWindow;
 // can take text, an answer is sent from the notification itself.
 class Notifier final {
  public:
-  Notifier(Td::Store &store, MainWindow &window);
+  // `slot`: the account's, so that a tap on a notification shows that account first.
+  Notifier(Td::Store &store, MainWindow &window, int slot);
   ~Notifier();
   Notifier(const Notifier &) = delete;
   Notifier &operator=(const Notifier &) = delete;
@@ -80,19 +81,20 @@ class Notifier final {
   void markRead(const Group &group);
   void reply(const Group &group, const std::string &text);
   [[nodiscard]] Group *byShown(std::uint32_t id);
-  // A notification of the process before this one (TakeOver), by its group's id.
+  // A notification of the process before this one (TakeOver), by account and notification group.
   struct Handed {
     std::uint32_t shown = 0;
     Td::ChatId chat = 0;
     std::int32_t topic = 0;
     std::int64_t message = 0;  // The newest.
   };
-  static std::map<std::int32_t, Handed> &HandedOver();
+  static std::map<std::int32_t, Handed> &HandedOver(int slot);
   void takeHandedOver(Group &group);
   [[nodiscard]] std::optional<Group> handedGroup(std::uint32_t id) const;
 
   Td::Store &_store;
   MainWindow &_window;
+  const int _slot;
   Td::Lifetime _lifetime;
   GDBusConnection *_bus = nullptr;
   GCancellable *_cancellable = nullptr;

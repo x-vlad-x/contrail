@@ -61,6 +61,30 @@ struct Chat {
   bool canSendFilesAll = true;  // The members may send photos, videos, files or voice (the chat's permissions).
   bool forum = false;        // A supergroup with topics: its messages are read and written in them.
   bool supergroup = false;
+  // The message whose reply keyboard the chat shows (a bot's), 0 for none: the keyboard itself is fetched with it.
+  std::int64_t replyMarkupMessage = 0;
+};
+
+// A command a bot offers: "help" with what it does.
+struct BotCommand {
+  std::string command;  // Without the slash.
+  std::string description;
+};
+
+// The commands of a bot that is in a group, from the group's full info.
+struct GroupBot {
+  UserId bot = 0;
+  std::vector<BotCommand> commands;
+};
+
+// What a bot's chat shows of its info (userFullInfo.bot_info), kept for the bots whose chats were opened.
+struct BotInfo {
+  std::vector<BotCommand> commands;
+  // Telegram's menu button next to the field: the commands by default, or a web app with its own label and url.
+  std::string menuText;
+  std::string menuUrl;
+  std::string description;  // What the bot says about itself in its empty chat.
+  bool blocked = false;     // This account blocked it: Restart in the place of Start.
 };
 
 // This account in a group or a channel.
@@ -80,6 +104,7 @@ struct Group {
   // Slow mode (a supergroup's full info): the seconds between messages, and when this account may send again.
   int slowModeDelay = 0;
   std::int64_t slowModeUntil = 0;  // g_get_monotonic_time() microseconds.
+  std::vector<GroupBot> bots;      // The bots with commands here (the full info).
 };
 
 // A topic of a group with topics. What its row shows is kept as a chat's is (the name in `row.title`; `row.muted`
@@ -158,8 +183,14 @@ class Store final {
   // and whether it holds at all (then only one message goes at a time).
   [[nodiscard]] int slowModeLeft(const Chat &chat) const;
   [[nodiscard]] bool slowModeApplies(const Chat &chat) const;
-  // A supergroup's full info, from its update or an answer to getSupergroupFullInfo.
+  // A group's full info, from its update or an answer to getSupergroupFullInfo / getBasicGroupFullInfo. The chat's
+  // handlers are told: the slow mode and the bots' commands come with it.
   void setSupergroupFullInfo(std::int64_t supergroup, const api::supergroupFullInfo &info);
+  void setBasicGroupFullInfo(std::int64_t group, const api::basicGroupFullInfo &info);
+  // A bot's info: null until it came. loadBotInfo() asks for it once; updateUserFullInfo keeps it, and the user's
+  // handlers are told as of a change to the user.
+  [[nodiscard]] const BotInfo *botInfo(UserId bot) const;
+  void loadBotInfo(UserId bot);
   // Whether this account may pin and unpin messages in the chat: otherwise it can only hide the pinned bar.
   [[nodiscard]] bool canPin(const Chat &chat) const;
   [[nodiscard]] UserId selfId() const { return _selfId; }
@@ -180,15 +211,15 @@ class Store final {
 
   // Asks for the next chats of a list. Quietly does nothing while a request runs or when the list is complete.
   void loadMore(ListKind kind, int limit = 50);
+  using Failed = std::function<void(api::error &)>;
   // Asks for a file; progress comes through onFile. Priority 1 to 32, higher goes first.
-  void download(FileId id, int priority = 1);
+  void download(FileId id, int priority = 1, Failed failed = nullptr);
   // A file is being downloaded or uploaded.
   [[nodiscard]] bool transferring() const;
   // Downloads from `offset` on (TDLib then moves its download there): what a player needs next.
   void downloadFrom(FileId id, int priority, std::int64_t offset);
   void cancelDownload(FileId id);
   // `failed` as in Client::request: without it the error goes to the client's handler.
-  using Failed = std::function<void(api::error &)>;
   void setMuted(ChatId id, bool muted, Failed failed = nullptr);
   // Reads everything in the chat, closed or open, and takes away the "unread" mark.
   void markRead(ChatId id, Failed failed = nullptr);
@@ -254,6 +285,7 @@ class Store final {
   void setNotificationSettings(Chat &chat, const api::chatNotificationSettings &settings);
   void setScopeMuted(int scope, bool muted);
   void setAction(api::updateChatAction &update);
+  void setBotInfo(UserId bot, const api::userFullInfo &info);
   void addFile(const api::file &file);
   void chatChanged(ChatId id);
   void listChanged(ListKind kind);
@@ -276,6 +308,8 @@ class Store final {
   std::unordered_map<FileId, File> _files;
   std::unordered_map<std::int64_t, Group> _basicGroups;
   std::unordered_map<std::int64_t, Group> _supergroups;
+  std::unordered_map<UserId, BotInfo> _bots;
+  std::set<UserId> _botsAsked;
   ListState _lists[2];
   std::unordered_map<std::int64_t, std::string> _groupUsernames;  // Only the supergroups that have one.
   std::unordered_map<ChatId, std::vector<ChatAction>> _actions;

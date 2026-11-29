@@ -1,5 +1,8 @@
 #include "message.hpp"
 
+#include "touch_actions.hpp"
+
+#include "bot_buttons.hpp"
 #include "chat_view.hpp"
 #include "layout.hpp"
 #include "location_ui.hpp"
@@ -718,7 +721,7 @@ void MessageWidget::refresh() {
   _taps.clear();
   // A menu open on the old widgets goes with them.
   _chat.dropMessageMenu(_row);
-  _name = _avatar = _footer = _footerTime = _footerStatus = _reactions = nullptr;
+  _name = _avatar = _footer = _footerTime = _footerStatus = _reactions = _inlineKeyboard = nullptr;
   build();
 }
 
@@ -761,6 +764,7 @@ MessageItem *MessageWidget::mainItem() const {
 
 void MessageWidget::build() {
   ++rowBuilds;
+  _swipeHint = nullptr;
   const auto first = _items.front();
   gtk_widget_set_visible(_row, TRUE);
   if (!first->data) {
@@ -820,7 +824,18 @@ void MessageWidget::build() {
   gtk_widget_add_css_class(bubble, "bubble");
   gtk_widget_add_css_class(bubble, out ? "outgoing" : "incoming");
   // Its width mustn't depend on the row's height: see MakeHeightForWidthBin().
-  gtk_box_append(GTK_BOX(line), MakeHeightForWidthBin(bubble));
+  auto *bubbleBin = MakeHeightForWidthBin(bubble);
+  // A bot's inline keyboard goes under the bubble, as wide as it; the media come first, so the taps of its buttons
+  // follow theirs.
+  const auto keyboardLater = _items.size() == 1 && first->data->reply_markup_
+      && first->data->reply_markup_->get_id() == api::replyMarkupInlineKeyboard::ID;
+  if (keyboardLater) {
+    auto *column = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    gtk_box_append(GTK_BOX(column), bubbleBin);
+    gtk_box_append(GTK_BOX(line), column);
+  } else {
+    gtk_box_append(GTK_BOX(line), bubbleBin);
+  }
 
   if (showSender) {
     _name = gtk_label_new(SenderName(store, from).c_str());
@@ -869,7 +884,7 @@ void MessageWidget::build() {
         gtk_box_append(GTK_BOX(box), MakeTextLabel(*text));
       }
       cell.widget = box;
-      setupGestures(box, item, false);
+      setupGestures(box, item);
       gtk_box_append(GTK_BOX(bubble), box);
     }
   } else {
@@ -901,8 +916,15 @@ void MessageWidget::build() {
   gtk_box_append(GTK_BOX(bubble), _footer);
   setupDoubleTap(bubble);
 
-  setupGestures(bubble, mainItem(), true);
-  gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(_row), line);
+  setupGestures(bubble, mainItem());
+  if (keyboardLater) {
+    _inlineKeyboard = MakeInlineKeyboard(_chat, *first, _taps);
+    if (_inlineKeyboard) gtk_box_append(GTK_BOX(gtk_widget_get_parent(bubbleBin)), _inlineKeyboard);
+  }
+  auto *swipeArea = gtk_overlay_new();
+  gtk_overlay_set_child(GTK_OVERLAY(swipeArea), line);
+  _swipeHint = AddSwipeHint(GTK_OVERLAY(swipeArea));
+  gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(_row), swipeArea);
   _content = line;
 }
 
@@ -1172,7 +1194,7 @@ GtkWidget *MessageWidget::buildGridCell(Cell &cell, int width, int height) {
   }
   gtk_overlay_add_overlay(GTK_OVERLAY(overlay), cell.status);
   cell.widget = overlay;
-  setupGestures(overlay, item, false);
+  setupGestures(overlay, item);
   if (shown) updateStatus(cell, FileState(_chat.store(), *shown));
   return overlay;
 }
@@ -1916,13 +1938,14 @@ void MessageWidget::openOnTap(GtkWidget *widget, MessageItem *item, Td::FileId f
 
 // The menu belongs to the message under the finger: a cell of an album has its own, which wins over
 // the bubble's (the bubble's is for the album as a whole).
-void MessageWidget::setupGestures(GtkWidget *widget, MessageItem *item, bool swipe) {
+void MessageWidget::setupGestures(GtkWidget *widget, MessageItem *item) {
   auto *longPress = gtk_gesture_long_press_new();
   gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(longPress), TRUE);
   _signals.connect<void(GtkGestureLongPress *, double, double)>(
       longPress, "pressed", [=, this](GtkGestureLongPress *gesture, double x, double y) {
+        if (!TapAllowed()) return;
         gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-        _chat.showMessageMenu(*item, widget, x, y);
+        _chat.showMessageMenu(*item, widget, x, y, true);
       });
   gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(longPress));
   auto *rightClick = gtk_gesture_click_new();
@@ -1933,19 +1956,24 @@ void MessageWidget::setupGestures(GtkWidget *widget, MessageItem *item, bool swi
         _chat.showMessageMenu(*item, widget, x, y);
       });
   gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(rightClick));
-  if (!swipe) return;
-  // Swipe left to reply, as in the phone apps.
-  // An unrestricted drag wins the touch sequence over the parent scrolled window. Pan denies
-  // vertical movement early, so touching message text still scrolls the conversation.
-  auto *pan = gtk_gesture_pan_new(GTK_ORIENTATION_HORIZONTAL);
-  gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(pan), TRUE);
-  _signals.connect<void(GtkGestureDrag *, double, double)>(
-      pan, "drag-end", [=, this](GtkGestureDrag *, double dx, double dy) {
-        if (dx < -80 && std::abs(dy) < 40) {
-          _chat.replyTo(*item);
-        }
-      });
-  gtk_widget_add_controller(widget, GTK_EVENT_CONTROLLER(pan));
+}
+
+bool MessageWidget::canSwipeToReply() const {
+  const auto item = mainItem();
+  const auto chat = _chat.store().chat(_chat.chat());
+  return item && !item->local() && !item->sponsored && !isService() && chat && _chat.store().canWrite(*chat);
+}
+
+void MessageWidget::showReplyHint(int direction, bool armed) {
+  if (_swipeHint) ShowSwipeHint(_swipeHint, direction, armed, "mail-reply-sender-symbolic");
+}
+
+void MessageWidget::replyFromSwipe() {
+  if (canSwipeToReply()) _chat.replyTo(*mainItem());
+}
+
+void MessageWidget::debugSwipe(double dx, double dy) {
+  if (SwipeArmed(dx, dy)) replyFromSwipe();
 }
 
 namespace {
@@ -1978,6 +2006,7 @@ std::string MessageWidget::debugDescribe() const {
   auto out = std::string("row=") + std::to_string(gtk_widget_get_width(_row)) + "x"
              + std::to_string(gtk_widget_get_height(_row)) + " taps=" + std::to_string(_taps.size());
   if (item()->sponsored) out += " sponsored";
+  if (_inlineKeyboard) out += " keyboard=" + DescribeInlineKeyboard(_inlineKeyboard);
   if (_footerStatus && gtk_widget_get_visible(_footerStatus)) {
     const auto icon = gtk_image_get_icon_name(GTK_IMAGE(_footerStatus));
     out += std::string(" status=") + (icon ? icon : "");

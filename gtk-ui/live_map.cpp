@@ -80,7 +80,7 @@ LiveMap::LiveMap(MainWindow &window, Td::ChatId chat)
       _locations(std::make_unique<ChatLiveLocations>(_store, chat)) {
   build();
   _locations->onChanged([this] { refresh(); });
-  Live().onChanged([this] { refreshRows(); }, _lifetime);
+  Live(_store).onChanged([this] { refreshRows(); }, _lifetime);
   _poll = g_timeout_add_seconds(kPollInterval, +[](gpointer data) -> gboolean {
     static_cast<LiveMap *>(data)->_locations->request();
     return G_SOURCE_CONTINUE;
@@ -91,7 +91,7 @@ LiveMap::LiveMap(MainWindow &window, Td::ChatId chat)
   });
   _fix = Location().recent(60);
   // The device's position goes to this chat already: it is wanted on the map too.
-  if (Live().sharingIn(_chat)) startWatch();
+  if (Live(_store).sharingIn(_chat)) startWatch();
   refresh();
   g_message("Live map: shown for %lld", (long long)chat);
 }
@@ -285,7 +285,7 @@ void LiveMap::refreshRows() {
   const auto any = !_locations->active().empty();
   gtk_widget_set_visible(_list, any);
   gtk_widget_set_visible(_empty, !any);
-  const auto sharing = Live().sharingIn(_chat) != 0;
+  const auto sharing = Live(_store).sharingIn(_chat) != 0;
   gtk_button_set_label(GTK_BUTTON(_share),
                        (sharing ? Translated("Stop Sharing My Location", "Остановить трансляцию", "Зупинити трансляцію")
                         : _shareWhenLocated
@@ -340,8 +340,8 @@ void LiveMap::received(const GeoFix &fix) {
 }
 
 void LiveMap::shareOrStop() {
-  if (const auto sharing = Live().sharingIn(_chat)) {
-    Live().stop(_chat, sharing);
+  if (const auto sharing = Live(_store).sharingIn(_chat)) {
+    Live(_store).stop(_chat, sharing);
     return;
   }
   const auto weak = std::weak_ptr<char>(_alive);
@@ -360,8 +360,8 @@ void LiveMap::shareOrStop() {
 
 void LiveMap::startSharing(std::int32_t period) {
   const auto known = _store.chat(_chat);
-  if (!_fix || !known || !_store.canWrite(*known) || Live().sharingIn(_chat)) return;
-  Live().start(_chat, 0, 0, period, *_fix);
+  if (!_fix || !known || !_store.canWrite(*known) || Live(_store).sharingIn(_chat)) return;
+  Live(_store).start(_chat, 0, 0, period, *_fix);
   // The device's position stays on the map while this chat sees it.
   startWatch();
 }
@@ -398,10 +398,10 @@ void ShowLiveMap(MainWindow &window, Td::ChatId chat) {
 
 bool LiveMapDebugCommand(MainWindow &window, const std::string &name, const std::string &rest) {
   if (name == "live-locations") {
-    g_message("Live locations: %s", Live().debugState().c_str());
+    if (auto *store = window.store()) g_message("Live locations: %s", Live(*store).debugState().c_str());
     return true;
   } else if (name == "live-update") {
-    Live().debugUpdate();
+    if (auto *store = window.store()) Live(*store).debugUpdate();
     return true;
   } else if (name == "live-bar" || name == "live-bar-tap") {
     const auto bar = window.chatView() ? window.chatView()->liveBar() : nullptr;

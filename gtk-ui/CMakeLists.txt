@@ -68,8 +68,11 @@ target_link_libraries(tdlib INTERFACE
 
 # Everything but the entry point: the tests link it too.
 add_library(contrail_core STATIC
+  accounts.cpp
   album_layout.cpp
   app.cpp
+  bot_buttons.cpp
+  bot_panel.cpp
   chat_list.cpp
   chat_live_locations.cpp
   chat_view.cpp
@@ -101,6 +104,7 @@ add_library(contrail_core STATIC
   td/strings.cpp
   text.cpp
   topic_list.cpp
+  touch_actions.cpp
   userpics.cpp
   zoom_view.cpp)
 # Settings and the app in the background: notifications, the tray icon, memory, the proxy.

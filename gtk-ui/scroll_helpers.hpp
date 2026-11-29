@@ -58,7 +58,11 @@ inline void TrackTap(GdkEvent *event) {
     if (std::hypot(x - tapState.x, y - tapState.y) > kTapSlop) tapState.moved = true;
   } else if (type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL || type == GDK_BUTTON_RELEASE) {
     tapState.pressed = false;
-    if (hasPosition && std::hypot(x - tapState.x, y - tapState.y) > kTapSlop) tapState.moved = true;
+    if (type == GDK_TOUCH_CANCEL || (hasPosition && std::hypot(x - tapState.x, y - tapState.y) > kTapSlop)) {
+      tapState.moved = true;
+    }
+  } else if (type == GDK_KEY_PRESS) {
+    tapState = {};
   }
 }
 

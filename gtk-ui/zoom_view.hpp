@@ -2,6 +2,7 @@
 
 #include <gtk/gtk.h>
 
+#include <functional>
 #include <string>
 
 namespace Contrail {
@@ -16,6 +17,9 @@ GtkWidget *ZoomViewNew();
 void ZoomViewSetPhoto(GtkWidget *view, GdkTexture *texture, int width, int height);
 // A better picture of the same photo (the full size after the thumbnail): the view stays where it is.
 void ZoomViewSetTexture(GtkWidget *view, GdkTexture *texture);
+void ZoomViewSetVideo(GtkWidget *view, GtkMediaStream *stream, int width, int height);
+// A tap or a swipe on the fitted image belongs to the viewer; a zoomed image keeps its drag for panning.
+void ZoomViewSetNavigation(GtkWidget *view, std::function<void()> tap, std::function<void(double, double)> swipe);
 
 // For the debug actions: the zoom view under `root`, and where it is (scale, the photo's rectangle, the
 // point of the photo in the middle of the view, the texture's size).

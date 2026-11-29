@@ -1,5 +1,9 @@
 #include "chat_list.hpp"
 
+#include "scroll_helpers.hpp"
+#include "touch_actions.hpp"
+
+#include "accounts.hpp"
 #include "main_window.hpp"
 #include "td/chat_row.hpp"
 #include "td/dates.hpp"
@@ -77,6 +81,7 @@ ChatList::ChatList(Td::Store &store, Td::ListKind kind, MainWindow &window)
 }
 
 ChatList::~ChatList() {
+  closeTouchMenu();
   if (_searchTimer) g_source_remove(_searchTimer);
   if (_refreshSource) g_source_remove(_refreshSource);
   if (_loadSource) g_source_remove(_loadSource);
@@ -146,7 +151,7 @@ void ChatList::buildPage() {
   gtk_widget_add_css_class(_list, "chat-list");
   gtk_list_view_set_single_click_activate(GTK_LIST_VIEW(_list), TRUE);
   _connections.connect<void(GtkListView *, guint)>(_list, "activate", [this](GtkListView *, guint position) {
-    if (position < _shown.size()) activate(_shown[position]);
+    if (position < _shown.size() && TapAllowed()) activate(_shown[position]);
   });
 
   _scroll = gtk_scrolled_window_new();
@@ -155,7 +160,10 @@ void ChatList::buildPage() {
   gtk_widget_set_vexpand(_scroll, TRUE);
   auto *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(_scroll));
   // Before the end comes into view, and also when a short list doesn't fill the window and can't be scrolled.
-  _connections.connect<void(GtkAdjustment *)>(adjustment, "value-changed", [this](GtkAdjustment *) { loadMoreIfNear(); });
+  _connections.connect<void(GtkAdjustment *)>(adjustment, "value-changed", [this](GtkAdjustment *) {
+    NoteListMotion();
+    loadMoreIfNear();
+  });
   _connections.connect<void(GtkAdjustment *)>(adjustment, "changed", [this](GtkAdjustment *) { loadMoreIfNear(); });
 
   _stack = gtk_stack_new();
@@ -178,6 +186,22 @@ GtkWidget *ChatList::buildMenu() {
   g_menu_append(section, Tr("lng_saved_messages").c_str(), "contrail.saved");
   g_menu_append(section, Tr("lng_contacts_header").c_str(), "contrail.contacts");
   g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
+  // The other accounts, by name, and room for one more: as the phone apps' side menu. The list is built again with
+  // the account shown, so this is always current.
+  const auto accounts = GetApp().accounts;
+  if (accounts && (accounts->all().size() > 1 || accounts->canAdd())) {
+    auto *section3 = g_menu_new();
+    for (const auto &account : accounts->all()) {
+      if (account.get() == accounts->active()) continue;
+      auto *item = g_menu_item_new(account->name().c_str(), nullptr);
+      g_menu_item_set_action_and_target_value(item, "contrail.account", g_variant_new_int32(account->slot()));
+      g_menu_append_item(section3, item);
+      g_object_unref(item);
+    }
+    if (accounts->canAdd()) g_menu_append(section3, Tr("lng_menu_add_account").c_str(), "contrail.add-account");
+    g_menu_append_section(menu, nullptr, G_MENU_MODEL(section3));
+    g_object_unref(section3);
+  }
   auto *section2 = g_menu_new();
   g_menu_append(section2, Tr("lng_menu_settings").c_str(), "contrail.settings");
   g_menu_append(section2, (Tr("lng_menu_about") + " Contrail").c_str(), "contrail.about");
@@ -188,6 +212,18 @@ GtkWidget *ChatList::buildMenu() {
   g_object_unref(menu);
 
   auto *group = g_simple_action_group_new();
+  auto *account = g_simple_action_new("account", G_VARIANT_TYPE_INT32);
+  _connections.connect<void(GSimpleAction *, GVariant *)>(account, "activate", [this](GSimpleAction *, GVariant *slot) {
+    if (slot) _window.showAccount(g_variant_get_int32(slot));
+  });
+  g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(account));
+  g_object_unref(account);
+  auto *addAccount = g_simple_action_new("add-account", nullptr);
+  _connections.connect<void(GSimpleAction *, GVariant *)>(addAccount, "activate", [](GSimpleAction *, GVariant *) {
+    if (const auto accounts = GetApp().accounts) accounts->add();
+  });
+  g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(addAccount));
+  g_object_unref(addAccount);
   auto *saved = g_simple_action_new("saved", nullptr);
   _connections.connect<void(GSimpleAction *, GVariant *)>(saved, "activate", [this](GSimpleAction *, GVariant *) {
     openSavedMessages();
@@ -285,23 +321,41 @@ void ChatList::setupRow(GtkListItem *item) {
   gtk_box_append(GTK_BOX(column), bottom);
 
   gtk_box_append(GTK_BOX(row->box), column);
-  gtk_box_append(GTK_BOX(row->root), row->box);
+  auto *swipeArea = gtk_overlay_new();
+  gtk_overlay_set_child(GTK_OVERLAY(swipeArea), row->box);
+  gtk_box_append(GTK_BOX(row->root), swipeArea);
+  auto *hint = AddSwipeHint(GTK_OVERLAY(swipeArea));
+  const auto action = [this, row](int direction) {
+    return row->entry.kind == RowKind::Chat ? swipeAction(row->entry.id, direction) : nullptr;
+  };
+  row->swipe = AddTouchSwipe(swipeArea, [action](int direction) { return action(direction) != nullptr; },
+      [action, hint](int direction, bool armed) {
+        if (const auto label = direction ? action(direction) : nullptr) {
+          const auto icon = direction < 0 ? "folder-symbolic" : "mail-mark-read-symbolic";
+          ShowSwipeHint(hint, direction, armed, icon, Tr(label).c_str());
+        } else {
+          ShowSwipeHint(hint, 0, false, nullptr);
+        }
+      }, [this, row, action](int direction) {
+        if (action(direction)) rowAction(row->entry.id, direction < 0 ? "archive" : "read-toggle");
+      });
 
   // Long press (touch) or right click: the chat's menu. The rows go before this object does, see the destructor.
-  const auto menu = [this, row](double x, double y) {
-    if (row->entry.kind == RowKind::Chat) showContextMenu(row->entry.id, row->root, x, y);
+  const auto menu = [this, row](double x, double y, bool touch) {
+    if (row->entry.kind == RowKind::Chat) showContextMenu(row->entry.id, row->root, x, y, touch);
   };
   auto *longPress = gtk_gesture_long_press_new();
   gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(longPress), TRUE);
   Connect<void(GtkGestureLongPress *, double, double)>(longPress, "pressed", [menu](GtkGestureLongPress *gesture, double x, double y) {
+    if (!TapAllowed()) return;
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-    menu(x, y);
+    menu(x, y, true);
   });
   gtk_widget_add_controller(row->root, GTK_EVENT_CONTROLLER(longPress));
   auto *rightClick = gtk_gesture_click_new();
   gtk_gesture_single_set_button(GTK_GESTURE_SINGLE(rightClick), GDK_BUTTON_SECONDARY);
   Connect<void(GtkGestureClick *, int, double, double)>(rightClick, "pressed", [menu](GtkGestureClick *, int, double x, double y) {
-    menu(x, y);
+    menu(x, y, false);
   });
   gtk_widget_add_controller(row->root, GTK_EVENT_CONTROLLER(rightClick));
 
@@ -324,6 +378,7 @@ void ChatList::bindRow(GtkListItem *item) {
 
 void ChatList::unbindRow(GtkListItem *item) {
   auto *row = static_cast<Row *>(g_object_get_data(G_OBJECT(item), kRowKey));
+  CancelTouchSwipe(row->swipe);
   // In one change a chat can get a new row before its old one lets go.
   if (const auto it = _bound.find(row->entry.id); it != _bound.end() && it->second == row) _bound.erase(it);
   if (_archiveRow == row) _archiveRow = nullptr;
@@ -334,6 +389,7 @@ void ChatList::updateRow(Row &row) {
   const auto header = row.entry.kind == RowKind::Header;
   gtk_widget_set_visible(row.header, header);
   gtk_widget_set_visible(row.box, !header);
+  gtk_widget_set_visible(gtk_widget_get_parent(row.box), !header);
   switch (row.entry.kind) {
     case RowKind::Chat: updateChatRow(row); break;
     case RowKind::Archive: updateArchiveRow(row); break;
@@ -611,7 +667,7 @@ void ChatList::loadMoreIfNear() {
   }, this);
 }
 
-void ChatList::showContextMenu(Td::ChatId id, GtkWidget *parent, double x, double y) {
+void ChatList::showContextMenu(Td::ChatId id, GtkWidget *parent, double x, double y, bool touch) {
   const auto chat = _store.chat(id);
   if (!chat) return;
   const auto self = isSelf(*chat);
@@ -619,7 +675,8 @@ void ChatList::showContextMenu(Td::ChatId id, GtkWidget *parent, double x, doubl
   auto *menu = g_menu_new();
   g_menu_append(menu, Tr(position.pinned ? "lng_context_unpin_from_top" : "lng_context_pin_to_top").c_str(), "row.pin");
   if (!self) g_menu_append(menu, Tr(chat->muted ? "lng_context_unmute" : "lng_context_mute").c_str(), "row.mute");
-  if (chat->unread > 0 || chat->markedUnread) g_menu_append(menu, Tr("lng_context_mark_read").c_str(), "row.read");
+  const auto read = chat->unread > 0 || chat->markedUnread;
+  if (!self) g_menu_append(menu, Tr(read ? "lng_context_mark_read" : "lng_context_mark_unread").c_str(), "row.read-toggle");
   if (!self && chat->id != _store.repliesChatId()) {
     g_menu_append(menu, Tr(chat->archive.order ? "lng_archived_remove" : "lng_archived_add").c_str(), "row.archive");
   }
@@ -627,18 +684,10 @@ void ChatList::showContextMenu(Td::ChatId id, GtkWidget *parent, double x, doubl
       : chat->kind == Td::ChatKind::Channel ? "lng_profile_leave_channel" : "lng_profile_leave_group";
   g_menu_append(menu, Tr(leave).c_str(), "row.delete");
 
-  auto *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
-  g_object_unref(menu);
-  gtk_widget_set_parent(popover, parent);
-  GdkRectangle rect = {int(x), int(y), 1, 1};
-  gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
-  gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-  DestroyPopoverOnClose(popover);
-
   auto *group = g_simple_action_group_new();
   // The row may show another chat by the time an action runs, and this list may be gone with the session.
   const auto token = _lifetime.token();
-  for (const auto *name : {"pin", "mute", "read", "archive", "delete"}) {
+  for (const auto *name : {"pin", "mute", "read-toggle", "archive", "delete"}) {
     auto *action = g_simple_action_new(name, nullptr);
     Connect<void(GSimpleAction *, GVariant *)>(action, "activate", [this, token, id, name = std::string(name)](GSimpleAction *, GVariant *) {
       if (!token.expired()) rowAction(id, name);
@@ -646,9 +695,39 @@ void ChatList::showContextMenu(Td::ChatId id, GtkWidget *parent, double x, doubl
     g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(action));
     g_object_unref(action);
   }
-  gtk_widget_insert_action_group(popover, "row", G_ACTION_GROUP(group));
+  if (touch && _window.widget()) {
+    closeTouchMenu();
+    _touchMenu = MakeTouchMenu(G_MENU_MODEL(menu), G_ACTION_GROUP(group));
+    Connect<void(AdwDialog *)>(_touchMenu, "closed", [this, token](AdwDialog *dialog) {
+      if (!token.expired() && _touchMenu == dialog) _touchMenu = nullptr;
+    });
+    adw_dialog_present(_touchMenu, _window.widget());
+  } else {
+    auto *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+    gtk_widget_set_parent(popover, parent);
+    GdkRectangle rect = {int(x), int(y), 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    DestroyPopoverOnClose(popover);
+    gtk_widget_insert_action_group(popover, "row", G_ACTION_GROUP(group));
+    gtk_popover_popup(GTK_POPOVER(popover));
+  }
+  g_object_unref(menu);
   g_object_unref(group);
-  gtk_popover_popup(GTK_POPOVER(popover));
+}
+
+void ChatList::closeTouchMenu() {
+  if (auto *dialog = std::exchange(_touchMenu, nullptr)) adw_dialog_force_close(dialog);
+}
+
+const char *ChatList::swipeAction(Td::ChatId id, int direction) const {
+  const auto chat = _store.chat(id);
+  if (!chat || isSelf(*chat)) return nullptr;
+  if (direction < 0) {
+    if (id == _store.repliesChatId()) return nullptr;
+    return chat->archive.order ? "lng_archived_remove" : "lng_archived_add";
+  }
+  return chat->unread || chat->markedUnread ? "lng_context_mark_read" : "lng_context_mark_unread";
 }
 
 void ChatList::rowAction(Td::ChatId id, const std::string &action) {
@@ -662,6 +741,9 @@ void ChatList::rowAction(Td::ChatId id, const std::string &action) {
     _store.setMuted(id, !chat->muted, failed);
   } else if (action == "read") {
     _store.markRead(id, failed);
+  } else if (action == "read-toggle") {
+    if (chat->unread || chat->markedUnread) _store.markRead(id, failed);
+    else send(api::make_object<api::toggleChatIsMarkedAsUnread>(id, true));
   } else if (action == "archive") {
     toggleArchived(id);
   } else if (action == "delete") {
@@ -679,10 +761,23 @@ void ChatList::send(Td::FunctionPtr function) {
 void ChatList::toggleArchived(Td::ChatId id) {
   const auto chat = _store.chat(id);
   if (!chat) return;
-  const auto archive = !chat->archive.order;
+  archiveChat(id, !chat->archive.order, true);
+}
+
+void ChatList::archiveChat(Td::ChatId id, bool archive, bool undo) {
   _store.client().request<api::ok>(
       api::make_object<api::addChatToList>(id, MakeList(archive ? Td::ListKind::Archive : Td::ListKind::Main)),
-      _lifetime, [archive](api::ok &) { ShowToast(Tr(archive ? "lng_archived_added" : "lng_archived_removed")); },
+      _lifetime, [this, id, archive, undo](api::ok &) {
+        const auto text = Tr(archive ? "lng_archived_added" : "lng_archived_removed");
+        if (!undo) {
+          _window.showToast(text);
+          return;
+        }
+        const auto token = _lifetime.token();
+        _window.showToast(text, Tr("lng_wnd_menu_undo"), [this, token, id, archive] {
+          if (!token.expired()) archiveChat(id, !archive, false);
+        });
+      },
       [](api::error &error) { ShowToast(error.message_); });
 }
 
@@ -783,10 +878,17 @@ void ChatList::addFound(const api::chats &chats, bool own) {
   refresh();
 }
 
-void ChatList::debugMenu(int index) {
+void ChatList::debugMenu(int index, bool touch) {
   if (index < 0 || std::size_t(index) >= _shown.size()) return;
   const auto id = _shown[index].id;
-  if (const auto it = _bound.find(id); it != _bound.end()) showContextMenu(id, it->second->root, 10, 10);
+  if (const auto it = _bound.find(id); it != _bound.end()) showContextMenu(id, it->second->root, 10, 10, touch);
+}
+
+void ChatList::debugSwipe(int index, double dx, double dy) {
+  if (index < 0 || std::size_t(index) >= _shown.size() || _shown[index].kind != RowKind::Chat) return;
+  const auto id = _shown[index].id;
+  const auto direction = HorizontalSwipe(dx, dy);
+  if (SwipeArmed(dx, dy) && swipeAction(id, direction)) rowAction(id, direction < 0 ? "archive" : "read-toggle");
 }
 
 void ChatList::debugAction(int index, const std::string &action) {
