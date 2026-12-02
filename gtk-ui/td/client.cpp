@@ -1,4 +1,6 @@
 #include "td/client.hpp"
+#include "debug_perf.hpp"
+#include "scroll_helpers.hpp"
 
 #include <td/telegram/Client.h>
 
@@ -8,7 +10,9 @@
 #include <cstdlib>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <thread>
+#include <tuple>
 
 namespace Contrail::Td {
 namespace {
@@ -16,9 +20,28 @@ namespace {
 // Long enough not to matter: the thread leaves receive() as soon as anything arrives.
 constexpr auto kReceiveTimeout = 3600.;
 // One pass over the queue gives the main loop back after this long, so that a burst of updates can't hold up drawing.
-constexpr auto kDispatchMicroseconds = gint64(8000);
+constexpr auto kDispatchMicroseconds = gint64(4000);
+constexpr auto kInteractiveDispatchMicroseconds = gint64(2500);
+constexpr auto kCoalesceLookahead = 16;
 // For the transport's own requests. TDLib ignores a request with id 0, and the Client's ids count up from 1.
 constexpr auto kInternalRequest = ~std::uint64_t(0);
+
+using UpdateKey = std::tuple<int, std::int64_t, std::int64_t>;
+
+std::optional<UpdateKey> ReplaceableUpdate(const ObjectPtr &object) {
+  const auto type = object->get_id();
+  switch (type) {
+    case api::updateFile::ID:
+      return UpdateKey(type, static_cast<const api::updateFile &>(*object).file_->id_, 0);
+    case api::updateUserStatus::ID:
+      return UpdateKey(type, static_cast<const api::updateUserStatus &>(*object).user_id_, 0);
+    case api::updateMessageInteractionInfo::ID: {
+      const auto &info = static_cast<const api::updateMessageInteractionInfo &>(*object);
+      return UpdateKey(type, info.chat_id_, info.message_id_);
+    }
+    default: return std::nullopt;
+  }
+}
 
 class TdTransport final : public Transport {
  public:
@@ -75,9 +98,34 @@ class TdTransport final : public Transport {
                     [](gpointer data) { delete static_cast<std::shared_ptr<Shared> *>(data); });
   }
 
+  static void Coalesce(Item &item, std::deque<Item> &queue) {
+    if (item.id) return;
+    const auto key = ReplaceableUpdate(item.object);
+    if (!key) return;
+    // A reply, lifecycle update or change to message order is a barrier. Never move a state
+    // update across it, and keep the first position for each key in a run of state updates.
+    auto i = queue.begin();
+    for (auto checked = 0; checked < kCoalesceLookahead && i != queue.end(); ++checked) {
+      if (i->id) break;
+      const auto next = ReplaceableUpdate(i->object);
+      if (!next) break;
+      if (next == key) {
+        item.object = std::move(i->object);
+        i = queue.erase(i);
+      } else {
+        ++i;
+      }
+    }
+  }
+
   static gboolean Dispatch(gpointer data) {
     const auto shared = *static_cast<std::shared_ptr<Shared> *>(data);
-    const auto deadline = g_get_monotonic_time() + kDispatchMicroseconds;
+    const auto start = g_get_monotonic_time();
+    const auto interactive = !activeTouches.empty() || ListMoving();
+    const auto deadline = start + (interactive ? kInteractiveDispatchMicroseconds : kDispatchMicroseconds);
+    const auto debug = DebugPerfEnabled();
+    unsigned items = 0;
+    auto result = G_SOURCE_REMOVE;
     while (true) {
       auto item = Item();
       auto sink = Sink();
@@ -85,15 +133,22 @@ class TdTransport final : public Transport {
         auto lock = std::lock_guard(shared->mutex);
         if (shared->queue.empty() || !shared->sink) {
           shared->scheduled = false;
-          return G_SOURCE_REMOVE;
+          break;
         }
         item = std::move(shared->queue.front());
         shared->queue.pop_front();
+        Coalesce(item, shared->queue);
         sink = shared->sink;
       }
       sink(item.id, std::move(item.object));
-      if (g_get_monotonic_time() >= deadline) return G_SOURCE_CONTINUE;
+      if (debug) ++items;
+      if (g_get_monotonic_time() >= deadline) {
+        result = G_SOURCE_CONTINUE;
+        break;
+      }
     }
+    if (debug && items) RecordDebugWork("Dispatch", start, items);
+    return result;
   }
 
   td::ClientManager _manager;

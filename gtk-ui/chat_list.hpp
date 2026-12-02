@@ -31,6 +31,8 @@ class ChatList final {
   void askToDelete(Td::ChatId id) { confirmDelete(id); }
   void debugScroll(const std::string &where);
   void debugState();
+  void debugAccountMenu();
+  void connectionChanged();
 
  private:
   // Global search results go in the same list: a list view has to be the scrolled window's only child, or it would
@@ -55,16 +57,24 @@ class ChatList final {
     GtkWidget *preview = nullptr;
     GtkWidget *pinned = nullptr;
     GtkWidget *badge = nullptr;
-    GtkGesture *swipe = nullptr;
+    GtkWidget *swipeContent = nullptr;
+    GtkWidget *swipeStart = nullptr;
+    GtkWidget *swipeEnd = nullptr;
     std::string previewMarkup;
+    GtkListItem *item = nullptr;
+    std::string accessible;
   };
 
   void buildPage();
   GtkWidget *buildMenu();
+  GMenu *buildMenuModel() const;
   void setupRow(GtkListItem *item);
   void bindRow(GtkListItem *item);
   void unbindRow(GtkListItem *item);
   void updateRow(Row &row);
+  void describeRow(Row &row, const std::string &label);
+  bool openFocusedMenu();
+  GtkWidget *_rowMenu = nullptr;  // The row menu open, for the debug state (weak).
   void updateChatRow(Row &row);
   void updateArchiveRow(Row &row);
   void updateFoundRow(Row &row);
@@ -72,7 +82,6 @@ class ChatList final {
   void setBadge(Row &row, bool visible, const std::string &text, bool muted);
   void chatChanged(Td::ChatId id);
   void userChanged(Td::UserId id);
-  void connectionChanged();
 
   [[nodiscard]] std::string chatName(const Td::Chat &chat) const;
   [[nodiscard]] bool isSelf(const Td::Chat &chat) const;
@@ -105,10 +114,13 @@ class ChatList final {
 
   AdwNavigationPage *_page = nullptr;
   GtkWidget *_title = nullptr;
+  GtkWidget *_accountMenu = nullptr;
   GtkWidget *_list = nullptr;
   GListStore *_model = nullptr;  // Owned by _selection.
   GtkSingleSelection *_selection = nullptr;  // Owned by the list view.
   GtkWidget *_scroll = nullptr;
+  GtkGesture *_rowSwipe = nullptr;
+  Row *_swipeRow = nullptr;
   GtkWidget *_searchBar = nullptr;
   GtkWidget *_searchEntry = nullptr;
   GtkWidget *_stack = nullptr;

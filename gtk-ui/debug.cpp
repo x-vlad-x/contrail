@@ -2,10 +2,12 @@
 //   tools/phone.sh td-cmd 'tree'
 // Commands: tree (what is on the screen, into the log) | login phone|code|password|name TEXT | chat N | back
 //   state (of the open chat) | scroll top|bottom|PIXELS | send TEXT | type TEXT (a draft) | reply | edit TEXT | delete
+//   perf-stats [raw] (frame presentation, UI work, and TDLib dispatch timings)
+//   delay-links MS (scenario only) | current-chat (chat and topic IDs, including the empty page)
 //   mem | trim | close | search TEXT | archive | list-state | list-scroll top|bottom|PIXELS | list-menu N
 //   list-do N ACTION | archive-do N ACTION (ACTION: pin, mute, read, archive, delete, delete-now without the
 //   question, saved)
-//   list-swipe N DX DY | message-swipe N DX DY | list-touch-menu N | message-touch-menu N
+//   list-swipe N DX DY | archive-swipe N DX DY | message-swipe N DX DY | list-touch-menu N | message-touch-menu N
 //   touch-menu-state | touch-menu-pick N | touch-menu-close
 //   topic N (opens topic N of the group's topics shown) | topic-state | topic-menu N | topic-do N mute|read
 //   forward (the newest message of the open chat: the chats to choose from) | forward-pick N (row N of the chats
@@ -37,6 +39,7 @@
 //   launcher) | bg-restart (the restart without the window, if nothing keeps it, without its minute) | settings (opens them) | settings-state | settings-set KEY 0|1 | settings-about | settings-logout
 //   settings-account SLOT|add (a tap on an account's row, or on Add Account)
 //   Accounts: accounts-state | account-add | account-switch SLOT | account-cancel (the sign-in given up) | account-logout [SLOT]
+//   account-notification SLOT CHAT (scenario only, opens a chat like a notification tap)
 //   login cancel (the Cancel under the phone number)
 //   Bots (bot_panel.cpp): bot-state | bot-menu | bot-command N | bot-start | bot-suggest TEXT | keyboard-toggle
 //   keyboard-tap ROW COL (the reply keyboard); the inline keyboard's buttons are the message's taps after its media
@@ -59,6 +62,7 @@
 //   call-remote-muted|remote-video-off|busy|end|rated | call-rate 1..5 | call-devices
 //   call-tone incoming|outgoing|connecting|ended|busy|stop (plays only a call tone, without calling)
 #include "debug.hpp"
+#include "debug_perf.hpp"
 
 #include "accounts.hpp"
 #include "background_debug.hpp"
@@ -74,12 +78,14 @@
 #include "media/voice_recorder.hpp"
 #include "voice_record_bar.hpp"
 #include "photo_viewer.hpp"
+#include "td/scenario.hpp"
 #include "topic_list.hpp"
 #include "touch_actions.hpp"
 #include "userpics.hpp"
 
 #include <malloc.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 
@@ -215,6 +221,9 @@ void Run(MainWindow &window, const std::string &command) {
     g_message("tree\n%s", out.c_str());
   } else if (name == "chat") {
     window.debugOpenChat(std::atoi(rest.c_str()));
+  } else if (name == "current-chat") {
+    g_message("current-chat: chat=%lld topic=%d content=%d", static_cast<long long>(window.currentChat()),
+              window.currentTopic(), int(window.contentShown()));
   } else if (name == "back") {
     window.debugBack();
   } else if (name == "search") {
@@ -227,12 +236,12 @@ void Run(MainWindow &window, const std::string &command) {
     if (auto *list = window.chatList()) list->debugScroll(rest);
   } else if (name == "list-menu" || name == "list-touch-menu") {
     if (auto *list = window.chatList()) list->debugMenu(std::atoi(rest.c_str()), name == "list-touch-menu");
-  } else if (name == "list-swipe" || name == "message-swipe") {
+  } else if (name == "list-swipe" || name == "archive-swipe" || name == "message-swipe") {
     long long index = 0;
     double dx = 0., dy = 0.;
     if (std::sscanf(rest.c_str(), "%lld %lf %lf", &index, &dx, &dy) == 3) {
-      if (name == "list-swipe") {
-        if (auto *list = window.chatList()) list->debugSwipe(int(index), dx, dy);
+      if (name != "message-swipe") {
+        if (auto *list = window.chatList(name == "archive-swipe")) list->debugSwipe(int(index), dx, dy);
       } else if (auto *chat = window.chatView()) {
         chat->debugSwipe(index, dx, dy);
       }
@@ -330,6 +339,10 @@ void Run(MainWindow &window, const std::string &command) {
     window.chatView()->debugBot(name, rest);
   } else if (name == "state" && window.chatView()) {
     window.chatView()->debugState();
+  } else if (name == "perf-stats") {
+    ReportDebugPerf(window.widget(), rest == "raw");
+  } else if (name == "delay-links" && g_getenv("CONTRAIL_SCENARIO")) {
+    Td::SetScenarioLinkDelay(unsigned(std::clamp(std::atol(rest.c_str()), 0L, 10'000L)));
   } else if (name == "scroll" && window.chatView()) {
     window.chatView()->debugScroll(rest);
   } else if (name == "send" && window.chatView()) {
@@ -368,10 +381,16 @@ void Run(MainWindow &window, const std::string &command) {
     window.debugLogin(rest.substr(0, gap), gap == std::string::npos ? std::string() : rest.substr(gap + 1));
   } else if (name == "accounts-state" && GetApp().accounts) {
     GetApp().accounts->debugState();
+  } else if (name == "account-menu" && window.chatList()) {
+    window.chatList()->debugAccountMenu();
   } else if (name == "account-add" && GetApp().accounts) {
     g_message("accounts: add=%d", int(GetApp().accounts->add()));
   } else if (name == "account-switch" && GetApp().accounts) {
     GetApp().accounts->switchTo(std::atoi(rest.c_str()));
+  } else if (name == "account-notification" && g_getenv("CONTRAIL_SCENARIO")) {
+    int slot = 0;
+    long long chat = 0;
+    if (std::sscanf(rest.c_str(), "%d %lld", &slot, &chat) == 2) window.openAccountChat(slot, chat, 0, 0);
   } else if (name == "account-cancel" && GetApp().accounts) {
     GetApp().accounts->cancelLogin();
   } else if (name == "account-logout" && GetApp().accounts) {

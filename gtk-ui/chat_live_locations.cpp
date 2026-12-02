@@ -1,4 +1,5 @@
 #include "chat_live_locations.hpp"
+#include "motion.hpp"
 
 #include "live_location.hpp"
 #include "live_map.hpp"
@@ -244,7 +245,7 @@ ChatLiveBar::ChatLiveBar(MainWindow &window, Td::Store &store, Td::ChatId chat)
   gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(click));
   _revealer = gtk_revealer_new();
   g_object_ref_sink(_revealer);
-  gtk_revealer_set_transition_type(GTK_REVEALER(_revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
+  gtk_revealer_set_transition_type(GTK_REVEALER(_revealer), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
   gtk_revealer_set_child(GTK_REVEALER(_revealer), box);
   _locations = std::make_unique<ChatLiveLocations>(store, chat);
   _locations->onChanged([this] { refresh(); });
@@ -262,7 +263,7 @@ void ChatLiveBar::refresh() {
   const auto names = LiveLocationNames(_store, *_locations);
   gtk_label_set_text(GTK_LABEL(_text), names.c_str());
   gtk_widget_set_visible(_stop, Live(_store).sharingIn(_chat) != 0);
-  gtk_revealer_set_reveal_child(GTK_REVEALER(_revealer), !_locations->active().empty());
+  RevealWithFade(_revealer, !_locations->active().empty());
 }
 
 void ChatLiveBar::debugTap() {

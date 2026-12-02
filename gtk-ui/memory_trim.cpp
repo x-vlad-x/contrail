@@ -1,4 +1,6 @@
 #include "memory_trim.hpp"
+#include "debug_perf.hpp"
+#include "scroll_helpers.hpp"
 
 #include <glib.h>
 #include <malloc.h>
@@ -19,6 +21,10 @@ void Schedule(int delayMs);
 
 void Fire() {
   Timer = 0;
+  if (!activeTouches.empty() || ListMoving()) {
+    Schedule(250);
+    return;
+  }
   const auto quietFor = (g_get_monotonic_time() - LastActivity) / 1000;
   if (quietFor < kQuietMs) {
     Schedule(int(kQuietMs - quietFor));
@@ -26,6 +32,7 @@ void Fire() {
   }
   const auto start = g_get_monotonic_time();
   malloc_trim(0);
+  if (DebugPerfEnabled()) RecordDebugWork("Memory trim", start);
   g_debug("Memory: trimmed in %.1f ms", (g_get_monotonic_time() - start) / 1000.);
 }
 

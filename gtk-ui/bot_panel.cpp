@@ -1,4 +1,5 @@
 #include "bot_panel.hpp"
+#include "motion.hpp"
 
 #include "chat_view.hpp"
 #include "main_window.hpp"
@@ -114,14 +115,14 @@ BotPanel::BotPanel(ChatView &chat, GtkWidget *composer, GtkWidget *field, GtkWid
                                                            sendCommand(command);
                                                          });
   _suggestions = gtk_revealer_new();
-  gtk_revealer_set_transition_type(GTK_REVEALER(_suggestions), GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+  gtk_revealer_set_transition_type(GTK_REVEALER(_suggestions), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
   gtk_revealer_set_child(GTK_REVEALER(_suggestions), _suggestionList);
   gtk_box_insert_child_after(GTK_BOX(composer), _suggestions, gtk_widget_get_prev_sibling(stack));
   // The reply keyboard under the field.
   _keyboardRows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
   gtk_widget_add_css_class(_keyboardRows, "bot-keyboard");
   _keyboard = gtk_revealer_new();
-  gtk_revealer_set_transition_type(GTK_REVEALER(_keyboard), GTK_REVEALER_TRANSITION_TYPE_SLIDE_UP);
+  gtk_revealer_set_transition_type(GTK_REVEALER(_keyboard), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
   gtk_revealer_set_child(GTK_REVEALER(_keyboard), _keyboardRows);
   gtk_box_insert_child_after(GTK_BOX(composer), _keyboard, stack);
 
@@ -322,7 +323,7 @@ void BotPanel::refreshSuggestions(const std::string &text) {
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(row), MakeCommandRow(command.command, command.description));
     gtk_list_box_append(GTK_LIST_BOX(_suggestionList), row);
   }
-  gtk_revealer_set_reveal_child(GTK_REVEALER(_suggestions), !_suggested.empty());
+  RevealWithFade(_suggestions, !_suggested.empty());
 }
 
 // --- the reply keyboard ------------------------------------------------------------
@@ -387,7 +388,7 @@ void BotPanel::clearKeyboard() {
 void BotPanel::refreshKeyboard() {
   const auto has = _fieldShown && !_rows.empty();
   gtk_widget_set_visible(_keyboardButton, has);
-  gtk_revealer_set_reveal_child(GTK_REVEALER(_keyboard), has && _keyboardOpen);
+  RevealWithFade(_keyboard, has && _keyboardOpen);
   gtk_widget_set_tooltip_text(_keyboardButton, Tr(_keyboardOpen ? "lng_bot_keyboard_hide" : "lng_bot_keyboard_show").c_str());
   gtk_button_set_icon_name(GTK_BUTTON(_keyboardButton),
                            _keyboardOpen ? "input-keyboard-symbolic" : "view-more-horizontal-symbolic");

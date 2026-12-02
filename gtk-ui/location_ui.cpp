@@ -296,6 +296,7 @@ class LocationPicker final {
   GtkWidget *_dialog = nullptr;
   GtkWidget *_map = nullptr;
   GtkWidget *_mapPin = nullptr;
+  GtkWidget *_followButton = nullptr;
   GtkWidget *_positionMarker = nullptr;
   GtkWidget *_sendRow = nullptr;
   GtkWidget *_liveRow = nullptr;
@@ -467,7 +468,7 @@ GtkWidget *LocationPicker::buildMap() {
   _mapPin = MakeMapPin();
   gtk_widget_set_visible(_mapPin, FALSE);
   gtk_overlay_add_overlay(GTK_OVERLAY(overlay), _mapPin);
-  auto *mine = MapButton("contrail-my-location-symbolic", MyLocationText());
+  auto *mine = _followButton = MapButton("contrail-my-location-symbolic", MyLocationText());
   gtk_widget_set_halign(mine, GTK_ALIGN_END);
   gtk_widget_set_valign(mine, GTK_ALIGN_END);
   gtk_widget_set_margin_end(mine, 12);
@@ -570,6 +571,12 @@ std::optional<std::pair<double, double>> LocationPicker::selected() const {
 }
 
 void LocationPicker::refreshRows() {
+  if (_followButton) {
+    gtk_button_set_icon_name(GTK_BUTTON(_followButton),
+        _follow ? "contrail-my-location-symbolic" : "mark-location-symbolic");
+    gtk_accessible_update_state(GTK_ACCESSIBLE(_followButton), GTK_ACCESSIBLE_STATE_PRESSED,
+        _follow ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+  }
   const auto point = selected();
   const auto away = point && (!_fix || DistanceMeters(point->first, point->second, _fix->lat, _fix->lon) > kSelectedAway);
   const auto chooseOnMap = _map && !_follow && away;

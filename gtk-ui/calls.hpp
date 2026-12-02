@@ -37,6 +37,7 @@ class CallView final {
   void rating();
   void updateTone();
   [[nodiscard]] std::string name() const;
+  [[nodiscard]] std::string accountName() const;
   [[nodiscard]] std::string status() const;
 
   MainWindow &_parent;
@@ -46,6 +47,7 @@ class CallView final {
   GtkWidget *_window = nullptr;
   GtkWidget *_avatarBox = nullptr;
   GtkWidget *_name = nullptr;
+  GtkWidget *_account = nullptr;  // Which account the call is on, with several signed in (UX-088).
   GtkWidget *_status = nullptr;
   GtkWidget *_fingerprint = nullptr;
   GtkWidget *_remoteMuted = nullptr;

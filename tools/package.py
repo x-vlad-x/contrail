@@ -69,6 +69,8 @@ FLATPAK_GL = ["libEGL.so.1", "libGL.so.1", "libGLX.so.0", "libGLdispatch.so.0", 
 FLATPAK_PERMISSIONS = [
     "--share=network", "--share=ipc", "--socket=wayland", "--socket=fallback-x11", "--socket=pulseaudio",
     "--device=all", "--filesystem=xdg-download", "--filesystem=xdg-pictures",
+    # OpenAL uses the PipeWire socket for capture when that backend is available.
+    "--filesystem=xdg-run/pipewire-0",
     "--talk-name=org.freedesktop.Notifications", "--talk-name=org.kde.StatusNotifierWatcher",
     # The tray icon's name has the process ID, which is 2 in the sandbox (gtk-ui/tray.cpp).
     "--own-name=org.kde.StatusNotifierItem-2-1", "--talk-name=org.sigxcpu.Feedback",

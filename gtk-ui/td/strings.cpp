@@ -38,6 +38,8 @@ struct Pack {
   std::string language = "en";
   ChoosePluralMethod rule = nullptr;
   std::unordered_map<std::string, Entry> strings;
+  bool asked = false;   // Asked for once in this process: further accounts don't wait for it.
+  bool loaded = false;  // And it came.
 };
 
 Pack &Current() {
@@ -108,11 +110,25 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
   namespace api = Td::api;
   Find("");  // The built-in table: the answer replaces what it covers.
   auto &pack = Current();
+  // The pack is the program's, not an account's: one that came serves every account, and an account switched to
+  // never waits for it again (TDLib offline with no pack cached answers nothing, UX-096). One that didn't come is
+  // asked for again behind the interface, which goes on with the built-in English meanwhile.
+  const auto same = pack.language == language;
+  if (same && pack.loaded) {
+    done();
+    return;
+  }
+  const auto behind = same && pack.asked;
   pack.language = language;
   pack.rule = RuleFor(language);
+  pack.asked = true;
   if (language == "en") {
     done();
     return;
+  }
+  if (behind) {
+    done();
+    done = [] {};
   }
   auto keys = std::vector<std::string>();
   keys.reserve(std::size(kBuiltIn));
@@ -135,6 +151,7 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
           }
           Current().strings.insert_or_assign(item->key_, std::move(entry));
         }
+        Current().loaded = true;
         done();
       },
       [done](api::error &error) {

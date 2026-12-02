@@ -1,4 +1,5 @@
 #include "voice_record_bar.hpp"
+#include "motion.hpp"
 
 #include "chat_view.hpp"
 #include "main_window.hpp"
@@ -81,7 +82,9 @@ VoiceRecordBar::VoiceRecordBar(ChatView &chat, GtkWidget *composer, GtkWidget *c
   gtk_label_set_xalign(GTK_LABEL(_hint), 1);
   gtk_widget_set_margin_end(_hint, kHintMargin);
   gtk_label_set_ellipsize(GTK_LABEL(_hint), PANGO_ELLIPSIZE_END);
-  gtk_box_append(GTK_BOX(_bar), _hint);
+  _hintSlide = MakeSlideBin(_hint);
+  gtk_widget_set_hexpand(_hintSlide, TRUE);
+  gtk_box_append(GTK_BOX(_bar), _hintSlide);
   _send = MakeIconButton("contrail-send-symbolic", Tr("lng_send_button").c_str(), "suggested-action");
   gtk_widget_add_css_class(_send, "circular");
   gtk_widget_set_valign(_send, GTK_ALIGN_CENTER);
@@ -100,12 +103,15 @@ VoiceRecordBar::VoiceRecordBar(ChatView &chat, GtkWidget *composer, GtkWidget *c
   gtk_box_append(GTK_BOX(_lockHint), gtk_image_new_from_icon_name("changes-prevent-symbolic"));
   gtk_box_append(GTK_BOX(_lockHint), gtk_image_new_from_icon_name("go-up-symbolic"));
   gtk_widget_set_tooltip_text(_lockHint, Tr("lng_record_lock").c_str());
-  gtk_widget_set_halign(_lockHint, GTK_ALIGN_END);
-  gtk_widget_set_valign(_lockHint, GTK_ALIGN_END);
-  gtk_widget_set_margin_end(_lockHint, 12);
+  _lockSlide = MakeSlideBin(_lockHint);
+  gtk_widget_set_halign(_lockSlide, GTK_ALIGN_END);
+  gtk_widget_set_valign(_lockSlide, GTK_ALIGN_END);
+  gtk_widget_set_margin_end(_lockSlide, 12);
+  gtk_widget_set_margin_bottom(_lockSlide, kLockMargin);
+  gtk_widget_set_can_target(_lockSlide, FALSE);
   gtk_widget_set_can_target(_lockHint, FALSE);
-  gtk_widget_set_visible(_lockHint, FALSE);
-  gtk_overlay_add_overlay(GTK_OVERLAY(gtk_widget_get_parent(_toBottom)), _lockHint);
+  gtk_widget_set_visible(_lockSlide, FALSE);
+  gtk_overlay_add_overlay(GTK_OVERLAY(gtk_widget_get_parent(_toBottom)), _lockSlide);
   setupGesture(composer);
 
   // Recorded on while the window was closed: ready to be sent or deleted. Another chat opened ends it.
@@ -167,6 +173,7 @@ void VoiceRecordBar::setupGesture(GtkWidget *composer) {
           return;
         }
         gtk_gesture_set_state(GTK_GESTURE(drag), GTK_EVENT_SEQUENCE_CLAIMED);
+        _touchHold = gtk_gesture_single_get_current_sequence(GTK_GESTURE_SINGLE(drag)) != nullptr;
         start();
         _holding = _recording;
         showState();
@@ -211,7 +218,8 @@ void VoiceRecordBar::attach() {
     if (!_recording) return;
     gtk_label_set_text(GTK_LABEL(_time), RecordTime(state.duration).c_str());
     // The dot breathes with the voice.
-    gtk_widget_set_opacity(_dot, 0.35 + 0.65 * std::min(1., state.level / 6000.));
+    gtk_widget_set_opacity(_dot, MotionPreference(_bar) == Motion::Full
+        ? 0.35 + 0.65 * std::min(1., state.level / 6000.) : 1.);
   };
   shown(recorder->state());
   recorder->onState(shown, _recordLifetime);
@@ -238,9 +246,9 @@ void VoiceRecordBar::showState() {
   gtk_widget_set_visible(_send, _locked);
   gtk_widget_set_visible(_micIndicator, holding);
   gtk_widget_set_opacity(_hint, _locked ? 0. : 1.);
-  gtk_widget_set_margin_end(_hint, kHintMargin);
-  gtk_widget_set_visible(_lockHint, holding);
-  gtk_widget_set_margin_bottom(_lockHint, kLockMargin);
+  SetSlideOffset(_hintSlide, 0., 0.);
+  gtk_widget_set_visible(_lockSlide, holding);
+  SetSlideOffset(_lockSlide, 0., 0.);
   gtk_widget_set_opacity(_dot, 1.);
   if (holding) gtk_widget_set_visible(_toBottom, FALSE);
 }
@@ -258,10 +266,10 @@ void VoiceRecordBar::drag(double dx, double dy) {
   }
   // "Slide to cancel" follows the finger and fades; the lock rises with it.
   const auto left = std::clamp(-dx, 0., kCancelDistance);
-  gtk_widget_set_margin_end(_hint, kHintMargin + int(left));
+  SetSlideOffset(_hintSlide, -left, 0.);
   gtk_widget_set_opacity(_hint, 1. - 0.75 * left / kCancelDistance);
   const auto up = std::clamp(-dy, 0., kLockDistance);
-  gtk_widget_set_margin_bottom(_lockHint, kLockMargin + int(up / 2));
+  SetSlideOffset(_lockSlide, 0., -up / 2.);
 }
 
 void VoiceRecordBar::release() {
@@ -269,7 +277,10 @@ void VoiceRecordBar::release() {
   if (g_get_monotonic_time() - _started < kMinHold) {
     // A tap: Telegram explains that the button is to be held.
     finish(false);
-    ShowToast(Tr("lng_record_hold_tip"));
+    ShowToast(_touchHold ? Translated("Hold to record, release to send",
+                                    "Удерживайте для записи, отпустите для отправки",
+                                    "Утримуйте для запису, відпустіть для надсилання")
+                         : Tr("lng_record_hold_tip"));
   } else {
     finish(true);
   }
@@ -297,7 +308,7 @@ void VoiceRecordBar::debug(const std::string &what) {
               int(_holding), int(_locked),
               int(g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(_sendStack)), "mic") == 0),
               int(g_strcmp0(gtk_stack_get_visible_child_name(GTK_STACK(_composerStack)), "record") == 0),
-              gtk_label_get_text(GTK_LABEL(_time)), hint, int(gtk_widget_get_visible(_lockHint)),
+              gtk_label_get_text(GTK_LABEL(_time)), hint, int(gtk_widget_get_visible(_lockSlide)),
               recorder ? recorder->debugState().c_str() : "");
   } else if (name == "start") {
     start();
@@ -305,6 +316,7 @@ void VoiceRecordBar::debug(const std::string &what) {
   } else if (name == "hold") {
     // As a finger on the microphone.
     if (!_fieldEmpty) return;
+    _touchHold = true;
     start();
     _holding = _recording;
     showState();

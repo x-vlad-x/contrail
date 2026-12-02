@@ -6,10 +6,21 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
 namespace Contrail {
+
+struct AttachDraft {
+  std::vector<std::string> paths;
+  std::shared_ptr<GdkTexture> image;
+  std::string caption;
+  std::string textOnCancel;
+  std::int64_t replyTo = 0;
+  bool documents = false;
+  bool group = true;
+};
 
 // Reads the clipboard in the background: the files, else the picture (with the text that came with it), else the
 // text. Destroying the reader cancels the reading, so an answer that comes later is dropped.
@@ -50,6 +61,10 @@ class AttachDialog final {
     std::function<bool(const std::vector<AttachFile> &files, bool compress, bool group, const std::string &caption)>
         send;
     std::function<void()> cancelled;
+    std::string textOnCancel;
+    std::int64_t replyTo = 0;
+    bool documents = false;
+    bool group = true;
   };
   // The dialog lives as long as its window; the pointer returned is for closing it early.
   static std::weak_ptr<AttachDialog> Show(Args &&args);
@@ -59,6 +74,7 @@ class AttachDialog final {
   AttachDialog &operator=(const AttachDialog &) = delete;
 
   void close();
+  [[nodiscard]] std::optional<AttachDraft> takeDraft();
   // For the debug actions: "send", "cancel", "documents on|off", "group on|off", "caption TEXT", "remove N";
   // anything else (and each of these) prints the state.
   void debugAction(const std::string &action);
@@ -79,6 +95,7 @@ class AttachDialog final {
   [[nodiscard]] std::string caption() const;
 
   Args _args;
+  std::shared_ptr<GdkTexture> _draftImage;
   std::shared_ptr<bool> _alive = std::make_shared<bool>(true);  // What finishes in the background checks it.
   GCancellable *_cancellable = nullptr;
   std::string _directory;

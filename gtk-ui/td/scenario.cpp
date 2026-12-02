@@ -62,6 +62,8 @@ constexpr auto kCustomNoStill = std::int64_t(5000000003);  // Animated, its thum
 constexpr auto kCustomStillFile = 2000001;
 constexpr auto kCustomThumbnailFile = 2000002;
 constexpr auto kCustomAnimatedFile = 2000003;
+// CONTRAIL_SCENARIO_AVATARS (with the photos): each friend's chat has a picture, not on the disk until asked for.
+constexpr auto kAvatarFileBase = 2100000;
 constexpr auto kUnreadReactionChat = std::int64_t(2);
 // Friend 6: two unread mentions and an unread reaction far above the end of the chat, for the buttons that jump to
 // them (FarMentionIndexes, FarReactionIndex).
@@ -179,6 +181,11 @@ constexpr auto kScenarioPictures = 8;
 
 bool WithPhotos() {
   static const auto result = g_getenv("CONTRAIL_SCENARIO_PHOTOS") != nullptr;
+  return result;
+}
+
+bool WithAvatars() {
+  static const auto result = WithPhotos() && g_getenv("CONTRAIL_SCENARIO_AVATARS") != nullptr;
   return result;
 }
 
@@ -483,6 +490,8 @@ api::object_ptr<api::ChatList> ListObject(bool archive) {
   return api::make_object<api::chatListMain>();
 }
 
+unsigned LinkDelayMs = 0;
+
 class ScenarioTransport final : public Transport {
  public:
   // `instance`: which client of the process this is. Accounts after the first are "Vlad 2", "Vlad 3"...; from the
@@ -562,7 +571,7 @@ class ScenarioTransport final : public Transport {
           update(api::make_object<api::updateNewChat>(
               api::move_object_as<api::chat>(makeChat(kSelfId))));
         }
-        answer(id, makeChat(user));
+        answerLink(id, makeChat(user));
         break;
       }
       case api::forwardMessages::ID:
@@ -699,16 +708,26 @@ class ScenarioTransport final : public Transport {
         break;
       }
       case api::getLanguagePackStrings::ID:
+        // CONTRAIL_SCENARIO_PACK_SILENT: as TDLib offline with no pack cached, no answer at all (TM-094).
+        if (g_getenv("CONTRAIL_SCENARIO_PACK_SILENT")) break;
         answer(id, api::make_object<api::error>(400, "The scenario has no language pack"));
         break;
       case api::openMessageContent::ID:
         g_message("scenario: content opened %lld", (long long)(static_cast<api::openMessageContent &>(*function).message_id_ >> 20));
         answer(id, api::make_object<api::ok>());
         break;
+      case api::setChatDraftMessage::ID: {
+        auto &request = static_cast<api::setChatDraftMessage &>(*function);
+        if (!request.topic_id_) {
+          update(api::make_object<api::updateChatDraftMessage>(request.chat_id_, std::move(request.draft_message_),
+              std::vector<api::object_ptr<api::chatPosition>>()));
+        }
+        answer(id, api::make_object<api::ok>());
+        break;
+      }
       case api::setOption::ID:
       case api::openChat::ID:
       case api::closeChat::ID:
-      case api::setChatDraftMessage::ID:
       case api::sendChatAction::ID:
       case api::downloadFile::ID:
         answer(id, api::make_object<api::ok>());
@@ -721,6 +740,14 @@ class ScenarioTransport final : public Transport {
 
  private:
   void answer(std::uint64_t id, ObjectPtr object) { _sink(id, std::move(object)); }
+  void answerLink(std::uint64_t id, ObjectPtr object) {
+    if (!LinkDelayMs) {
+      answer(id, std::move(object));
+      return;
+    }
+    auto pending = std::make_shared<ObjectPtr>(std::move(object));
+    later(LinkDelayMs, [this, id, pending] { answer(id, std::move(*pending)); });
+  }
   void update(api::object_ptr<api::Update> update) { _sink(0, std::move(update)); }
   void authorization(api::object_ptr<api::AuthorizationState> state) {
     update(api::make_object<api::updateAuthorizationState>(std::move(state)));
@@ -749,6 +776,11 @@ class ScenarioTransport final : public Transport {
       chat->positions_.push_back(api::make_object<api::chatPosition>(
           api::make_object<api::chatListMain>(), std::int64_t(kChatCount - i + 1) << 32, i == 1, nullptr));
       if (_fullList) decorate(*chat, i);
+      if (WithAvatars()) {
+        chat->photo_ = api::make_object<api::chatPhotoInfo>(
+            EmojiFileObject(kAvatarFileBase + i, PhotoFile(i % kScenarioPictures, 320, 240), false), nullptr, nullptr,
+            false, false);
+      }
       _orders[id] = {std::int64_t(kChatCount - i + 1) << 32, false};
       update(api::make_object<api::updateNewChat>(std::move(chat)));
     }
@@ -1612,6 +1644,10 @@ class ScenarioTransport final : public Transport {
       case api::downloadFile::ID: {
         // The custom emoji pictures are not here until asked for.
         const auto file = static_cast<api::downloadFile &>(function).file_id_;
+        if (WithAvatars() && file > kAvatarFileBase && file <= kAvatarFileBase + kChatCount) {
+          answer(id, EmojiFileObject(file, PhotoFile((file - kAvatarFileBase) % kScenarioPictures, 320, 240), true));
+          return true;
+        }
         if (file != kCustomStillFile && file != kCustomThumbnailFile) return false;
         _customDownloaded = true;
         answer(id, EmojiFileObject(file, file == kCustomStillFile ? CustomStillPath() : CustomThumbnailPath(), true));
@@ -2667,7 +2703,7 @@ class ScenarioTransport final : public Transport {
         return true;
       }
       case api::getInternalLinkType::ID:
-        answer(id, internalLink(static_cast<api::getInternalLinkType &>(function).link_));
+        answerLink(id, internalLink(static_cast<api::getInternalLinkType &>(function).link_));
         return true;
       case api::checkChatInviteLink::ID: {
         // t.me/+places: a chat joined already; t.me/+hikers: one to join; anything else has expired.
@@ -2683,10 +2719,10 @@ class ScenarioTransport final : public Transport {
           info->description_ = "Weekend walks";
           info->member_count_ = 7;
         } else {
-          answer(id, api::make_object<api::error>(400, "INVITE_HASH_EXPIRED"));
+          answerLink(id, api::make_object<api::error>(400, "INVITE_HASH_EXPIRED"));
           return true;
         }
-        answer(id, std::move(info));
+        answerLink(id, std::move(info));
         return true;
       }
       case api::joinChatByInviteLink::ID: {
@@ -3434,7 +3470,7 @@ class ScenarioTransport final : public Transport {
           return chat;
         };
         update(api::make_object<api::updateNewChat>(make()));
-        answer(id, make());
+        answerLink(id, make());
         return true;
       }
       case api::getMessage::ID: {
@@ -3806,6 +3842,10 @@ class ScenarioTransport final : public Transport {
 std::unique_ptr<Transport> MakeScenarioTransport() {
   static auto instances = 0;
   return std::make_unique<ScenarioTransport>(++instances);
+}
+
+void SetScenarioLinkDelay(unsigned milliseconds) {
+  LinkDelayMs = milliseconds;
 }
 
 }  // namespace Contrail::Td

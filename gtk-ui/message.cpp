@@ -4,11 +4,13 @@
 
 #include "bot_buttons.hpp"
 #include "chat_view.hpp"
+#include "debug_perf.hpp"
 #include "layout.hpp"
 #include "location_ui.hpp"
 #include "map_view.hpp"
 #include "device_scale.hpp"
 #include "main_window.hpp"
+#include "motion.hpp"
 #include "media_progress.hpp"
 #include "picture_decode.hpp"
 #include "reactions.hpp"
@@ -569,7 +571,11 @@ void DropPicture(GtkWidget *picture) {
 // on the video cancels the download.
 GtkWidget *MakeProgressRing() {
   constexpr auto kSize = 48;
-  auto *ring = gtk_drawing_area_new();
+  auto *ring = GTK_WIDGET(g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role", GTK_ACCESSIBLE_ROLE_PROGRESS_BAR, nullptr));
+  gtk_accessible_update_property(GTK_ACCESSIBLE(ring), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                 Translated("Download", "Загрузка", "Завантаження").c_str(),
+                                 GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, 0., GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, 100.,
+                                 GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, 0., -1);
   gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(ring), kSize);
   gtk_drawing_area_set_content_height(GTK_DRAWING_AREA(ring), kSize);
   gtk_widget_set_halign(ring, GTK_ALIGN_CENTER);
@@ -603,7 +609,10 @@ GtkWidget *MakeProgressRing() {
 }
 
 void SetRingFraction(GtkWidget *ring, double fraction) {
-  g_object_set_data(G_OBJECT(ring), "contrail-fraction", GINT_TO_POINTER(int(std::clamp(fraction, 0., 1.) * 1000)));
+  const auto permille = int(std::clamp(fraction, 0., 1.) * 1000);
+  if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(ring), "contrail-fraction")) == permille) return;
+  g_object_set_data(G_OBJECT(ring), "contrail-fraction", GINT_TO_POINTER(permille));
+  gtk_accessible_update_property(GTK_ACCESSIBLE(ring), GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, std::round(permille / 10.), -1);
   gtk_widget_queue_draw(ring);
 }
 
@@ -673,7 +682,10 @@ MessageWidget::MessageWidget(Items items, ChatView &chat) : _items(std::move(ite
   g_object_ref_sink(_row);
   gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(_row), FALSE);
   gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(_row), FALSE);
-  gtk_widget_set_focusable(_row, FALSE);
+  // Reached with the keyboard (Tab, the arrows) and read by a screen reader as one line; a tap leaves the focus
+  // where it is, so the on-screen keyboard stays while typing.
+  gtk_widget_set_focusable(_row, TRUE);
+  gtk_widget_set_focus_on_click(_row, FALSE);
   g_object_set_data(G_OBJECT(_row), "contrail-message", this);
   build();
 }
@@ -711,18 +723,48 @@ GtkWidget *MessageWidget::widgetFor(const MessageItem *item) const {
 
 void MessageWidget::refresh() {
   ++rowRebuilds;
+  struct SavedPicture {
+    const MessageItem *item;
+    Td::FileId file;
+    std::string path;
+    int quality;
+    std::shared_ptr<GdkPaintable> paintable;
+  };
+  auto pictures = std::vector<SavedPicture>();
+  for (const auto &cell : _cells) {
+    if (!cell->picture) continue;
+    const auto quality = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(cell->picture), kQualityKey));
+    if (auto *paintable = gtk_picture_get_paintable(GTK_PICTURE(cell->picture)); paintable && quality) {
+      pictures.push_back({cell->item, cell->pictureFile, cell->sourcePath, quality,
+                          std::shared_ptr<GdkPaintable>(GDK_PAINTABLE(g_object_ref(paintable)), g_object_unref)});
+    }
+  }
   _signals.clear();
+  _replySignals.clear();
   clearFiles();
   if (_highlightTimeout) {
     g_source_remove(std::exchange(_highlightTimeout, 0));
   }
   _highlighted = nullptr;
   _replyPending = false;
+  _replyBox = nullptr;
+  _replyItem = nullptr;
   _taps.clear();
   // A menu open on the old widgets goes with them.
   _chat.dropMessageMenu(_row);
   _name = _avatar = _footer = _footerTime = _footerStatus = _reactions = _inlineKeyboard = nullptr;
   build();
+  for (const auto &cell : _cells) {
+    if (!cell->picture) continue;
+    const auto match = std::ranges::find_if(pictures, [&](const SavedPicture &old) {
+      return old.item == cell->item && (old.file == cell->pictureFile ||
+                                         (!old.path.empty() && old.path == cell->sourcePath));
+    });
+    if (match != pictures.end()) {
+      g_object_set_data(G_OBJECT(cell->picture), kQualityKey, GINT_TO_POINTER(match->quality));
+      gtk_picture_set_paintable(GTK_PICTURE(cell->picture), match->paintable.get());
+    }
+  }
 }
 
 void MessageWidget::clearFiles() {
@@ -755,6 +797,38 @@ bool MessageWidget::isService() const {
 
 // The message of the bubble as a whole (the menu outside the cells, swiping to reply): the one with
 // the caption, as the official apps do, else the first.
+void MessageWidget::describePicture(const Cell &cell) {
+  if (!cell.picture || !cell.item || !cell.item->data) return;
+  gtk_picture_set_alternative_text(GTK_PICTURE(cell.picture),
+                                   Td::MessagePreview(*cell.item->data, _chat.store()).c_str());
+}
+
+// What a screen reader says for the row: who, what, when, and for one's own messages whether it went and was read.
+void MessageWidget::describeRow(const std::string &time, const char *status) {
+  const auto first = _items.front();
+  const auto main = mainItem();
+  if (!first->data || !main->data) return;
+  auto &store = _chat.store();
+  const auto chat = store.chat(_chat.chat());
+  const auto broadcast = chat && chat->kind == Td::ChatKind::Channel;
+  auto label = first->data->is_outgoing_ && !broadcast ? Translated("You", "Вы", "Ви")
+      : broadcast && chat                              ? chat->title
+                                                       : SenderName(store, first->data->sender_id_.get());
+  label += ": " + Td::MessagePreview(*main->data, store);
+  if (_items.size() > 1) label += " (" + std::to_string(_items.size()) + ")";
+  if (!time.empty()) label += ", " + time;
+  if (status) {
+    const auto is = [&](const char *icon) { return std::string_view(status) == icon; };
+    label += ", " + (is("dialog-error-symbolic")     ? Translated("not sent", "не отправлено", "не надіслано")
+                     : is(kClockIcon)                ? Translated("sending", "отправляется", "надсилається")
+                     : is("contrail-check-symbolic") ? Translated("sent", "отправлено", "надіслано")
+                                                     : Translated("read", "прочитано", "прочитано"));
+  }
+  if (label == _accessibleLabel) return;
+  _accessibleLabel = label;
+  gtk_accessible_update_property(GTK_ACCESSIBLE(_row), GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), -1);
+}
+
 MessageItem *MessageWidget::mainItem() const {
   for (const auto &item : _items) {
     if (TextOf(item)) return item;
@@ -763,8 +837,9 @@ MessageItem *MessageWidget::mainItem() const {
 }
 
 void MessageWidget::build() {
+  const auto timing = DebugWork("Message build");
   ++rowBuilds;
-  _swipeHint = nullptr;
+  _swipeHint = _swipeContent = nullptr;
   const auto first = _items.front();
   gtk_widget_set_visible(_row, TRUE);
   if (!first->data) {
@@ -776,6 +851,14 @@ void MessageWidget::build() {
     auto *line = buildSponsored(first);
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(_row), line);
     _content = line;
+    const auto &sponsored = *first->sponsored;
+    auto label = Tr(sponsored.is_recommended_ ? "lng_recommended_message_title" : "lng_sponsored_message_title");
+    if (!sponsored.title_.empty()) label += ": " + sponsored.title_;
+    if (const auto text = TextOf(first)) label += ", " + text->text_;
+    if (label != _accessibleLabel) {
+      _accessibleLabel = label;
+      gtk_accessible_update_property(GTK_ACCESSIBLE(_row), GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), -1);
+    }
     return;
   }
   if (isService()) {
@@ -791,6 +874,10 @@ void MessageWidget::build() {
     gtk_widget_set_margin_bottom(label, 4);
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(_row), label);
     _content = label;
+    if (text != _accessibleLabel) {
+      _accessibleLabel = text;
+      gtk_accessible_update_property(GTK_ACCESSIBLE(_row), GTK_ACCESSIBLE_PROPERTY_LABEL, text.c_str(), -1);
+    }
     return;
   }
 
@@ -854,6 +941,8 @@ void MessageWidget::build() {
   }
   for (const auto &item : _items) {
     if (auto *reply = buildReply(item)) {
+      _replyBox = reply;
+      _replyItem = item;
       gtk_box_append(GTK_BOX(bubble), reply);
       break;
     }
@@ -922,8 +1011,11 @@ void MessageWidget::build() {
     if (_inlineKeyboard) gtk_box_append(GTK_BOX(gtk_widget_get_parent(bubbleBin)), _inlineKeyboard);
   }
   auto *swipeArea = gtk_overlay_new();
-  gtk_overlay_set_child(GTK_OVERLAY(swipeArea), line);
-  _swipeHint = AddSwipeHint(GTK_OVERLAY(swipeArea));
+  gtk_widget_set_overflow(swipeArea, GTK_OVERFLOW_HIDDEN);
+  _swipeContent = MakeSlideBin(line);
+  gtk_overlay_set_child(GTK_OVERLAY(swipeArea), _swipeContent);
+  _swipeHint = AddSwipeHint(GTK_OVERLAY(swipeArea), GTK_ALIGN_END);
+  gtk_image_set_from_icon_name(GTK_IMAGE(gtk_widget_get_first_child(_swipeHint)), "mail-reply-sender-symbolic");
   gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(_row), swipeArea);
   _content = line;
 }
@@ -950,17 +1042,19 @@ GtkWidget *MessageWidget::buildForwarded(MessageItem *item) {
     open = [this, id = channel->chat_id_] { _chat.openChat(id); };
   }
   if (open) {
-    auto *click = gtk_gesture_click_new();
-    _signals.connect<void(GtkGestureClick *, int, double, double)>(
-        click, "released", [=](GtkGestureClick *, int, double, double) {
-          if (TapAllowed()) open();
-        });
-    gtk_widget_add_controller(label, GTK_EVENT_CONTROLLER(click));
+    auto *button = gtk_button_new();
+    gtk_widget_add_css_class(button, "flat");
+    gtk_widget_add_css_class(button, "forwarded-target");
+    gtk_button_set_child(GTK_BUTTON(button), label);
+    gtk_accessible_update_property(GTK_ACCESSIBLE(button), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                   gtk_label_get_text(GTK_LABEL(label)), -1);
+    _signals.clicked(button, [open = std::move(open)] { if (TapAllowed()) open(); });
+    return button;
   }
   return label;
 }
 
-GtkWidget *MessageWidget::buildReply(MessageItem *item) {
+GtkWidget *MessageWidget::buildReply(const MessageItem *item) {
   const auto reply = item->data ? Cast<api::messageReplyToMessage>(item->data->reply_to_.get()) : nullptr;
   if (!reply) {
     return nullptr;
@@ -1010,13 +1104,24 @@ GtkWidget *MessageWidget::buildReply(MessageItem *item) {
   gtk_box_append(GTK_BOX(box), textLabel);
   if (const auto target = preview.target) {
     auto *click = gtk_gesture_click_new();
-    _signals.connect<void(GtkGestureClick *, int, double, double)>(
+    _replySignals.connect<void(GtkGestureClick *, int, double, double)>(
         click, "released", [=, this](GtkGestureClick *, int, double, double) {
           if (TapAllowed()) _chat.showAt(target);
         });
     gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(click));
   }
   return box;
+}
+
+void MessageWidget::refreshReply(const MessageItem *item) {
+  if (!_replyBox || _replyItem != item) return;
+  auto *parent = GTK_BOX(gtk_widget_get_parent(_replyBox));
+  auto *before = gtk_widget_get_prev_sibling(_replyBox);
+  _replySignals.clear();
+  gtk_box_remove(parent, std::exchange(_replyBox, nullptr));
+  _replyPending = false;
+  _replyBox = buildReply(item);
+  if (_replyBox) gtk_box_insert_child_after(parent, _replyBox, before);
 }
 
 GtkWidget *MessageWidget::buildMedia(Cell &cell, int maxWidth) {
@@ -1119,7 +1224,23 @@ GtkWidget *MessageWidget::buildPoll(const api::poll &poll) {
   for (const auto &option : poll.options_) {
     if (!option) continue;
     auto *line = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_box_append(GTK_BOX(line), option->text_ ? MakeTextLabel(*option->text_) : MakeTextLabel(std::string()));
+    auto *title = option->text_ ? MakeTextLabel(*option->text_) : MakeTextLabel(std::string());
+    if (results) {
+      auto *choice = GTK_WIDGET(g_object_new(GTK_TYPE_BOX, "orientation", GTK_ORIENTATION_HORIZONTAL,
+          "spacing", 6, "accessible-role", GTK_ACCESSIBLE_ROLE_CHECKBOX, nullptr));
+      gtk_accessible_update_property(GTK_ACCESSIBLE(choice), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                     gtk_label_get_text(GTK_LABEL(title)), -1);
+      gtk_accessible_update_state(GTK_ACCESSIBLE(choice), GTK_ACCESSIBLE_STATE_CHECKED,
+          option->is_chosen_ ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+      if (option->is_chosen_) {
+        gtk_widget_add_css_class(choice, "poll-chosen");
+        gtk_box_append(GTK_BOX(choice), gtk_image_new_from_icon_name("object-select-symbolic"));
+      }
+      gtk_box_append(GTK_BOX(choice), title);
+      gtk_box_append(GTK_BOX(line), choice);
+    } else {
+      gtk_box_append(GTK_BOX(line), title);
+    }
     if (results) {
       auto *bar = gtk_progress_bar_new();
       gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar), std::clamp(option->vote_percentage_, 0, 100) / 100.);
@@ -1165,6 +1286,7 @@ GtkWidget *MessageWidget::buildGridCell(Cell &cell, int width, int height) {
   gtk_widget_add_css_class(overlay, "album-cell");
   gtk_widget_set_overflow(overlay, GTK_OVERFLOW_HIDDEN);
   cell.picture = MakeMediaPicture(width, height);
+  describePicture(cell);
   cell.width = width;
   cell.height = height;
   gtk_overlay_set_child(GTK_OVERLAY(overlay), cell.picture);
@@ -1217,6 +1339,7 @@ GtkWidget *MessageWidget::buildPhoto(Cell &cell, const api::photo &photo, int ma
   const auto size = largest ? FitPhoto(largest->width_, largest->height_, maxWidth) : FitPhoto(0, 0, maxWidth);
   auto *overlay = gtk_overlay_new();
   cell.picture = MakeMediaPicture(size.width, size.height);
+  describePicture(cell);
   cell.width = size.width;
   cell.height = size.height;
   gtk_widget_add_css_class(cell.picture, "message-photo");
@@ -1245,6 +1368,7 @@ GtkWidget *MessageWidget::buildSticker(Cell &cell, const api::sticker &sticker) 
     }
   }
   cell.picture = MakeMediaPicture(width, height);
+  describePicture(cell);
   cell.width = width;
   cell.height = height;
   gtk_picture_set_content_fit(GTK_PICTURE(cell.picture), GTK_CONTENT_FIT_CONTAIN);
@@ -1279,6 +1403,7 @@ GtkWidget *MessageWidget::buildVideoThumb(Cell &cell, int width, int height, con
   const auto size = FitPhoto(width, height, maxWidth);
   auto *overlay = gtk_overlay_new();
   cell.picture = MakeMediaPicture(size.width, size.height);
+  describePicture(cell);
   cell.width = size.width;
   cell.height = size.height;
   gtk_widget_add_css_class(cell.picture, "message-photo");
@@ -1325,6 +1450,8 @@ GtkWidget *MessageWidget::buildDocument(Cell &cell, const api::file &file, const
   auto *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
   gtk_widget_add_css_class(box, "document");
   cell.documentButton = gtk_button_new_from_icon_name(icon);
+  gtk_accessible_update_property(GTK_ACCESSIBLE(cell.documentButton), GTK_ACCESSIBLE_PROPERTY_LABEL,
+                                 (name.empty() ? Tr("lng_in_dlg_file") : name).c_str(), -1);
   g_object_set_data(G_OBJECT(cell.documentButton), kIconKey, const_cast<char *>(icon));
   gtk_widget_add_css_class(cell.documentButton, "circular");
   gtk_widget_add_css_class(cell.documentButton, "document-button");
@@ -1726,7 +1853,7 @@ void MessageWidget::refreshFooter() {
     text = last->data->author_signature_ + ", " + text;
   }
   text += Td::FormatTime(last->data->date_);
-  gtk_label_set_text(GTK_LABEL(_footerTime), text.c_str());
+  if (text != gtk_label_get_text(GTK_LABEL(_footerTime))) gtk_label_set_text(GTK_LABEL(_footerTime), text.c_str());
 
   const char *icon = nullptr;
   if (last->data->is_outgoing_ && !broadcast) {
@@ -1745,9 +1872,10 @@ void MessageWidget::refreshFooter() {
     }
   }
   gtk_widget_set_visible(_footerStatus, icon != nullptr);
-  if (icon) {
+  if (icon && g_strcmp0(icon, gtk_image_get_icon_name(GTK_IMAGE(_footerStatus))) != 0) {
     gtk_image_set_from_icon_name(GTK_IMAGE(_footerStatus), icon);
   }
+  describeRow(text, icon);
 }
 
 // The file of a picture this cell shows: there it is, or it is asked for. The caller has put its id in the cell.
@@ -1940,6 +2068,7 @@ void MessageWidget::openOnTap(GtkWidget *widget, MessageItem *item, Td::FileId f
 // the bubble's (the bubble's is for the album as a whole).
 void MessageWidget::setupGestures(GtkWidget *widget, MessageItem *item) {
   auto *longPress = gtk_gesture_long_press_new();
+  gtk_gesture_long_press_set_delay_factor(GTK_GESTURE_LONG_PRESS(longPress), 0.8);
   gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(longPress), TRUE);
   _signals.connect<void(GtkGestureLongPress *, double, double)>(
       longPress, "pressed", [=, this](GtkGestureLongPress *gesture, double x, double y) {
@@ -1964,8 +2093,11 @@ bool MessageWidget::canSwipeToReply() const {
   return item && !item->local() && !item->sponsored && !isService() && chat && _chat.store().canWrite(*chat);
 }
 
-void MessageWidget::showReplyHint(int direction, bool armed) {
-  if (_swipeHint) ShowSwipeHint(_swipeHint, direction, armed, "mail-reply-sender-symbolic");
+void MessageWidget::showReplyHint(int direction, bool armed, double offset) {
+  if (!_swipeContent) return;
+  SetSlideOffset(_swipeContent, offset, 0.);
+  const auto progress = direction ? (std::abs(offset) - 12.) / 34. : 0.;
+  ShowSwipeHint(_swipeHint, progress, direction && armed, "mail-reply-sender-symbolic");
 }
 
 void MessageWidget::replyFromSwipe() {
@@ -1973,7 +2105,7 @@ void MessageWidget::replyFromSwipe() {
 }
 
 void MessageWidget::debugSwipe(double dx, double dy) {
-  if (SwipeArmed(dx, dy)) replyFromSwipe();
+  if (SwipeArmed(dx, dy, SwipeKind::Reply) && LogicalSwipeDirection(_row, HorizontalSwipe(dx, dy)) < 0) replyFromSwipe();
 }
 
 namespace {

@@ -217,14 +217,13 @@ void OpenInvite(MainWindow &window, const std::string &link, const api::chatInvi
                                  nullptr);
   adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "join", ADW_RESPONSE_SUGGESTED);
   adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response", [link](AdwAlertDialog *, const char *response) {
-    auto *window = GetApp().window;
-    if (g_strcmp0(response, "join") != 0 || !window || !window->store()) return;
-    window->store()->client().send(api::make_object<api::joinChatByInviteLink>(link), [](Td::ObjectPtr object) {
-      auto *window = GetApp().window;
-      if (!object || !window) return;
+  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response",
+      [link, action = window.accountAction(), &window](AdwAlertDialog *, const char *response) {
+    if (g_strcmp0(response, "join") != 0) return;
+    action.send(api::make_object<api::joinChatByInviteLink>(link), [&window, action](Td::ObjectPtr object) {
+      if (!object) return;
       if (object->get_id() == api::chat::ID) {
-        window->openChat(static_cast<api::chat &>(*object).id_);
+        window.openChat(action.context(), static_cast<api::chat &>(*object).id_);
       } else if (object->get_id() == api::error::ID) {
         // A chat that approves its members: the request went, and the server says so.
         ShowToast(static_cast<api::error &>(*object).message_);
@@ -265,22 +264,18 @@ GtkWidget *MakeTextLabel(const std::string &text) {
 }
 
 void HandleLink(const std::string &href) {
-  // Only until the next link: an answer for a link tapped before does nothing after it.
-  static auto lifetime = Td::Lifetime();
   auto *window = GetApp().window;
-  auto *store = window ? window->store() : nullptr;
-  if (!store) return;
-  const auto open = [window](Td::api::chat &chat) { window->openChat(chat.id_); };
+  if (!window || !window->accountContext()) return;
+  const auto context = window->accountContext();
+  const auto open = [window, context](Td::api::chat &chat) { window->openChat(*context, chat.id_); };
   const auto failed = [](api::error &error) { ShowToast(error.message_); };
   if (href.starts_with("tg-mention:")) {
     auto name = href.substr(std::string_view("tg-mention:").size());
     if (name.starts_with('@')) name.erase(0, 1);
-    lifetime.reset();
-    store->client().request<api::chat>(api::make_object<api::searchPublicChat>(name), lifetime, open, failed);
+    window->startLinkAction().request<api::chat>(api::make_object<api::searchPublicChat>(name), open, failed);
   } else if (href.starts_with("tg-user:")) {
     const auto id = std::atoll(href.c_str() + std::string_view("tg-user:").size());
-    lifetime.reset();
-    store->client().request<api::chat>(api::make_object<api::createPrivateChat>(id, false), lifetime, open, failed);
+    window->startLinkAction().request<api::chat>(api::make_object<api::createPrivateChat>(id, false), open, failed);
   } else if (href.starts_with("tg-hashtag:")) {
     // As in 0.3.1: the chat list searches for it.
     window->searchChats(href.substr(std::string_view("tg-hashtag:").size()));
@@ -307,13 +302,9 @@ bool IsTelegramLink(const std::string &href) {
 }
 
 void OpenTelegramLink(const std::string &href) {
-  // Only until the next link, as in HandleLink().
-  static auto lifetime = Td::Lifetime();
   auto *window = GetApp().window;
-  auto *store = window ? window->store() : nullptr;
-  if (!store) return;
-  lifetime.reset();
-  auto &client = store->client();
+  if (!window || !window->store()) return;
+  const auto action = window->startLinkAction();
   // What isn't routed here yet: a web link goes to the browser (which may hand it back), a tg:// one can't.
   const auto elsewhere = [href] {
     if (Lowercase(href).starts_with("tg:")) {
@@ -323,39 +314,39 @@ void OpenTelegramLink(const std::string &href) {
       OpenUri(href);
     }
   };
-  const auto openChat = [window](api::chat &chat) { window->openChat(chat.id_); };
+  const auto openChat = [window, action](api::chat &chat) { window->openChat(action.context(), chat.id_); };
   const auto failed = [](api::error &error) { ShowToast(error.message_); };
-  client.send(
+  action.send(
       api::make_object<api::getInternalLinkType>(href),
-      [window, &client, elsewhere, openChat, failed](Td::ObjectPtr object) {
+      [window, action, elsewhere, openChat, failed](Td::ObjectPtr object) {
         if (!object) return;
         switch (object->get_id()) {
           case api::internalLinkTypePublicChat::ID: {
             const auto &type = static_cast<api::internalLinkTypePublicChat &>(*object);
-            client.request<api::chat>(api::make_object<api::searchPublicChat>(type.chat_username_), lifetime,
+            action.request<api::chat>(api::make_object<api::searchPublicChat>(type.chat_username_),
                                       openChat, failed);
             break;
           }
           case api::internalLinkTypeBotStart::ID: {
             // The bot's chat opens; its start button is the user's to press.
             const auto &type = static_cast<api::internalLinkTypeBotStart &>(*object);
-            client.request<api::chat>(api::make_object<api::searchPublicChat>(type.bot_username_), lifetime,
+            action.request<api::chat>(api::make_object<api::searchPublicChat>(type.bot_username_),
                                       openChat, failed);
             break;
           }
           case api::internalLinkTypeMessage::ID: {
             const auto &type = static_cast<api::internalLinkTypeMessage &>(*object);
-            client.request<api::messageLinkInfo>(
-                api::make_object<api::getMessageLinkInfo>(type.url_), lifetime,
-                [window](api::messageLinkInfo &info) {
+            action.request<api::messageLinkInfo>(
+                api::make_object<api::getMessageLinkInfo>(type.url_),
+                [window, action](api::messageLinkInfo &info) {
                   const auto message = info.message_ ? info.message_->id_ : 0;
                   const auto forum = info.topic_id_ && info.topic_id_->get_id() == api::messageTopicForum::ID
                                          ? static_cast<const api::messageTopicForum *>(info.topic_id_.get())
                                          : nullptr;
                   if (forum && forum->forum_topic_id_) {
-                    window->openTopic(info.chat_id_, forum->forum_topic_id_, message);
+                    window->openTopic(action.context(), info.chat_id_, forum->forum_topic_id_, message);
                   } else if (info.chat_id_) {
-                    window->openChat(info.chat_id_, message);
+                    window->openChat(action.context(), info.chat_id_, message);
                   }
                 },
                 failed);
@@ -363,10 +354,10 @@ void OpenTelegramLink(const std::string &href) {
           }
           case api::internalLinkTypeUserPhoneNumber::ID: {
             const auto &type = static_cast<api::internalLinkTypeUserPhoneNumber &>(*object);
-            client.request<api::user>(
-                api::make_object<api::searchUserByPhoneNumber>(type.phone_number_, false), lifetime,
-                [&client, openChat, failed](api::user &user) {
-                  client.request<api::chat>(api::make_object<api::createPrivateChat>(user.id_, false), lifetime,
+            action.request<api::user>(
+                api::make_object<api::searchUserByPhoneNumber>(type.phone_number_, false),
+                [action, openChat, failed](api::user &user) {
+                  action.request<api::chat>(api::make_object<api::createPrivateChat>(user.id_, false),
                                             openChat, failed);
                 },
                 failed);
@@ -374,8 +365,8 @@ void OpenTelegramLink(const std::string &href) {
           }
           case api::internalLinkTypeChatInvite::ID: {
             const auto link = static_cast<api::internalLinkTypeChatInvite &>(*object).invite_link_;
-            client.request<api::chatInviteLinkInfo>(
-                api::make_object<api::checkChatInviteLink>(link), lifetime,
+            action.request<api::chatInviteLinkInfo>(
+                api::make_object<api::checkChatInviteLink>(link),
                 [window, link](api::chatInviteLinkInfo &info) { OpenInvite(*window, link, info); },
                 [](api::error &) { ShowToast(Tr("lng_group_invite_bad_link")); });
             break;
@@ -386,8 +377,7 @@ void OpenTelegramLink(const std::string &href) {
             break;
           default: elsewhere(); break;
         }
-      },
-      lifetime);
+      });
 }
 
 bool DebugTapLabel(GtkWidget *label, const std::string &part) {

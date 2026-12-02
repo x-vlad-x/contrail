@@ -5,6 +5,7 @@
 
 #include "accounts.hpp"
 #include "main_window.hpp"
+#include "motion.hpp"
 #include "td/chat_row.hpp"
 #include "td/dates.hpp"
 #include "td/strings.hpp"
@@ -81,7 +82,9 @@ ChatList::ChatList(Td::Store &store, Td::ListKind kind, MainWindow &window)
 }
 
 ChatList::~ChatList() {
+  CancelTouchSwipe(_rowSwipe);
   closeTouchMenu();
+  if (_rowMenu) g_object_remove_weak_pointer(G_OBJECT(_rowMenu), reinterpret_cast<gpointer *>(&_rowMenu));
   if (_searchTimer) g_source_remove(_searchTimer);
   if (_refreshSource) g_source_remove(_refreshSource);
   if (_loadSource) g_source_remove(_loadSource);
@@ -100,7 +103,7 @@ void ChatList::buildPage() {
   _title = adw_window_title_new(titleText.c_str(), "");
   adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), _title);
   if (!archive) {
-    auto *menuButton = gtk_menu_button_new();
+    auto *menuButton = _accountMenu = gtk_menu_button_new();
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(menuButton), "open-menu-symbolic");
     gtk_menu_button_set_primary(GTK_MENU_BUTTON(menuButton), TRUE);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(menuButton), buildMenu());
@@ -147,6 +150,14 @@ void ChatList::buildPage() {
   _connections.connect<void(GtkSignalListItemFactory *, GObject *)>(
       factory, "unbind", [this](GtkSignalListItemFactory *, GObject *item) { unbindRow(GTK_LIST_ITEM(item)); });
   _list = gtk_list_view_new(GTK_SELECTION_MODEL(_selection), factory);
+  auto *keys = gtk_event_controller_key_new();
+  // Before the window's own keys: F10 is the window's.
+  gtk_event_controller_set_propagation_phase(keys, GTK_PHASE_CAPTURE);
+  Connect<gboolean(GtkEventControllerKey *, guint, guint, GdkModifierType)>(
+      keys, "key-pressed", [this](GtkEventControllerKey *, guint key, guint, GdkModifierType state) -> gboolean {
+        return (key == GDK_KEY_Menu || (key == GDK_KEY_F10 && (state & GDK_SHIFT_MASK))) && openFocusedMenu();
+      });
+  gtk_widget_add_controller(_list, keys);
   gtk_widget_add_css_class(_list, "navigation-sidebar");
   gtk_widget_add_css_class(_list, "chat-list");
   gtk_list_view_set_single_click_activate(GTK_LIST_VIEW(_list), TRUE);
@@ -172,7 +183,42 @@ void ChatList::buildPage() {
   gtk_widget_set_halign(loading, GTK_ALIGN_CENTER);
   gtk_widget_set_valign(loading, GTK_ALIGN_CENTER);
   gtk_stack_add_named(GTK_STACK(_stack), loading, "loading");
-  gtk_stack_add_named(GTK_STACK(_stack), _scroll, "list");
+  auto *surface = gtk_overlay_new();
+  gtk_overlay_set_child(GTK_OVERLAY(surface), _scroll);
+  const auto logical = [surface](int direction) { return LogicalSwipeDirection(surface, direction); };
+  _rowSwipe = AddTouchSwipe(surface, SwipeKind::Chat,
+      [this, logical](int direction) {
+        return _swipeRow && swipeAction(_swipeRow->entry.id, logical(direction));
+      },
+      [this, logical](int direction, bool armed, double offset) {
+        if (!_swipeRow) return;
+        auto &row = *_swipeRow;
+        SetSlideOffset(row.swipeContent, offset, 0.);
+        const auto sign = logical(direction);
+        const auto label = sign ? swipeAction(row.entry.id, sign) : nullptr;
+        const auto progress = label ? (std::abs(offset) - 12.) / 52. : 0.;
+        ShowSwipeHint(row.swipeStart, sign > 0 ? progress : 0., sign > 0 && armed,
+                      "mail-mark-read-symbolic", label ? Tr(label).c_str() : nullptr);
+        ShowSwipeHint(row.swipeEnd, sign < 0 ? progress : 0., sign < 0 && armed,
+                      "folder-symbolic", label ? Tr(label).c_str() : nullptr);
+      },
+      [this, logical](int direction) {
+        if (_swipeRow && swipeAction(_swipeRow->entry.id, logical(direction))) {
+          rowAction(_swipeRow->entry.id, logical(direction) < 0 ? "archive" : "read-toggle");
+        }
+      }, _connections, [this, surface](double x, double y) {
+        _swipeRow = nullptr;
+        for (auto *widget = gtk_widget_pick(surface, x, y, GTK_PICK_DEFAULT); widget && widget != _scroll;
+             widget = gtk_widget_get_parent(widget)) {
+          auto *row = static_cast<Row *>(g_object_get_data(G_OBJECT(widget), kRowKey));
+          if (!row) continue;
+          if (row->entry.kind != RowKind::Chat) return false;
+          _swipeRow = row;
+          return true;
+        }
+        return false;
+      }, [logical](int direction) { return logical(direction) < 0; });
+  gtk_stack_add_named(GTK_STACK(_stack), surface, "list");
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(view), _stack);
 
   _page = ADW_NAVIGATION_PAGE(adw_navigation_page_new(view, titleText.c_str()));
@@ -180,20 +226,22 @@ void ChatList::buildPage() {
   g_object_ref_sink(_page);
 }
 
-GtkWidget *ChatList::buildMenu() {
+GMenu *ChatList::buildMenuModel() const {
   auto *menu = g_menu_new();
   auto *section = g_menu_new();
   g_menu_append(section, Tr("lng_saved_messages").c_str(), "contrail.saved");
   g_menu_append(section, Tr("lng_contacts_header").c_str(), "contrail.contacts");
   g_menu_append_section(menu, nullptr, G_MENU_MODEL(section));
-  // The other accounts, by name, and room for one more: as the phone apps' side menu. The list is built again with
-  // the account shown, so this is always current.
-  const auto accounts = GetApp().accounts;
+  const auto accounts = _window.accounts();
   if (accounts && (accounts->all().size() > 1 || accounts->canAdd())) {
     auto *section3 = g_menu_new();
     for (const auto &account : accounts->all()) {
-      if (account.get() == accounts->active()) continue;
-      auto *item = g_menu_item_new(account->name().c_str(), nullptr);
+      if (!account->ready()) continue;
+      const auto name = account->name();
+      if (name.empty()) continue;
+      const auto unread = std::to_string(account->unreadUnmuted());
+      const auto label = name + " · " + unread + " " + Translated("unread", "непрочитанных", "непрочитаних");
+      auto *item = g_menu_item_new(label.c_str(), nullptr);
       g_menu_item_set_action_and_target_value(item, "contrail.account", g_variant_new_int32(account->slot()));
       g_menu_append_item(section3, item);
       g_object_unref(item);
@@ -206,13 +254,24 @@ GtkWidget *ChatList::buildMenu() {
   g_menu_append(section2, Tr("lng_menu_settings").c_str(), "contrail.settings");
   g_menu_append(section2, (Tr("lng_menu_about") + " Contrail").c_str(), "contrail.about");
   g_menu_append_section(menu, nullptr, G_MENU_MODEL(section2));
-  auto *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
   g_object_unref(section);
   g_object_unref(section2);
-  g_object_unref(menu);
+  return menu;
+}
 
+GtkWidget *ChatList::buildMenu() {
+  auto *initial = buildMenuModel();
+  auto *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(initial));
+  g_object_unref(initial);
+  _connections.connect<void(GtkWidget *)>(popover, "show", [this](GtkWidget *widget) {
+    auto *menu = buildMenuModel();
+    gtk_popover_menu_set_menu_model(GTK_POPOVER_MENU(widget), G_MENU_MODEL(menu));
+    g_object_unref(menu);
+  });
   auto *group = g_simple_action_group_new();
-  auto *account = g_simple_action_new("account", G_VARIANT_TYPE_INT32);
+  const auto accounts = _window.accounts();
+  auto *account = g_simple_action_new_stateful("account", G_VARIANT_TYPE_INT32,
+      g_variant_new_int32(accounts ? accounts->activeSlot() : 0));
   _connections.connect<void(GSimpleAction *, GVariant *)>(account, "activate", [this](GSimpleAction *, GVariant *slot) {
     if (slot) _window.showAccount(g_variant_get_int32(slot));
   });
@@ -322,29 +381,20 @@ void ChatList::setupRow(GtkListItem *item) {
 
   gtk_box_append(GTK_BOX(row->box), column);
   auto *swipeArea = gtk_overlay_new();
-  gtk_overlay_set_child(GTK_OVERLAY(swipeArea), row->box);
+  gtk_widget_set_overflow(swipeArea, GTK_OVERFLOW_HIDDEN);
+  row->swipeContent = MakeSlideBin(row->box);
+  gtk_overlay_set_child(GTK_OVERLAY(swipeArea), row->swipeContent);
   gtk_box_append(GTK_BOX(row->root), swipeArea);
-  auto *hint = AddSwipeHint(GTK_OVERLAY(swipeArea));
-  const auto action = [this, row](int direction) {
-    return row->entry.kind == RowKind::Chat ? swipeAction(row->entry.id, direction) : nullptr;
-  };
-  row->swipe = AddTouchSwipe(swipeArea, [action](int direction) { return action(direction) != nullptr; },
-      [action, hint](int direction, bool armed) {
-        if (const auto label = direction ? action(direction) : nullptr) {
-          const auto icon = direction < 0 ? "folder-symbolic" : "mail-mark-read-symbolic";
-          ShowSwipeHint(hint, direction, armed, icon, Tr(label).c_str());
-        } else {
-          ShowSwipeHint(hint, 0, false, nullptr);
-        }
-      }, [this, row, action](int direction) {
-        if (action(direction)) rowAction(row->entry.id, direction < 0 ? "archive" : "read-toggle");
-      });
+  row->swipeStart = AddSwipeHint(GTK_OVERLAY(swipeArea), GTK_ALIGN_START);
+  row->swipeEnd = AddSwipeHint(GTK_OVERLAY(swipeArea), GTK_ALIGN_END);
+  g_object_set_data(G_OBJECT(row->root), kRowKey, row);
 
   // Long press (touch) or right click: the chat's menu. The rows go before this object does, see the destructor.
   const auto menu = [this, row](double x, double y, bool touch) {
     if (row->entry.kind == RowKind::Chat) showContextMenu(row->entry.id, row->root, x, y, touch);
   };
   auto *longPress = gtk_gesture_long_press_new();
+  gtk_gesture_long_press_set_delay_factor(GTK_GESTURE_LONG_PRESS(longPress), 0.8);
   gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(longPress), TRUE);
   Connect<void(GtkGestureLongPress *, double, double)>(longPress, "pressed", [menu](GtkGestureLongPress *gesture, double x, double y) {
     if (!TapAllowed()) return;
@@ -359,8 +409,29 @@ void ChatList::setupRow(GtkListItem *item) {
   });
   gtk_widget_add_controller(row->root, GTK_EVENT_CONTROLLER(rightClick));
 
+  row->item = item;
   gtk_list_item_set_child(item, row->root);
   AttachData(item, kRowKey, std::move(owned));
+}
+
+// The Menu key or Shift+F10 on the focused row (GTK's item widget, the parent of the row's own): its menu.
+bool ChatList::openFocusedMenu() {
+  auto *root = gtk_widget_get_root(_list);
+  auto *focus = root ? gtk_root_get_focus(root) : nullptr;
+  if (!focus || !gtk_widget_is_ancestor(focus, _list)) return false;
+  auto *child = gtk_widget_get_first_child(focus);
+  const auto row = child ? static_cast<Row *>(g_object_get_data(G_OBJECT(child), kRowKey)) : nullptr;
+  if (!row || row->entry.kind != RowKind::Chat) return false;
+  showContextMenu(row->entry.id, row->root, gtk_widget_get_width(row->root) / 2., gtk_widget_get_height(row->root) / 2.,
+                  false);
+  return true;
+}
+
+// One line for a screen reader: the row's labels are its children, and the row itself had no name (TM-100).
+void ChatList::describeRow(Row &row, const std::string &label) {
+  if (!row.item || row.accessible == label) return;
+  row.accessible = label;
+  gtk_list_item_set_accessible_label(row.item, label.c_str());
 }
 
 void ChatList::bindRow(GtkListItem *item) {
@@ -378,7 +449,10 @@ void ChatList::bindRow(GtkListItem *item) {
 
 void ChatList::unbindRow(GtkListItem *item) {
   auto *row = static_cast<Row *>(g_object_get_data(G_OBJECT(item), kRowKey));
-  CancelTouchSwipe(row->swipe);
+  if (_swipeRow == row) {
+    CancelTouchSwipe(_rowSwipe);
+    _swipeRow = nullptr;
+  }
   // In one change a chat can get a new row before its old one lets go.
   if (const auto it = _bound.find(row->entry.id); it != _bound.end() && it->second == row) _bound.erase(it);
   if (_archiveRow == row) _archiveRow = nullptr;
@@ -389,7 +463,7 @@ void ChatList::updateRow(Row &row) {
   const auto header = row.entry.kind == RowKind::Header;
   gtk_widget_set_visible(row.header, header);
   gtk_widget_set_visible(row.box, !header);
-  gtk_widget_set_visible(gtk_widget_get_parent(row.box), !header);
+  gtk_widget_set_visible(gtk_widget_get_parent(row.swipeContent), !header);
   switch (row.entry.kind) {
     case RowKind::Chat: updateChatRow(row); break;
     case RowKind::Archive: updateArchiveRow(row); break;
@@ -441,12 +515,19 @@ void ChatList::updateChatRow(Row &row) {
   // Sent / read ticks for the last outgoing message.
   const auto icon = Td::ChatStatusIcon(*chat, _store.selfId());
   gtk_widget_set_visible(row.status, icon != nullptr);
-  if (icon) gtk_image_set_from_icon_name(GTK_IMAGE(row.status), icon);
+  // Setting the same icon clears the image first and lays the row out again: every update of a row on the screen.
+  if (icon && g_strcmp0(gtk_image_get_icon_name(GTK_IMAGE(row.status)), icon)) {
+    gtk_image_set_from_icon_name(GTK_IMAGE(row.status), icon);
+  }
 
   gtk_widget_set_visible(row.preview, true);
   gtk_widget_remove_css_class(row.preview, "caption");
-  if (const auto typing = Td::TypingText(*chat, _store); !typing.empty()) {
-    setPreview(row, "<span color=\"#3584e4\">" + Escape(typing) + "</span>");
+  const auto typing = Td::TypingText(*chat, _store);
+  // The accent as libadwaita tunes it for text on the sidebar (a fixed blue was 3.2:1 there).
+  if (typing.empty()) gtk_widget_remove_css_class(row.preview, "chat-typing");
+  else gtk_widget_add_css_class(row.preview, "chat-typing");
+  if (!typing.empty()) {
+    setPreview(row, Escape(typing));
   } else if (!chat->draft.empty()) {
     setPreview(row, Lead(Tr("lng_from_draft")) + Escape(Td::OneLine(chat->draft)));
   } else if (const auto sender = Td::PreviewSender(*chat, _store); !sender.empty()) {
@@ -459,6 +540,23 @@ void ChatList::updateChatRow(Row &row) {
   const auto &position = _kind == Td::ListKind::Main ? chat->main : chat->archive;
   setBadge(row, badge.visible, badge.text, badge.muted);
   gtk_widget_set_visible(row.pinned, !badge.visible && position.pinned);
+
+  auto label = chatName(*chat);
+  if (chat->unread > 0) {
+    label += ", " + std::to_string(chat->unread) + " " + Translated("unread", "непрочитанных", "непрочитаних");
+  }
+  if (!typing.empty()) {
+    label += ", " + typing;
+  } else if (!chat->draft.empty()) {
+    label += ", " + Tr("lng_from_draft") + ": " + Td::OneLine(chat->draft);
+  } else if (!chat->preview.empty()) {
+    const auto sender = Td::PreviewSender(*chat, _store);
+    label += ", " + (sender.empty() ? chat->preview : sender + ": " + chat->preview);
+  }
+  if (chat->lastDate) label += ", " + Td::FormatListDate(chat->lastDate);
+  if (chat->muted) label += ", " + Translated("muted", "без звука", "без звуку");
+  if (position.pinned) label += ", " + Translated("pinned", "закреплён", "закріплений");
+  describeRow(row, label);
 }
 
 void ChatList::updateArchiveRow(Row &row) {
@@ -497,6 +595,10 @@ void ChatList::updateArchiveRow(Row &row) {
   setPreview(row, Escape(names));
   const auto unread = _store.unreadChats(Td::ListKind::Archive);
   setBadge(row, unread > 0, std::to_string(unread), true);
+  auto label = Tr("lng_archived_name");
+  if (unread > 0) label += ", " + std::to_string(unread) + " " + Translated("unread", "непрочитанных", "непрочитаних");
+  if (!names.empty()) label += ", " + names;
+  describeRow(row, label);
 }
 
 void ChatList::updateFoundRow(Row &row) {
@@ -515,6 +617,7 @@ void ChatList::updateFoundRow(Row &row) {
   gtk_widget_set_visible(row.preview, !username.empty());
   gtk_widget_add_css_class(row.preview, "caption");
   setPreview(row, Escape("@" + username));
+  describeRow(row, username.empty() ? chat->title : chat->title + ", @" + username);
 }
 
 void ChatList::chatChanged(Td::ChatId id) {
@@ -528,6 +631,7 @@ void ChatList::chatChanged(Td::ChatId id) {
 }
 
 void ChatList::userChanged(Td::UserId id) {
+  if (id == _store.selfId()) connectionChanged();
   // A row shows a user's name in the preview or in the title; the list on the screen is short.
   for (const auto &[chatId, row] : _bound) {
     const auto chat = _store.chat(chatId);
@@ -541,7 +645,24 @@ void ChatList::connectionChanged() {
   const auto id = state ? state->get_id() : 0;
   const auto connecting = id == api::connectionStateWaitingForNetwork::ID || id == api::connectionStateConnecting::ID
       || id == api::connectionStateConnectingToProxy::ID;
-  adw_window_title_set_subtitle(ADW_WINDOW_TITLE(_title), connecting ? Tr("lng_status_connecting").c_str() : "");
+  const auto account = _window.activeAccountName();
+  auto subtitle = account;
+  if (connecting) subtitle += (subtitle.empty() ? "" : " · ") + Tr("lng_status_connecting");
+  adw_window_title_set_subtitle(ADW_WINDOW_TITLE(_title), subtitle.c_str());
+  if (!_accountMenu) return;
+  auto *button = GTK_MENU_BUTTON(_accountMenu);
+  if (!account.empty() && _store.selfId()) {
+    if (auto *avatar = gtk_menu_button_get_child(button); ADW_IS_AVATAR(avatar)) {
+      BindUserAvatar(ADW_AVATAR(avatar), _store, _store.selfId());
+    } else {
+      gtk_menu_button_set_child(button, MakeUserAvatar(_store, _store.selfId(), 26));
+    }
+  } else {
+    gtk_menu_button_set_icon_name(button, "open-menu-symbolic");
+  }
+  const auto menu = Translated("Main menu", "Главное меню", "Головне меню");
+  const auto name = account.empty() ? menu : menu + " · " + account;
+  gtk_accessible_update_property(GTK_ACCESSIBLE(_accountMenu), GTK_ACCESSIBLE_PROPERTY_LABEL, name.c_str(), -1);
 }
 
 std::vector<ChatList::Entry> ChatList::wantedEntries() {
@@ -710,6 +831,9 @@ void ChatList::showContextMenu(Td::ChatId id, GtkWidget *parent, double x, doubl
     gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
     DestroyPopoverOnClose(popover);
     gtk_widget_insert_action_group(popover, "row", G_ACTION_GROUP(group));
+    if (_rowMenu) g_object_remove_weak_pointer(G_OBJECT(_rowMenu), reinterpret_cast<gpointer *>(&_rowMenu));
+    _rowMenu = popover;
+    g_object_add_weak_pointer(G_OBJECT(popover), reinterpret_cast<gpointer *>(&_rowMenu));
     gtk_popover_popup(GTK_POPOVER(popover));
   }
   g_object_unref(menu);
@@ -721,6 +845,7 @@ void ChatList::closeTouchMenu() {
 }
 
 const char *ChatList::swipeAction(Td::ChatId id, int direction) const {
+  if (direction > 0 && _kind == Td::ListKind::Archive) return nullptr;
   const auto chat = _store.chat(id);
   if (!chat || isSelf(*chat)) return nullptr;
   if (direction < 0) {
@@ -887,8 +1012,10 @@ void ChatList::debugMenu(int index, bool touch) {
 void ChatList::debugSwipe(int index, double dx, double dy) {
   if (index < 0 || std::size_t(index) >= _shown.size() || _shown[index].kind != RowKind::Chat) return;
   const auto id = _shown[index].id;
-  const auto direction = HorizontalSwipe(dx, dy);
-  if (SwipeArmed(dx, dy) && swipeAction(id, direction)) rowAction(id, direction < 0 ? "archive" : "read-toggle");
+  const auto direction = LogicalSwipeDirection(_scroll, HorizontalSwipe(dx, dy));
+  if (SwipeArmed(dx, dy, SwipeKind::Chat, gtk_widget_get_width(_scroll)) && swipeAction(id, direction)) {
+    rowAction(id, direction < 0 ? "archive" : "read-toggle");
+  }
 }
 
 void ChatList::debugAction(int index, const std::string &action) {
@@ -905,10 +1032,25 @@ void ChatList::debugScroll(const std::string &where) {
 void ChatList::debugState() {
   auto *adjustment = gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(_scroll));
   const auto selected = gtk_single_selection_get_selected(_selection);
-  g_message("list shown=%d model=%u bound=%d complete=%d selected=%d scroll=%.0f/%.0f",
+  // Rows on the screen showing their chat's picture (the rest show initials, or wait for it).
+  const auto pictures = std::ranges::count_if(_bound, [](const auto &entry) {
+    return adw_avatar_get_custom_image(ADW_AVATAR(entry.second->avatar)) != nullptr;
+  });
+  // The keyboard focus: a row (and its chat), another widget, or none.
+  auto *root = gtk_widget_get_root(_list);
+  auto *focus = root ? gtk_root_get_focus(root) : nullptr;
+  auto *child = focus && gtk_widget_is_ancestor(focus, _list) ? gtk_widget_get_first_child(focus) : nullptr;
+  const auto row = child ? static_cast<Row *>(g_object_get_data(G_OBJECT(child), kRowKey)) : nullptr;
+  const auto focused = row ? "row:" + std::to_string(row->entry.id) : focus ? G_OBJECT_TYPE_NAME(focus) : "none";
+  g_message("list shown=%d model=%u bound=%d complete=%d selected=%d scroll=%.0f/%.0f pictures=%d focus=%s menu=%d",
             int(_shown.size()), g_list_model_get_n_items(G_LIST_MODEL(_model)), int(_bound.size()),
             int(_store.listComplete(_kind)), selected == GTK_INVALID_LIST_POSITION ? -1 : int(selected),
-            gtk_adjustment_get_value(adjustment), gtk_adjustment_get_upper(adjustment));
+            gtk_adjustment_get_value(adjustment), gtk_adjustment_get_upper(adjustment), int(pictures), focused.c_str(),
+            int(_rowMenu && gtk_widget_get_visible(_rowMenu)));
+}
+
+void ChatList::debugAccountMenu() {
+  if (_accountMenu) gtk_menu_button_popup(GTK_MENU_BUTTON(_accountMenu));
 }
 
 }  // namespace Contrail

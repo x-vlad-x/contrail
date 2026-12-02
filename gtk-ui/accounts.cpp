@@ -1,5 +1,7 @@
 #include "accounts.hpp"
 
+#include "account_context.hpp"
+#include "app.hpp"
 #include "calls.hpp"
 #include "contrail_version.h"
 #include "live_location.hpp"
@@ -8,6 +10,7 @@
 #include "notifications.hpp"
 #include "td/message_text.hpp"
 #include "td/scenario.hpp"
+#include "td/strings.hpp"
 
 #include <algorithm>
 
@@ -32,6 +35,7 @@ Account::Account(Accounts &owner, int slot, const std::string &language)
   _store = std::make_unique<Td::Store>(_session->client(), [this](const api::message &message) {
     return Td::MessagePreview(message, *_store);
   });
+  _context = std::make_unique<AccountContext>(slot, *_store);
   _network = std::make_unique<NetworkWatch>(_session->client());
   _live = std::make_unique<LiveLocations>();
   _live->setStore(_store.get());
@@ -81,15 +85,26 @@ void Account::authorization(api::AuthorizationState &state) {
     if (!_notifier) _notifier = std::make_unique<Notifier>(*_store, _owner.window(), _slot);
     cacheDisplay();
   } else {
+    _context->asyncLifetime.reset();
     _notifier = nullptr;
   }
   if (_owner.active() == this) _owner.window().authorization(state);
+  _owner.window().refreshAccountIdentity();
   _owner.unreadChanged();
 }
 
 // Who the account is, for the lists of accounts before its client has told the store (and after it is gone).
 void Account::cacheDisplay() {
   _session->client().request<api::user>(api::make_object<api::getMe>(), _lifetime, [this](api::user &me) {
+    // The same Telegram account twice: the one just added goes, the one there was is shown (UX-085).
+    if (_added) {
+      for (const auto &other : _owner.all()) {
+        if (other.get() != this && other->display().user == me.id_ && other->display().phone == me.phone_number_) {
+          _owner.duplicate(*this, *other);
+          return;
+        }
+      }
+    }
     _display.slot = _slot;
     _display.user = me.id_;
     _display.name = me.first_name_ + (me.last_name_.empty() ? "" : " " + me.last_name_);
@@ -97,6 +112,7 @@ void Account::cacheDisplay() {
     _display.username = me.usernames_ && !me.usernames_->active_usernames_.empty()
         ? me.usernames_->active_usernames_.front() : std::string();
     SetAccountDisplay(_display);
+    _owner.window().refreshAccountIdentity();
   }, [](api::error &) {});
 }
 
@@ -120,6 +136,10 @@ Account *Accounts::bySlot(int slot) const {
   return nullptr;
 }
 
+bool Accounts::multipleReady() const {
+  return std::ranges::count_if(_accounts, [](const auto &account) { return account->ready(); }) >= 2;
+}
+
 bool Accounts::canCancelLogin() const {
   return _active && !_active->everReady() && _accounts.size() > 1;
 }
@@ -140,20 +160,67 @@ void Accounts::activate(Account &account) {
 }
 
 bool Accounts::add() {
-  if (!canAdd() || (_active && !_active->everReady())) return false;
-  const auto slot = AddAccountSlot();
-  if (!slot) return false;
-  _previousSlot = activeSlot();
-  activate(start(slot));
-  g_message("accounts: slot %d added", slot);
+  // Said rather than nothing happening (the entry points are hidden at the limit; the debug command isn't).
+  if (!canAdd()) {
+    ShowToast(Translated("No more accounts can be added", "Больше аккаунтов добавить нельзя",
+                         "Більше облікових записів додати не можна"));
+    return false;
+  }
+  if (_active && !_active->everReady()) {
+    ShowToast(Translated("Finish signing in first", "Сначала завершите вход", "Спершу завершіть вхід"));
+    return false;
+  }
+  later([this] {
+    const auto origin = _window._accountActionLifetime.token();
+    const auto prompted = _window.confirmAccountSwitch([this, origin, alive = std::weak_ptr(_alive)] {
+      if (!alive.expired()) later([this, origin] { if (!origin.expired()) addNow(); });
+    });
+    if (!prompted) addNow();
+  });
   return true;
 }
 
-void Accounts::switchTo(int slot) {
-  const auto account = bySlot(slot);
-  if (!account || account == _active) return;
+void Accounts::addNow() {
+  if (!canAdd() || (_active && !_active->everReady())) return;
+  const auto slot = AddAccountSlot();
+  if (!slot) return;
+  _window.discardAccountRecording();
   _previousSlot = activeSlot();
-  activate(*account);
+  auto &account = start(slot);
+  account._added = true;
+  activate(account);
+  g_message("accounts: slot %d added", slot);
+}
+
+void Accounts::switchTo(int slot, std::function<void()> activated) {
+  const auto account = bySlot(slot);
+  if (!account) return;
+  const auto target = account->_lifetime.token();
+  later([this, slot, target, activated = std::move(activated)] {
+    if (target.expired()) return;
+    if (slot == activeSlot()) {
+      if (activated && !_window._confirmingAccountSwitch) activated();
+      return;
+    }
+    const auto origin = _window._accountActionLifetime.token();
+    const auto switchNow = [this, slot, origin, target, activated] {
+      if (target.expired() || origin.expired()) return;
+      _window.discardAccountRecording();
+      // A sign-in left for another account is given up, as with Cancel: no empty row stays in the menu (UX-085).
+      const auto abandoned = _active && !_active->everReady() ? _active->slot() : 0;
+      _previousSlot = activeSlot();
+      activate(*bySlot(slot));
+      if (const auto left = abandoned ? bySlot(abandoned) : nullptr) {
+        g_message("accounts: the sign-in to slot %d is given up for slot %d", abandoned, slot);
+        left->session().destroy();
+      }
+      if (activated) activated();
+    };
+    const auto prompted = _window.confirmAccountSwitch([this, switchNow, alive = std::weak_ptr(_alive)] {
+      if (!alive.expired()) later(switchNow);
+    });
+    if (!prompted) switchNow();
+  });
 }
 
 void Accounts::cancelLogin() {
@@ -164,6 +231,20 @@ void Accounts::cancelLogin() {
 
 void Accounts::logOut(int slot) {
   if (const auto account = bySlot(slot)) account->session().logOut();
+}
+
+bool Accounts::inCall(int slot) const {
+  const auto account = bySlot(slot);
+  return account && account->_call && account->_callBackend->active();
+}
+
+void Accounts::duplicate(Account &account, const Account &existing) {
+  g_message("accounts: slot %d is the user of slot %d, signed out again", account.slot(), existing.slot());
+  ShowToast(Translated("This account is already added", "Этот аккаунт уже добавлен", "Цей обліковий запис уже додано"));
+  account._added = false;
+  _duplicateSlot = account.slot();
+  _previousSlot = existing.slot();
+  account.session().logOut();
 }
 
 // TDLib has closed the client, from inside its own call: the account goes from the main loop. Its slot goes with it,
@@ -191,7 +272,15 @@ void Accounts::closed(Account &account, bool lost) {
     }
     _previousSlot = 0;
     _window.updateTray();
-    if (lost) _window.showSessionLost();
+    if (lost) {
+      _window.showSessionLost();
+    } else if (std::exchange(_duplicateSlot, 0) == slot) {
+      // Said when it was found out.
+    } else if (wasActive && !only && _active && _active->everReady()) {
+      // Which account is shown now, after logging out of the one that was (UX-085).
+      ShowToast(Translated("Logged out. Now: ", "Вы вышли. Открыт аккаунт: ", "Ви вийшли. Відкрито обліковий запис: ")
+                + (_active->display().name.empty() ? _active->name() : _active->display().name));
+    }
   });
 }
 

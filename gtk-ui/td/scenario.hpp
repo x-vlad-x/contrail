@@ -9,5 +9,6 @@
 namespace Contrail::Td {
 
 [[nodiscard]] std::unique_ptr<Transport> MakeScenarioTransport();
+void SetScenarioLinkDelay(unsigned milliseconds);
 
 }  // namespace Contrail::Td

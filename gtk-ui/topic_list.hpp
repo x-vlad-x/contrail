@@ -53,7 +53,7 @@ class TopicList final {
   void chatChanged();
   void loadMoreIfNear();
   [[nodiscard]] std::int32_t topicAt(int index) const;
-  void showContextMenu(std::int32_t id, GtkWidget *parent, double x, double y);
+  void showContextMenu(std::int32_t id, GtkWidget *parent, double x, double y, bool touch = false);
   void rowAction(std::int32_t id, const std::string &action);
   [[nodiscard]] static int compareRows(GtkListBoxRow *a, GtkListBoxRow *b, gpointer data);
   [[nodiscard]] static gboolean filterRow(GtkListBoxRow *row, gpointer data);

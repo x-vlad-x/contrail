@@ -70,6 +70,7 @@ class MessageWidget final {
   [[nodiscard]] bool replyPending() const { return _replyPending; }
   // Updates the time and the read ticks only.
   void refreshFooter();
+  void refreshReply(const MessageItem *item);
   // Updates the reactions under the message only: their numbers in place, or the chips made again when they
   // changed otherwise. True when the chips were made again.
   bool refreshReactions();
@@ -84,7 +85,7 @@ class MessageWidget final {
   void setFirstInGroup(bool first);
   void highlight(const MessageItem *item = nullptr);
   [[nodiscard]] bool canSwipeToReply() const;
-  void showReplyHint(int direction, bool armed);
+  void showReplyHint(int direction, bool armed, double offset);
   void replyFromSwipe();
   // Only the rows near the screen keep their pictures decoded: far off they show the blurred thumbnail, and the
   // texture and its memory go. The downloads and the sizes stay. A new row of a chat has its pictures decoded
@@ -136,7 +137,7 @@ class MessageWidget final {
   [[nodiscard]] bool isAlbumGrid() const;
   [[nodiscard]] bool isService() const;
   Cell &addCell(MessageItem *item);
-  GtkWidget *buildReply(MessageItem *item);
+  GtkWidget *buildReply(const MessageItem *item);
   GtkWidget *buildForwarded(MessageItem *item);
   GtkWidget *buildMedia(Cell &cell, int maxWidth);
   GtkWidget *buildAlbumGrid();
@@ -170,12 +171,16 @@ class MessageWidget final {
   void openOnTap(GtkWidget *widget, MessageItem *item, Td::FileId file);
   void clearFiles();
   [[nodiscard]] MessageItem *mainItem() const;
+  void describePicture(const Cell &cell);
+  void describeRow(const std::string &time, const char *status);
 
   Items _items;
   ChatView &_chat;
   GtkWidget *_row = nullptr;
+  std::string _accessibleLabel;
   GtkWidget *_content = nullptr;
   GtkWidget *_swipeHint = nullptr;
+  GtkWidget *_swipeContent = nullptr;
   GtkWidget *_name = nullptr;
   GtkWidget *_avatar = nullptr;
   GtkWidget *_footer = nullptr;
@@ -183,6 +188,8 @@ class MessageWidget final {
   GtkWidget *_footerStatus = nullptr;
   GtkWidget *_reactions = nullptr;
   GtkWidget *_inlineKeyboard = nullptr;  // A bot's buttons under the bubble (bot_buttons.hpp).
+  GtkWidget *_replyBox = nullptr;
+  const MessageItem *_replyItem = nullptr;
   std::string _reactionsLayout;  // What the chips show (ReactionsLayoutKey), and their numbers.
   std::string _reactionsCounts;
   bool _replyPending = false;
@@ -194,6 +201,7 @@ class MessageWidget final {
   guint _highlightTimeout = 0;
   guint _liveTimer = 0;  // Live locations: "updated N minutes ago" and the time left go on.
   SignalConnections _signals;
+  SignalConnections _replySignals;
   Td::Lifetime _playerLifetime;  // While a cell plays through the player: made again with the cells.
   bool _playerWatched = false;
 };

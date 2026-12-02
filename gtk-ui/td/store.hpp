@@ -223,6 +223,7 @@ class Store final {
   void setMuted(ChatId id, bool muted, Failed failed = nullptr);
   // Reads everything in the chat, closed or open, and takes away the "unread" mark.
   void markRead(ChatId id, Failed failed = nullptr);
+  void cacheDraft(ChatId id, std::int32_t topic, const std::string &text, std::int64_t reply);
 
   void onChat(ChatHandler handler, const Lifetime &lifetime);
   void onList(ListHandler handler, const Lifetime &lifetime);

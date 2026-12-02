@@ -169,8 +169,15 @@ GtkWidget *MakeInlineKeyboard(ChatView &chat, const MessageItem &item, std::vect
   for (const auto &row : markup->rows_) {
     auto *line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
     gtk_box_set_homogeneous(GTK_BOX(line), TRUE);
+    unsigned columns = 0;
     for (const auto &button : row) {
       if (!button) continue;
+      if (columns == 5) {
+        gtk_box_append(GTK_BOX(keyboard), line);
+        line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+        gtk_box_set_homogeneous(GTK_BOX(line), TRUE);
+        columns = 0;
+      }
       auto *widget = gtk_button_new_with_label(button->text_.c_str());
       gtk_widget_add_css_class(widget, "inline-keyboard-button");
       gtk_widget_set_hexpand(widget, TRUE);
@@ -185,8 +192,10 @@ GtkWidget *MakeInlineKeyboard(ChatView &chat, const MessageItem &item, std::vect
         gtk_widget_set_sensitive(widget, FALSE);
       }
       gtk_box_append(GTK_BOX(line), widget);
+      ++columns;
     }
-    if (gtk_widget_get_first_child(line)) gtk_box_append(GTK_BOX(keyboard), line);
+    if (columns) gtk_box_append(GTK_BOX(keyboard), line);
+    else g_object_unref(g_object_ref_sink(line));
   }
   return keyboard;
 }

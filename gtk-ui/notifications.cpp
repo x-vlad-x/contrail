@@ -1,5 +1,6 @@
 #include "notifications.hpp"
 
+#include "accounts.hpp"
 #include "local_state.hpp"
 #include "main_window.hpp"
 #include "td/message_text.hpp"
@@ -252,7 +253,12 @@ void Notifier::show(Group &group, bool sound) {
     return;
   }
   const auto *chat = _store.chat(group.chat);
-  const auto summary = chat ? chat->title : std::string("Contrail");
+  auto summary = chat ? chat->title : std::string("Contrail");
+  if (const auto accounts = _window.accounts(); accounts && accounts->multipleReady()) {
+    if (const auto account = accounts->bySlot(_slot); account && !account->name().empty()) {
+      summary += " · " + account->name();
+    }
+  }
   auto body = std::string();
   const auto preview = Settings().preview
       && std::ranges::all_of(group.notes, [](const Note &note) { return note.preview; });

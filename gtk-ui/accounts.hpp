@@ -17,6 +17,7 @@
 namespace Contrail {
 
 class Accounts;
+struct AccountContext;
 class CallBackend;
 class CallView;
 class LiveLocations;
@@ -34,6 +35,7 @@ class Account final {
   [[nodiscard]] int slot() const { return _slot; }
   [[nodiscard]] Td::Session &session() { return *_session; }
   [[nodiscard]] Td::Store &store() { return *_store; }
+  [[nodiscard]] AccountContext &context() { return *_context; }
   [[nodiscard]] LiveLocations &liveLocations() { return *_live; }
   [[nodiscard]] CallView &callView();
   [[nodiscard]] Notifier *notifier() const { return _notifier.get(); }
@@ -60,6 +62,7 @@ class Account final {
   const int _slot;
   std::unique_ptr<Td::Session> _session;
   std::unique_ptr<Td::Store> _store;
+  std::unique_ptr<AccountContext> _context;
   std::unique_ptr<Notifier> _notifier;  // While signed in, with or without the window.
   std::unique_ptr<NetworkWatch> _network;
   std::unique_ptr<LiveLocations> _live;
@@ -71,6 +74,7 @@ class Account final {
   int _unreadUnmuted = 0;
   bool _ready = false;
   bool _everReady = false;
+  bool _added = false;  // Added in this run: the same user as another account is signed out again.
 };
 
 class Accounts final {
@@ -82,8 +86,10 @@ class Accounts final {
 
   [[nodiscard]] MainWindow &window() const { return _window; }
   [[nodiscard]] Account *active() const { return _active; }
+  [[nodiscard]] AccountContext *activeContext() const { return _active ? &_active->context() : nullptr; }
   [[nodiscard]] int activeSlot() const { return _active ? _active->slot() : 0; }
   [[nodiscard]] const std::vector<std::unique_ptr<Account>> &all() const { return _accounts; }
+  [[nodiscard]] bool multipleReady() const;
   [[nodiscard]] Account *bySlot(int slot) const;
   [[nodiscard]] bool canAdd() const { return int(_accounts.size()) < kAccountsMax; }
   // Only an account the user hasn't signed in to can be given up, and not the only one.
@@ -93,11 +99,13 @@ class Accounts final {
   // account is still signing in.
   bool add();
   // The window shows this account from now on: the views are built again on its store (already filled).
-  void switchTo(int slot);
+  void switchTo(int slot, std::function<void()> activated = {});
   // The active account's sign-in given up: its slot goes, the account before it comes back.
   void cancelLogin();
   // Telegram ends this account's session; its slot goes once TDLib has closed (the only account signs in again).
   void logOut(int slot);
+  // The account has a call going on: logging out of it ends the call.
+  [[nodiscard]] bool inCall(int slot) const;
   // Unread chats that notify, over every account.
   [[nodiscard]] int unreadTotal() const;
   void notificationSettingsChanged();
@@ -115,6 +123,8 @@ class Accounts final {
   void unreadChanged();
   Account &start(int slot);
   void activate(Account &account);
+  void addNow();
+  void duplicate(Account &account, const Account &existing);
   void later(std::function<void()> callback);
 
   MainWindow &_window;
@@ -122,6 +132,7 @@ class Accounts final {
   std::vector<std::unique_ptr<Account>> _accounts;
   Account *_active = nullptr;
   int _previousSlot = 0;  // The account shown before the active one: where a given-up sign-in leads back.
+  int _duplicateSlot = 0;  // Signed out as the same user as another account: said already, no second toast.
   const std::shared_ptr<char> _alive = std::make_shared<char>();
 };
 

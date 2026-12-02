@@ -1,5 +1,7 @@
 #pragma once
 
+#include "attach.hpp"
+
 #include "app.hpp"
 #include "attach_media.hpp"
 #include "td/store.hpp"
@@ -51,6 +53,8 @@ class ChatView final {
   void showAt(std::int64_t message);
   // Cancels a reply, an edit or the messages to forward; false if there was nothing to cancel.
   bool handleEscape();
+  // The Menu key on a focused message: its menu. False when no message has the focus.
+  bool openFocusedMenu();
   // Other messages wait here to be forwarded, or none any more (MainWindow::setForwardDraft).
   void forwardChanged();
 
@@ -144,6 +148,12 @@ class ChatView final {
   };
   [[nodiscard]] Place place() const;
   void restorePlace(Place place);
+  void refreshAccountIdentity() { refreshHeader(); }
+  void setLeavingHistory(bool leaving);
+  void stopHistory();
+  [[nodiscard]] bool releaseHistorySlice();
+  [[nodiscard]] std::optional<AttachDraft> takeAttachmentDraft();
+  void restoreAttachmentDraft(AttachDraft draft);
   void debugSponsored() const;
   // play N (message N's voice or song, as its button) | pause | seek FRACTION | drag FRACTION (along the bar,
   // let go there) | stop.
@@ -167,6 +177,13 @@ class ChatView final {
   };
   enum class Page { Initial, Start, Older, Newer };
   using Items = std::vector<MessageItem *>;
+  struct BuildingPage {
+    Page kind;
+    std::size_t received;
+    int added;
+    bool first;
+    std::optional<double> targetY;
+  };
 
   void start();
   // The chat, or the topic: what is read, unread and drafted here.
@@ -198,12 +215,16 @@ class ChatView final {
   [[nodiscard]] std::int64_t oldestId() const;
   [[nodiscard]] std::int64_t newestId() const;
   MessageItem *insert(Td::api::object_ptr<Td::api::message> message);
-  void resort();
+  void reposition(MessageItem *item);
   void remove(const std::vector<std::int64_t> &ids);
   void updated(Td::api::Update &update);
   void messageSent(Td::api::object_ptr<Td::api::message> message, std::int64_t oldId);
 
   void sync();
+  void buildRows();
+  void finishPage();
+  void updateUnreadRow();
+  void cancelRowBuild();
   MessageWidget *addRow(Items items);
   void setRowItems(MessageWidget *row, Items items);
   void forgetRow(MessageWidget *row);
@@ -221,11 +242,13 @@ class ChatView final {
   bool scrollToLoaded(std::int64_t id);
   void scrolled();
   void scheduleViewportUpdate();
+  void pinBottomBeforePaint();
   void updateViewport();
   void preloadVisibleEdges();
   void updateNearPictures();
   [[nodiscard]] int listHeight() const;
   void setTopReserve(int reserve, double shift);
+  void applyReserveShift();
   void maintainTopReserve();
   [[nodiscard]] bool scrollIdle() const;
   [[nodiscard]] bool scrollIdleIgnoringShift() const;
@@ -309,6 +332,7 @@ class ChatView final {
   Td::Lifetime _pageLifetime;  // Ends with what the running requests for pages were for.
 
   GtkWidget *_root = nullptr;
+  GtkWidget *_historyColumn = nullptr;
   GtkWidget *_title = nullptr;
   GtkWidget *_list = nullptr;
   GtkWidget *_topSpacer = nullptr;
@@ -351,12 +375,16 @@ class ChatView final {
   std::unordered_map<MessageWidget *, std::unique_ptr<MessageWidget>> _rows;
   std::unordered_map<const MessageItem *, MessageWidget *> _itemRows;
   std::unordered_set<MessageWidget *> _nearRows;  // Those with their pictures decoded (updateNearPictures).
+  std::vector<Items> _rowsToBuild;
+  std::optional<BuildingPage> _buildingPage;
+  guint _rowBuildTick = 0;
   // The messages replies point to, when they aren't near the screen. Null: there is no such message any more.
   std::unordered_map<std::int64_t, Td::api::object_ptr<Td::api::message>> _replied;
   mutable std::set<std::int64_t> _repliedAsked;
   std::set<std::int64_t> _viewed;
 
   std::int64_t _unreadAfter = 0;  // The last message read when the chat opened.
+  std::int64_t _lastReadOutbox = 0;
   MessageWidget *_unreadRow = nullptr;  // The bar goes before it.
   std::int64_t _pendingShowAt = 0;
   std::int64_t _scrollTarget = 0;
@@ -374,10 +402,12 @@ class ChatView final {
   // A position set while GTK allocated the list: the list is placed again in the next frame.
   bool _placeAgain = false;
   bool _touchActive = false;
+  bool _leavingHistory = false;
+  bool _stoppedHistory = false;
   int _topReserve = 0;
   double _pendingShift = 0.;
   double _shiftBase = 0.;
-  guint _viewportSource = 0;
+  guint _viewportTick = 0;
   guint _closeSource = 0;
 
   std::int64_t _replyToId = 0;
@@ -432,6 +462,16 @@ class ChatView final {
   Timer _jumpTimer;
   Timer _draftTimer;
   Timer _pinnedTimer;  // Pins changed in a group with topics: which of them are this topic's is asked again.
+  std::string _announceText;
+  int _announceCount = 0;
+  Timer _announceTimer;  // Declared last: its callback uses the fields above.
+
+  [[nodiscard]] std::string spokenMessage(const Td::api::message &message) const;
+  void announceLater(std::string text);
+  void announce();
+  [[nodiscard]] const char *focusName() const;
+  void focusNewestVisibleRow();
+  void keepFocusInView();
 };
 
 }  // namespace Contrail

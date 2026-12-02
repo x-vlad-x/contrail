@@ -6,6 +6,7 @@
 #include "picture_decode.hpp"
 #include "td/dates.hpp"
 #include "td/strings.hpp"
+#include "zoom_geometry.hpp"
 #include "zoom_view.hpp"
 
 #include <algorithm>
@@ -13,6 +14,7 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -22,6 +24,8 @@ namespace {
 namespace api = Td::api;
 
 constexpr auto kDownloadPriority = 32;
+// The photos beside the shown one come after anything the chat asks for.
+constexpr auto kPrefetchPriority = 4;
 constexpr auto kSearchHalf = 8;
 constexpr auto kGalleryLimit = 48;
 constexpr auto kViewerKey = "contrail-viewer";
@@ -92,6 +96,7 @@ struct Viewer {
   ~Viewer();
   ChatView &chat;
   GtkWidget *page = nullptr;
+  GtkWidget *backdrop = nullptr;
   GtkWidget *zoom = nullptr;
   GtkWidget *top = nullptr;
   GtkWidget *bottom = nullptr;
@@ -108,6 +113,17 @@ struct Viewer {
   GtkMediaStream *stream = nullptr;
   GdkSurface *videoSurface = nullptr;
   GCancellable *decode = nullptr;
+  // The pictures of the shown photo and of its neighbours, decoded for the screen before a swipe gets to them:
+  // `index` into the photo's pictures, or -1 for its blurred preview. Only those three are kept.
+  struct Ready {
+    GdkTexture *texture = nullptr;
+    int index = -1;
+  };
+  std::map<std::int64_t, Ready> ready;
+  GCancellable *prefetch = nullptr;
+  std::int64_t prefetching = 0;
+  unsigned prefetchTicket = 0;
+  std::set<Td::FileId> requested;
   Td::Lifetime lifetime;
   std::map<std::int64_t, Media> items;
   std::int64_t message = 0;
@@ -123,6 +139,8 @@ struct Viewer {
   bool gallery = false;
   bool panels = true;
   bool closed = false;
+  bool full = false;  // The shown picture is decoded at its own size, not just the screen's.
+  bool zoomed = false;
   std::vector<bool> failed;
 
   [[nodiscard]] const Media &media() const { return items.at(message); }
@@ -131,10 +149,24 @@ struct Viewer {
 
 Viewer *Shown = nullptr;
 
+void DropReady(Viewer &viewer, std::map<std::int64_t, Viewer::Ready>::iterator at) {
+  g_clear_object(&at->second.texture);
+  viewer.ready.erase(at);
+}
+
+void StopPrefetch(Viewer &viewer) {
+  ++viewer.prefetchTicket;
+  viewer.prefetching = 0;
+  if (viewer.prefetch) g_cancellable_cancel(viewer.prefetch);
+  g_clear_object(&viewer.prefetch);
+}
+
 Viewer::~Viewer() {
   if (Shown == this) Shown = nullptr;
   if (decode) g_cancellable_cancel(decode);
   g_clear_object(&decode);
+  StopPrefetch(*this);
+  while (!ready.empty()) DropReady(*this, ready.begin());
   if (stream) {
     g_signal_handlers_disconnect_by_data(stream, this);
     if (videoSurface) gtk_media_stream_unrealize(stream, videoSurface);
@@ -155,6 +187,32 @@ std::string CompletePath(const Viewer &viewer, const MediaFile &file) {
   return file.path;
 }
 
+// The pixels a picture takes fitted on the screen: a 2560 px photo is decoded at about 1240 px on the phone
+// (a fifth of the memory), its own size only once it is zoomed. 0, 0: its own size.
+std::pair<int, int> FitPixels(const Viewer &viewer, const MediaFile &file) {
+  if (file.width <= 0 || file.height <= 0) return {0, 0};
+  auto *window = viewer.chat.window().widget();
+  auto width = gtk_widget_get_width(viewer.zoom);
+  auto height = gtk_widget_get_height(viewer.zoom);
+  if ((width <= 0 || height <= 0) && window) {
+    width = gtk_widget_get_width(window);
+    height = gtk_widget_get_height(window);
+  }
+  if (width <= 0 || height <= 0) return {0, 0};
+  const auto scale = gtk_widget_get_scale_factor(window ? window : viewer.zoom);
+  const auto fit = Zoom::FitRect({double(file.width), double(file.height)}, {double(width), double(height)});
+  return {int(std::ceil(fit.width * scale)), int(std::ceil(fit.height * scale))};
+}
+
+// The photo next to the shown one, 0 for none (yet).
+std::int64_t Neighbour(const Viewer &viewer, int direction) {
+  const auto at = viewer.items.find(viewer.message);
+  if (at == viewer.items.end()) return 0;
+  if (direction < 0) return at == viewer.items.begin() ? 0 : std::prev(at)->first;
+  const auto next = std::next(at);
+  return next == viewer.items.end() ? 0 : next->first;
+}
+
 void ResetMedia(Viewer &viewer) {
   ++viewer.generation;
   if (viewer.decode) g_cancellable_cancel(viewer.decode);
@@ -168,6 +226,7 @@ void ResetMedia(Viewer &viewer) {
   gtk_widget_set_visible(viewer.controls, FALSE);
   ZoomViewSetPhoto(viewer.zoom, nullptr, 1, 1);
   g_clear_object(&viewer.stream);
+  StopPrefetch(viewer);
 }
 
 void Close(Viewer &viewer) {
@@ -175,8 +234,10 @@ void Close(Viewer &viewer) {
   viewer.closed = true;
   Shown = nullptr;
   viewer.lifetime.reset();
-  ZoomViewSetNavigation(viewer.zoom, {}, {});
+  ZoomViewSetNavigation(viewer.zoom, {});
   ResetMedia(viewer);
+  ZoomViewSetSurrounding(viewer.zoom, nullptr, nullptr);
+  while (!viewer.ready.empty()) DropReady(viewer, viewer.ready.begin());
   viewer.chat.window().hideMediaPage(viewer.page);
 }
 
@@ -198,7 +259,15 @@ void ShowBest(Viewer &viewer);
 struct DecodePhoto {
   unsigned generation;
   std::string path;
+  int width = 0;
+  int height = 0;
+  std::int64_t message = 0;
+  int index = -1;
 };
+
+void Prefetch(Viewer &viewer);
+void Surround(Viewer &viewer);
+void Search(Viewer &viewer, int direction);
 
 void Decoded(GObject *source, GAsyncResult *result, gpointer) {
   auto *task = G_TASK(result);
@@ -208,15 +277,40 @@ void Decoded(GObject *source, GAsyncResult *result, gpointer) {
   const auto *job = static_cast<const DecodePhoto *>(g_task_get_task_data(task));
   if (viewer && !viewer->closed && viewer->generation == job->generation) {
     const auto index = std::exchange(viewer->decoding, -1);
-    if (texture) {
+    const auto ready = viewer->ready.find(viewer->message);
+    const auto unzoomed = !job->width && !viewer->zoomed && ready != viewer->ready.end() && ready->second.index == index;
+    if (texture && unzoomed) {
+      // Zoomed out before the full size came: the screen's copy stays.
+    } else if (texture) {
       viewer->shown = index;
+      viewer->full = !job->width || gdk_texture_get_width(texture) >= viewer->media().pictures[index].width;
       ZoomViewSetTexture(viewer->zoom, texture);
+      // Kept for a swipe back to it.
+      if (job->width) {
+        auto &ready = viewer->ready[viewer->message];
+        g_set_object(&ready.texture, texture);
+        ready.index = index;
+      }
     } else {
       viewer->failed[index] = true;
     }
     ShowBest(*viewer);
   }
   g_clear_object(&texture);
+}
+
+void StartDecode(Viewer &viewer, int index, std::string path, bool full) {
+  const auto [width, height] = full ? std::pair{0, 0} : FitPixels(viewer, viewer.media().pictures[index]);
+  viewer.decoding = index;
+  auto *task = g_task_new(viewer.zoom, viewer.decode, Decoded, nullptr);
+  g_task_set_task_data(task, new DecodePhoto{viewer.generation, std::move(path), width, height},
+                       +[](gpointer data) { delete static_cast<DecodePhoto *>(data); });
+  g_task_run_in_thread(task, +[](GTask *task, gpointer, gpointer data, GCancellable *cancellable) {
+    const auto &job = *static_cast<DecodePhoto *>(data);
+    auto *pixbuf = DecodePictureFile(job.path.c_str(), job.width, job.height, DecodeOptions{.cancellable = cancellable});
+    g_task_return_pointer(task, pixbuf ? Counted(TextureFromPixbuf(pixbuf)) : nullptr, g_object_unref);
+  });
+  g_object_unref(task);
 }
 
 void ShowVideo(Viewer &viewer) {
@@ -245,9 +339,11 @@ void ShowVideo(Viewer &viewer) {
 }
 
 // Keep only the current picture decoded. Better sizes replace the preview without changing its zoom.
+// The picture is decoded for the screen; zoomed in, at its own size. Then the neighbours get theirs.
 void ShowBest(Viewer &viewer) {
   if (viewer.media().video.id) {
     ShowVideo(viewer);
+    Prefetch(viewer);
     return;
   }
   if (viewer.decoding >= 0) return;
@@ -256,27 +352,125 @@ void ShowBest(Viewer &viewer) {
     if (viewer.failed[index]) continue;
     auto path = CompletePath(viewer, pictures[index]);
     if (path.empty()) continue;
-    viewer.decoding = index;
-    auto *task = g_task_new(viewer.zoom, viewer.decode, Decoded, nullptr);
-    g_task_set_task_data(task, new DecodePhoto{viewer.generation, std::move(path)},
+    StartDecode(viewer, index, std::move(path), viewer.zoomed);
+    return;
+  }
+  if (viewer.zoomed && !viewer.full && viewer.shown >= 0 && !viewer.failed[viewer.shown]) {
+    if (auto path = CompletePath(viewer, pictures[viewer.shown]); !path.empty()) {
+      StartDecode(viewer, viewer.shown, std::move(path), true);
+      return;
+    }
+  }
+  const auto waiting = CompletePath(viewer, pictures.back()).empty();
+  Loading(viewer, waiting);
+  gtk_widget_set_visible(viewer.error, !waiting && viewer.shown < 0);
+  if (!waiting) Prefetch(viewer);
+}
+
+GdkTexture *Preview(const Media &media) {
+  if (media.mini.empty()) return nullptr;
+  auto *bytes = g_bytes_new(media.mini.data(), media.mini.size());
+  auto *texture = Counted(gdk_texture_new_from_bytes(bytes, nullptr));
+  g_bytes_unref(bytes);
+  return texture;
+}
+
+// Keeps only the shown photo's and its neighbours' pictures, a blurred preview at least for each neighbour,
+// and hands the neighbours to the zoom view for a swipe. At an edge of what is known, the next page is asked
+// for already, so that the swipe finds a photo there.
+void Surround(Viewer &viewer) {
+  if (viewer.closed) return;
+  const auto older = Neighbour(viewer, -1);
+  const auto newer = Neighbour(viewer, 1);
+  for (auto at = viewer.ready.begin(); at != viewer.ready.end();) {
+    const auto keep = at->first == viewer.message || (older && at->first == older) || (newer && at->first == newer);
+    if (keep) {
+      ++at;
+    } else {
+      DropReady(viewer, at++);
+    }
+  }
+  for (const auto id : {older, newer}) {
+    if (!id || viewer.ready.contains(id)) continue;
+    if (auto *preview = Preview(viewer.items.at(id))) viewer.ready[id] = {preview, -1};
+  }
+  const auto texture = [&](std::int64_t id) {
+    const auto at = id ? viewer.ready.find(id) : viewer.ready.end();
+    return at == viewer.ready.end() ? nullptr : at->second.texture;
+  };
+  ZoomViewSetSurrounding(viewer.zoom, texture(older), texture(newer));
+  if (!viewer.searching && !viewer.pending) {
+    if (!newer && viewer.canGoNewer) Search(viewer, 1);
+    else if (!older && viewer.canGoOlder) Search(viewer, -1);
+  }
+}
+
+void Prefetched(GObject *source, GAsyncResult *result, gpointer) {
+  auto *task = G_TASK(result);
+  auto *texture = static_cast<GdkTexture *>(g_task_propagate_pointer(task, nullptr));
+  auto *page = gtk_widget_get_parent(GTK_WIDGET(source));
+  auto *viewer = page ? static_cast<Viewer *>(g_object_get_data(G_OBJECT(page), kViewerKey)) : nullptr;
+  const auto *job = static_cast<const DecodePhoto *>(g_task_get_task_data(task));
+  if (viewer && !viewer->closed && viewer->prefetchTicket == job->generation) {
+    viewer->prefetching = 0;
+    if (texture && (job->message == Neighbour(*viewer, -1) || job->message == Neighbour(*viewer, 1))) {
+      auto &ready = viewer->ready[job->message];
+      g_set_object(&ready.texture, texture);
+      ready.index = job->index;
+      Surround(*viewer);
+    }
+    Prefetch(*viewer);
+  }
+  g_clear_object(&texture);
+}
+
+// One neighbour at a time, the newer first, on GLib's pool rather than the chat's decoding lanes. A neighbour
+// not downloaded yet is asked for after anything the chat wants.
+void Prefetch(Viewer &viewer) {
+  if (viewer.closed || viewer.prefetching) return;
+  for (const auto direction : {1, -1}) {
+    const auto id = Neighbour(viewer, direction);
+    if (!id) continue;
+    const auto &media = viewer.items.at(id);
+    if (media.video.id || media.pictures.empty()) continue;
+    const auto ready = viewer.ready.find(id);
+    const auto have = ready == viewer.ready.end() ? -1 : ready->second.index;
+    auto best = -1;
+    auto path = std::string();
+    for (auto index = int(media.pictures.size()) - 1; index > have; --index) {
+      path = CompletePath(viewer, media.pictures[index]);
+      if (!path.empty()) {
+        best = index;
+        break;
+      }
+    }
+    const auto &largest = media.pictures.back();
+    if (best < int(media.pictures.size()) - 1 && have < int(media.pictures.size()) - 1
+        && viewer.requested.insert(largest.id).second) {
+      viewer.store().download(largest.id, kPrefetchPriority, [](api::error &) {});
+    }
+    if (best < 0) continue;
+    if (!viewer.prefetch) viewer.prefetch = g_cancellable_new();
+    viewer.prefetching = id;
+    const auto [width, height] = FitPixels(viewer, media.pictures[best]);
+    auto *task = g_task_new(viewer.zoom, viewer.prefetch, Prefetched, nullptr);
+    g_task_set_task_data(task, new DecodePhoto{viewer.prefetchTicket, std::move(path), width, height, id, best},
                          +[](gpointer data) { delete static_cast<DecodePhoto *>(data); });
     g_task_run_in_thread(task, +[](GTask *task, gpointer, gpointer data, GCancellable *cancellable) {
       const auto &job = *static_cast<DecodePhoto *>(data);
-      auto *pixbuf = DecodePictureFile(job.path.c_str(), 0, 0, DecodeOptions{.cancellable = cancellable});
+      auto *pixbuf = DecodePictureFile(job.path.c_str(), job.width, job.height, DecodeOptions{.cancellable = cancellable});
       g_task_return_pointer(task, pixbuf ? Counted(TextureFromPixbuf(pixbuf)) : nullptr, g_object_unref);
     });
     g_object_unref(task);
     return;
   }
-  const auto waiting = CompletePath(viewer, pictures.back()).empty();
-  Loading(viewer, waiting);
-  gtk_widget_set_visible(viewer.error, !waiting && viewer.shown < 0);
 }
 
 void Display(Viewer &viewer, std::int64_t message) {
   ResetMedia(viewer);
   viewer.message = message;
   viewer.shown = viewer.decoding = -1;
+  viewer.full = false;
   const auto &media = viewer.media();
   const auto &file = media.original();
   viewer.failed.assign(media.pictures.size(), false);
@@ -290,15 +484,15 @@ void Display(Viewer &viewer, std::int64_t message) {
   gtk_widget_set_visible(viewer.error, FALSE);
   Loading(viewer, TRUE);
   ZoomViewSetPhoto(viewer.zoom, nullptr, file.width, file.height);
-  if (!media.mini.empty()) {
-    auto *bytes = g_bytes_new(media.mini.data(), media.mini.size());
-    if (auto *texture = Counted(gdk_texture_new_from_bytes(bytes, nullptr))) {
-      ZoomViewSetTexture(viewer.zoom, texture);
-      g_object_unref(texture);
-    }
-    g_bytes_unref(bytes);
+  if (const auto ready = viewer.ready.find(message); ready != viewer.ready.end() && ready->second.texture) {
+    ZoomViewSetTexture(viewer.zoom, ready->second.texture);
+    viewer.shown = ready->second.index;
+  } else if (auto *texture = Preview(media)) {
+    ZoomViewSetTexture(viewer.zoom, texture);
+    g_object_unref(texture);
   }
   UpdatePanels(viewer);
+  Surround(viewer);
   ShowBest(viewer);
   if (CompletePath(viewer, file).empty()) {
     viewer.store().download(file.id, kDownloadPriority,
@@ -379,6 +573,8 @@ void Search(Viewer &viewer, int direction) {
         }
         TrimGallery(viewer);
         UpdatePanels(viewer);
+        Surround(viewer);
+        Prefetch(viewer);
       }, [&viewer](api::error &) {
         viewer.searching = false;
         viewer.pending = 0;
@@ -391,25 +587,37 @@ void TogglePanels(Viewer &viewer) {
   UpdatePanels(viewer);
 }
 
+// The debug command's swipe, decided at once: a finger's swipe goes through the zoom view (`viewer-drag`).
 void Swipe(Viewer &viewer, double dx, double dy) {
   if (std::abs(dx) > std::abs(dy) * 1.25 && std::abs(dx) > 55.) {
     Move(viewer, dx < 0. ? 1 : -1);
-  } else if (dy > 65. && dy > std::abs(dx) * 1.25) {
+  } else if (std::abs(dy) > 65. && std::abs(dy) > std::abs(dx) * 1.25) {
     Close(viewer);
   }
+}
+
+// While a dismiss drag goes on: the backdrop and the panels fade, the photo stays as it is.
+void Fade(Viewer &viewer, double background, double panels) {
+  gtk_widget_set_opacity(viewer.backdrop, background);
+  for (auto *panel : {viewer.top, viewer.bottom, viewer.previous, viewer.next}) gtk_widget_set_opacity(panel, panels);
 }
 
 void MakePage(Viewer &viewer) {
   viewer.page = gtk_overlay_new();
   gtk_widget_add_css_class(viewer.page, "photo-viewer");
   gtk_widget_set_focusable(viewer.page, TRUE);
-  viewer.zoom = ZoomViewNew();
-  gtk_overlay_set_child(GTK_OVERLAY(viewer.page), viewer.zoom);
+  // The dark background is a layer of its own, so that a dismiss fades it without the photo.
+  viewer.backdrop = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_widget_add_css_class(viewer.backdrop, "viewer-backdrop");
+  gtk_widget_set_can_target(viewer.backdrop, FALSE);
+  gtk_overlay_set_child(GTK_OVERLAY(viewer.page), viewer.backdrop);
   const auto overlay = [&](GtkWidget *widget, GtkAlign h, GtkAlign v) {
     gtk_widget_set_halign(widget, h);
     gtk_widget_set_valign(widget, v);
     gtk_overlay_add_overlay(GTK_OVERLAY(viewer.page), widget);
   };
+  viewer.zoom = ZoomViewNew();
+  overlay(viewer.zoom, GTK_ALIGN_FILL, GTK_ALIGN_FILL);
 
   viewer.top = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
   gtk_widget_add_css_class(viewer.top, "viewer-panel");
@@ -491,7 +699,25 @@ void MakePage(Viewer &viewer) {
       });
   gtk_widget_add_controller(viewer.page, keys);
   ZoomViewSetNavigation(viewer.zoom, [&viewer] { TogglePanels(viewer); },
-                         [&viewer](double dx, double dy) { Swipe(viewer, dx, dy); });
+      [&viewer](int direction) {
+        return Neighbour(viewer, direction) != 0 || (direction < 0 ? viewer.canGoOlder : viewer.canGoNewer);
+      },
+      [&viewer](int direction) { Move(viewer, direction); },
+      [&viewer] { Close(viewer); },
+      [&viewer](double background, double panels) { Fade(viewer, background, panels); },
+      [&viewer](bool zoomed) {
+        viewer.zoomed = zoomed;
+        if (zoomed) {
+          ShowBest(viewer);
+        } else if (viewer.full) {
+          // Back to the whole photo: the screen's copy again, without the 20 MB of its own size.
+          const auto ready = viewer.ready.find(viewer.message);
+          if (ready != viewer.ready.end() && ready->second.index == viewer.shown && ready->second.texture) {
+            ZoomViewSetTexture(viewer.zoom, ready->second.texture);
+            viewer.full = false;
+          }
+        }
+      });
 }
 
 }  // namespace
@@ -516,10 +742,15 @@ void ShowPhotoViewer(ChatView &chat, const api::message &message, const api::pho
     const auto &media = raw->media();
     if (file.id == media.video.id || std::ranges::any_of(media.pictures, [&](const MediaFile &image) {
           return image.id == file.id;
-        })) ShowBest(*raw);
+        })) {
+      ShowBest(*raw);
+    } else if (raw->requested.contains(file.id)) {
+      Prefetch(*raw);
+    }
   }, raw->lifetime);
-  Display(*raw, message.id_);
+  // The first search goes out before the photo shows, so that showing it doesn't ask for a page of its own.
   if (raw->gallery) Search(*raw, 0);
+  Display(*raw, message.id_);
 }
 
 void ClosePhotoViewer(ChatView &chat) {
@@ -536,12 +767,13 @@ void PhotoViewerDebug(MainWindow &, const std::string &action) {
     const auto &media = viewer.media();
     const auto shown = viewer.shown >= 0 ? media.pictures[viewer.shown] : MediaFile();
     g_message("viewer: open=1 message=%lld shown=%d/%zu size=%dx%d loading=%d textures=%d "
-              "panels=%d gallery=%zu video=%d playable=%d playing=%d %s",
+              "panels=%d gallery=%zu video=%d playable=%d playing=%d ready=%d full=%d %s",
               (long long)viewer.message, viewer.shown, media.pictures.size(), shown.width, shown.height,
               gtk_widget_get_visible(viewer.spinner), TexturesAlive.load(), int(viewer.panels), viewer.items.size(),
               int(media.video.id != 0), int(viewer.stream && gtk_media_stream_is_prepared(viewer.stream)),
               int(viewer.stream && gtk_media_stream_get_playing(viewer.stream)),
-              ZoomViewState(viewer.zoom).c_str());
+              int(std::ranges::count_if(viewer.ready, [](const auto &entry) { return entry.second.index >= 0; })),
+              int(viewer.full), ZoomViewState(viewer.zoom).c_str());
   } else if (Shown) {
     if (action == "save") g_signal_emit_by_name(Shown->save, "clicked");
     else if (action == "close") Close(*Shown);

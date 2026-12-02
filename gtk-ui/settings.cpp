@@ -212,6 +212,12 @@ void SettingsView::debugSet(const std::string &key, bool value) {
 void ConfirmLogOut(GtkWidget *parent) {
   const auto slot = GetApp().accounts ? GetApp().accounts->activeSlot() : 0;
   auto *dialog = adw_alert_dialog_new(Tr("lng_sure_logout").c_str(), nullptr);
+  // A call of this account would end without a word otherwise (UX-088).
+  if (GetApp().accounts && GetApp().accounts->inCall(slot)) {
+    adw_alert_dialog_set_body(ADW_ALERT_DIALOG(dialog),
+        Translated("The call going on in this account will end.", "Текущий звонок этого аккаунта завершится.",
+                   "Поточний дзвінок цього облікового запису завершиться.").c_str());
+  }
   adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", Tr("lng_cancel").c_str(), "logout",
                                  Tr("lng_settings_logout").c_str(), nullptr);
   adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "logout", ADW_RESPONSE_DESTRUCTIVE);

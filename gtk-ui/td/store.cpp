@@ -863,6 +863,19 @@ const Topic *Store::topic(ChatId chat, std::int32_t id) const {
   return it == held->second.topics.end() ? nullptr : &it->second;
 }
 
+void Store::cacheDraft(ChatId id, std::int32_t topicId, const std::string &text, std::int64_t reply) {
+  Chat *row = nullptr;
+  if (!topicId) {
+    if (const auto it = _chats.find(id); it != _chats.end()) row = &it->second;
+  } else if (const auto held = forum(id)) {
+    if (const auto it = held->topics.find(topicId); it != held->topics.end()) row = &it->second.row;
+  }
+  if (row) {
+    row->draft = text;
+    row->draftReplyTo = reply;
+  }
+}
+
 const std::vector<std::int32_t> &Store::topics(ChatId chat) {
   static const auto empty = std::vector<std::int32_t>();
   const auto held = forum(chat);

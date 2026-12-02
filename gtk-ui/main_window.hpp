@@ -1,5 +1,6 @@
 #pragma once
 
+#include "account_context.hpp"
 #include "app.hpp"
 #include "forward.hpp"
 #include "memory_pressure.hpp"
@@ -7,6 +8,7 @@
 #include "td/store.hpp"
 
 #include <functional>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -24,12 +26,44 @@ class ChatList;
 class ChatView;
 class LoginView;
 class MemoryGuard;
+class MainWindow;
 class NetworkWatch;
 class Notifier;
 class ProxyView;
 class SettingsView;
 class TrayIcon;
 class TopicList;
+
+// A reply or confirmation may only affect the account attachment that started it.
+class AccountAction final {
+ public:
+  [[nodiscard]] const AccountContext &context() const { return *_context; }
+  void send(Td::FunctionPtr function, Td::Client::Handler handler = {}) const;
+
+  template <typename Result, typename Done>
+  void request(Td::FunctionPtr function, Done done, std::function<void(Td::api::error &)> failed = {}) const {
+    send(std::move(function), [context = _context, done = std::move(done), failed = std::move(failed)]
+        (Td::ObjectPtr object) {
+      if (!object) return;
+      if (object->get_id() == Result::ID) {
+        done(static_cast<Result &>(*object));
+      } else if (object->get_id() == Td::api::error::ID) {
+        auto &error = static_cast<Td::api::error &>(*object);
+        if (failed) failed(error);
+        else context->client().reportError(error);
+      }
+    });
+  }
+
+ private:
+  friend class MainWindow;
+  [[nodiscard]] bool current() const;
+  const MainWindow *_window = nullptr;
+  const AccountContext *_context = nullptr;
+  std::weak_ptr<void> _account;
+  std::weak_ptr<void> _attachment;
+  std::optional<std::weak_ptr<void>> _link;
+};
 
 // The application's window: a spinner while TDLib starts, the login, then the chats.
 class MainWindow final {
@@ -60,20 +94,30 @@ class MainWindow final {
   // On a phone the chat goes over the list. `showAt`: a message to show instead of the last place. A group with
   // topics opens its list of topics instead, or the topic of `showAt`.
   void openChat(Td::ChatId chat, std::int64_t showAt = 0);
+  void openChat(const AccountContext &context, Td::ChatId chat, std::int64_t showAt = 0);
   // A topic is a chat of its own; its group's topics go in the sidebar, so that Back on a phone leads to them.
   void openTopic(Td::ChatId chat, std::int32_t topic, std::int64_t showAt = 0);
+  void openTopic(const AccountContext &context, Td::ChatId chat, std::int32_t topic, std::int64_t showAt = 0);
   // The list of topics over the chat list.
   void openForum(Td::ChatId chat);
   // The group stopped being a forum: its topics and an open topic of it go.
   void closeForum(Td::ChatId chat);
   void closeChat();
+  void closeChatSoon();
   void openArchive();
   // A hashtag tapped in a message: the chat list searches for it (on a phone it comes over the chat).
   void searchChats(const std::string &query);
   [[nodiscard]] Td::ChatId currentChat() const;
   [[nodiscard]] std::int32_t currentTopic() const;  // 0 unless a topic is open.
+  // The chat page is on the screen (on a phone, rather than the list).
+  [[nodiscard]] bool contentShown() const { return _split && adw_navigation_split_view_get_show_content(_split); }
   [[nodiscard]] TopicList *topicList() const { return _topics.get(); }
   [[nodiscard]] Td::Store *store() const { return _store; }
+  [[nodiscard]] AccountContext *accountContext() const;
+  [[nodiscard]] std::string activeAccountName() const;
+  void refreshAccountIdentity();
+  [[nodiscard]] AccountAction accountAction() const;
+  [[nodiscard]] AccountAction startLinkAction();
   // Voice messages and music: one player for the account, made with the first bar of one. Null without a store.
   [[nodiscard]] AudioPlayer *player();
   // The voice message being recorded: it goes on with its chat closed. Null without a store.
@@ -133,6 +177,9 @@ class MainWindow final {
   void debugBack();
 
  private:
+  friend class Accounts;
+  [[nodiscard]] bool confirmAccountSwitch(std::function<void()> confirmed);
+  void discardAccountRecording();
   void stringsReady();
   void showLogin(Td::api::AuthorizationState &state);
   void showChats();
@@ -144,7 +191,9 @@ class MainWindow final {
   void dropForwardPicker();
   void buildWindow();
   void clearViews();
+  void retireChat(std::unique_ptr<ChatView> chat);
   void releaseWindow();
+  void saveAccountPlace();
   void restoreChat();
   void scheduleRestart(int seconds);
   void restartIfIdle();
@@ -163,17 +212,20 @@ class MainWindow final {
   Td::Session *_session = nullptr;  // Its session and store.
   Td::Store *_store = nullptr;
   std::unique_ptr<AudioPlayer> _player;  // Goes with the views: it downloads with the account's store.
-  std::unique_ptr<VoiceRecorder> _recorder;
   GtkWidget *_callBar = nullptr;
   std::string _callStatus;
   std::unique_ptr<ChatList> _chatList;
   std::unique_ptr<ChatList> _archive;
   std::unique_ptr<TopicList> _topics;
   std::unique_ptr<ChatView> _chat;
+  std::deque<std::unique_ptr<ChatView>> _retiredChats;
+  guint _teardownSource = 0;
   std::unique_ptr<ForwardPicker> _forwardPicker;
   guint _forwardPickerSource = 0;
-  std::map<std::pair<Td::ChatId, std::int32_t>, ForwardDraft> _forwardDrafts;
   Td::Lifetime _sessionLifetime;
+  Td::Lifetime _accountActionLifetime;
+  Td::Lifetime _linkLifetime;
+  bool _confirmingAccountSwitch = false;
   std::string _language;
   guint _stringsTimeout = 0;
   bool _stringsAsked = false;
@@ -182,18 +234,11 @@ class MainWindow final {
   bool _loginShown = false;  // This client went through the login: it isn't confirmed yet.
 
   // The app in the background.
-  struct SavedChat {
-    Td::ChatId chat = 0;
-    std::int32_t topic = 0;
-    std::int64_t message = 0;  // The place on the screen (ChatView::Place).
-    double y = 0.;
-  };
   GtkApplication *_application = nullptr;
   std::unique_ptr<SettingsView> _settings;
   std::unique_ptr<ProxyView> _proxy;
   std::unique_ptr<TrayIcon> _tray;
   std::unique_ptr<MemoryGuard> _memoryGuard;
-  std::optional<SavedChat> _saved;  // The chat the window had when it went.
   std::optional<SavedChat> _notificationChat;  // A tap that switched accounts waits for its sidebar.
   bool _authorized = false;  // The chats can be shown: the window built again shows them at once.
   bool _held = false;  // The app holds itself without a window (g_application_hold).
