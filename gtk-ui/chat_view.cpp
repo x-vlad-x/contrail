@@ -29,6 +29,7 @@
 
 #include <algorithm>
 #include <limits>
+#include <tuple>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -196,6 +197,40 @@ void DescribeSender(const Td::Store &store, const api::message &message, std::st
   return row ? static_cast<MessageWidget *>(g_object_get_data(G_OBJECT(row), "contrail-message")) : nullptr;
 }
 
+// The place of a row in the list. Messages being sent have local ids: they go after the others. A sponsored message
+// goes right after the one it follows.
+using RowKey = std::tuple<bool, std::int64_t, int>;
+
+[[nodiscard]] RowKey SortKey(const MessageItem *item) {
+  return item->sponsored ? std::tuple(false, item->sponsoredAfter, 1) : std::tuple(IsLocal(item), item->id(), 0);
+}
+
+// A row already in its place in the list, still empty: its message is built a few frames later (placePendingRows()).
+// Only its place in the order is kept, by value: the messages may go meanwhile. The date headers take it for no row
+// at all, as before it was there: the row under it changes its header when it is filled, in a batch of buildRows(),
+// which keeps the screen where it was.
+constexpr auto kPendingRowKey = "contrail-pending-row";
+
+[[nodiscard]] const RowKey *RowPending(GtkListBoxRow *row) {
+  return row ? static_cast<const RowKey *>(g_object_get_data(G_OBJECT(row), kPendingRowKey)) : nullptr;
+}
+
+void SetRowPending(GtkWidget *row, RowKey key) {
+  g_object_set_data_full(G_OBJECT(row), kPendingRowKey, new RowKey(key),
+                         +[](gpointer data) { delete static_cast<RowKey *>(data); });
+}
+
+// GTK keeps with each style the changes that can alter it, and keeps them until a class or a name changes. A style
+// made on demand, for a size asked before the frame's style pass (listHeight() right after rows are filled), takes
+// every rule of the theme that could apply whatever the ancestors are, their states included. A touch sets :active
+// on the list and all its parents, and then restyled every message filled in place: 40 ms of each touch and release
+// on the FLX1s+ (2026-12-03, measured style by style). A class added and taken away has the frame's style pass make
+// the row's styles again with its real ancestors, and keep only what can apply to them.
+void RestyleInPlace(GtkWidget *row) {
+  gtk_widget_add_css_class(row, "restyle");
+  gtk_widget_remove_css_class(row, "restyle");
+}
+
 // The row at `y` in the list, or the first shown one below when `y` falls on a date header (a row's allocation
 // leaves its header out, and gtk_list_box_get_row_at_y finds nothing there) or above the first row. Null below the
 // last one.
@@ -216,7 +251,7 @@ void DescribeSender(const Td::Store &store, const api::message &message, std::st
 }
 
 // A bar under the header, as the phone apps show the pinned message: a tap on it does one thing, the buttons at its
-// end others. In a revealer, to slide in and out.
+// end others. In a revealer, to fade in and out.
 [[nodiscard]] GtkWidget *MakeTopBar(const char *cssClass, GtkWidget *prefix, GtkWidget **title, GtkWidget **text,
                                     std::vector<GtkWidget *> buttons, std::function<void()> tapped) {
   auto *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
@@ -250,10 +285,7 @@ void DescribeSender(const Td::Store &store, const api::message &message, std::st
   Connect<void(GtkGestureClick *, int, double, double)>(click, "released",
                                                         [tapped](GtkGestureClick *, int, double, double) { tapped(); });
   gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(click));
-  auto *revealer = gtk_revealer_new();
-  gtk_revealer_set_transition_type(GTK_REVEALER(revealer), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
-  gtk_revealer_set_child(GTK_REVEALER(revealer), box);
-  return revealer;
+  return MakeFadeRevealer(box);
 }
 
 // The small picture of a message for the pinned bar: the blurred one it carries, and the file of a size that covers
@@ -528,10 +560,14 @@ ChatView::ChatView(Td::Store &store, Td::ChatId chat, MainWindow &window, std::i
   // Bars here belong to the content, so they participate in a navigation swipe.
   _historyColumn = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(_root), _historyColumn);
+  // The bars come and go inside a box of their own: the history after them keeps its place among its siblings, so
+  // a bar shown or hidden doesn't restyle every message (a :first-child change reaches the whole subtree).
+  _topBars = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+  gtk_box_append(GTK_BOX(_historyColumn), _topBars);
   buildPinnedBar();
   if (const auto known = _store.chat(_chat); known && known->kind != Td::ChatKind::Channel) {
     _liveBar = std::make_unique<ChatLiveBar>(_window, _store, _chat);
-    gtk_box_append(GTK_BOX(_historyColumn), _liveBar->widget());
+    gtk_box_append(GTK_BOX(_topBars), _liveBar->widget());
   }
   buildList();
   buildComposer();
@@ -986,7 +1022,7 @@ void ChatView::buildPinnedBar() {
                           [this, token] {
                             if (!token.expired()) pinnedBarClicked();
                           });
-  gtk_box_append(GTK_BOX(_historyColumn), _pinnedBar);
+  gtk_box_append(GTK_BOX(_topBars), _pinnedBar);
 }
 
 // All the ids, a page after another: a chat rarely has more than a few, and the bar counts and walks them.
@@ -1426,15 +1462,14 @@ void ChatView::showPinnedList() {
 // --- the list ----------------------------------------------------------------
 
 int ChatView::compareRows(GtkListBoxRow *a, GtkListBoxRow *b, gpointer) {
-  const auto first = RowMessage(a), second = RowMessage(b);
-  if (!first || !second) return 0;
-  // Messages being sent have local ids: they go after the others. A sponsored message goes right after the one it
-  // follows.
-  const auto key = [](const MessageItem *item) {
-    return item->sponsored ? std::tuple(false, item->sponsoredAfter, 1) : std::tuple(IsLocal(item), item->id(), 0);
+  const auto key = [](GtkListBoxRow *row) -> std::optional<RowKey> {
+    if (const auto message = RowMessage(row)) return SortKey(message->item());
+    if (const auto pending = RowPending(row)) return *pending;
+    return std::nullopt;
   };
-  const auto left = key(first->item()), right = key(second->item());
-  return (left < right) ? -1 : (right < left) ? 1 : 0;
+  const auto left = key(a), right = key(b);
+  if (!left || !right) return 0;
+  return (*left < *right) ? -1 : (*right < *left) ? 1 : 0;
 }
 
 // Date separators and grouping of consecutive messages from the same sender.
@@ -1929,6 +1964,7 @@ void ChatView::sync() {
     }
   }
   updateUnreadRow();
+  placePendingRows();
   if (!_rowsToBuild.empty()) {
     if (_buildingPage && _buildingPage->first && _pendingShowAt) {
       const auto distance = [target = _pendingShowAt](const Items &unit) {
@@ -1956,6 +1992,37 @@ void ChatView::sync() {
 void ChatView::cancelRowBuild() {
   if (_rowBuildTick) gtk_widget_remove_tick_callback(_root, std::exchange(_rowBuildTick, 0));
   _rowsToBuild.clear();
+  placePendingRows();
+}
+
+// Every row still to build takes its place in the list at once, empty, and is filled there later (addRow()). GTK
+// styles again every row after one inserted before them, with all their widgets: rows put above the others a few per
+// frame restyled the whole list each frame. That was 0.38 s of the 0.73 s of work a chat took to open on the FLX1s+
+// (2026-12-03, perf and gdb on gtk_css_static_style_new_compute). A row filled in place moves nothing.
+void ChatView::placePendingRows() {
+  auto stale = std::exchange(_pendingRows, {});
+  for (const auto &unit : _rowsToBuild) {
+    const auto key = SortKey(unit.front());
+    if (const auto i = stale.find(unit.front()); i != stale.end()) {
+      auto *row = i->second;
+      stale.erase(i);
+      if (*RowPending(GTK_LIST_BOX_ROW(row)) != key) {
+        SetRowPending(row, key);
+        gtk_list_box_row_changed(GTK_LIST_BOX_ROW(row));
+      }
+      _pendingRows.emplace(unit.front(), row);
+      continue;
+    }
+    auto *row = gtk_list_box_row_new();
+    gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), FALSE);
+    gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(row), FALSE);
+    gtk_widget_set_focusable(row, FALSE);
+    gtk_accessible_update_state(GTK_ACCESSIBLE(row), GTK_ACCESSIBLE_STATE_HIDDEN, TRUE, -1);
+    SetRowPending(row, key);
+    gtk_list_box_append(GTK_LIST_BOX(_list), row);
+    _pendingRows.emplace(unit.front(), row);
+  }
+  for (const auto &[item, row] : stale) gtk_list_box_remove(GTK_LIST_BOX(_list), row);
 }
 
 void ChatView::updateUnreadRow() {
@@ -1986,10 +2053,11 @@ void ChatView::buildRows() {
   const auto heightBefore = prepend ? gtk_widget_get_height(_list) : 0;
   const auto deadline = g_get_monotonic_time() + (scrollIdleIgnoringShift() ? kRowBuildBudgetUs : kRowBuildBudgetUs / 2);
   _applyingPage = true;
+  auto filled = std::vector<GtkWidget *>();
   do {
     auto unit = std::move(_rowsToBuild.back());
     _rowsToBuild.pop_back();
-    addRow(std::move(unit));
+    filled.push_back(GTK_WIDGET(g_object_ref(addRow(std::move(unit))->row())));
   } while (!_rowsToBuild.empty() && g_get_monotonic_time() < deadline);
   updateUnreadRow();
   if (prepend && heightBefore > 0) {
@@ -2005,12 +2073,26 @@ void ChatView::buildRows() {
   }
   if (_rowsToBuild.empty()) finishPage();
   scheduleViewportUpdate();
+  // Last, after everything above that measures the list.
+  for (auto *row : filled) {
+    RestyleInPlace(row);
+    g_object_unref(row);
+  }
 }
 
 MessageWidget *ChatView::addRow(Items items) {
-  auto row = std::make_unique<MessageWidget>(std::move(items), *this);
+  GtkWidget *place = nullptr;
+  if (const auto i = _pendingRows.find(items.front()); i != _pendingRows.end()) {
+    place = i->second;
+    _pendingRows.erase(i);
+    g_object_set_data(G_OBJECT(place), kPendingRowKey, nullptr);
+    gtk_accessible_reset_state(GTK_ACCESSIBLE(place), GTK_ACCESSIBLE_STATE_HIDDEN);
+  }
+  auto row = std::make_unique<MessageWidget>(std::move(items), *this, place);
   const auto raw = row.get();
-  gtk_list_box_append(GTK_LIST_BOX(_list), raw->row());
+  // Its date header, now that it has a message.
+  if (place) gtk_list_box_row_changed(GTK_LIST_BOX_ROW(place));
+  else gtk_list_box_append(GTK_LIST_BOX(_list), raw->row());
   for (const auto item : raw->items()) _itemRows[item] = raw;
   _rows.emplace(raw, std::move(row));
   return raw;

@@ -226,6 +226,9 @@ GtkWidget *AddSwipeHint(GtkOverlay *overlay, GtkAlign align) {
   gtk_widget_set_valign(hint, GTK_ALIGN_CENTER);
   gtk_widget_set_can_target(hint, FALSE);
   gtk_widget_set_opacity(hint, 0.);
+  // Hidden while no swipe moves it: GTK leaves hidden widgets out of every restyle, and a restyle reaches each
+  // row's hint (a touch on the list restyles the rows under it).
+  gtk_widget_set_visible(hint, FALSE);
   gtk_box_append(GTK_BOX(hint), gtk_image_new());
   gtk_box_append(GTK_BOX(hint), gtk_label_new(nullptr));
   gtk_overlay_add_overlay(overlay, hint);
@@ -233,7 +236,9 @@ GtkWidget *AddSwipeHint(GtkOverlay *overlay, GtkAlign align) {
 }
 
 void ShowSwipeHint(GtkWidget *hint, double progress, bool armed, const char *icon, const char *label) {
-  gtk_widget_set_opacity(hint, armed ? 1. : std::clamp(progress, 0., 1.) * 0.8);
+  const auto opacity = armed ? 1. : std::clamp(progress, 0., 1.) * 0.8;
+  gtk_widget_set_opacity(hint, opacity);
+  gtk_widget_set_visible(hint, opacity > 0.);
   if (!icon || (!progress && !armed)) return;
   auto *image = GTK_IMAGE(gtk_widget_get_first_child(hint));
   if (g_strcmp0(gtk_image_get_icon_name(image), icon) != 0) gtk_image_set_from_icon_name(image, icon);

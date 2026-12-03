@@ -63,11 +63,26 @@ void SetSlideOffset(GtkWidget *widget, double x, double y) {
   gtk_widget_queue_draw(widget);
 }
 
+GtkWidget *MakeFadeRevealer(GtkWidget *child) {
+  auto *revealer = gtk_revealer_new();
+  gtk_revealer_set_transition_type(GTK_REVEALER(revealer), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
+  gtk_revealer_set_child(GTK_REVEALER(revealer), child);
+  gtk_widget_set_visible(revealer, FALSE);
+  // Faded out (at once when unmapped or without motion): no room is kept for it.
+  g_signal_connect(revealer, "notify::child-revealed", G_CALLBACK(+[](GtkRevealer *self, GParamSpec *, gpointer) {
+                     if (!gtk_revealer_get_reveal_child(self) && !gtk_revealer_get_child_revealed(self)) {
+                       gtk_widget_set_visible(GTK_WIDGET(self), FALSE);
+                     }
+                   }), nullptr);
+  return revealer;
+}
+
 void RevealWithFade(GtkWidget *widget, bool revealed) {
   auto *revealer = GTK_REVEALER(widget);
   if (gtk_revealer_get_reveal_child(revealer) == revealed) return;
   const auto preference = MotionPreference(widget);
   gtk_revealer_set_transition_duration(revealer, preference == Motion::Full ? 250 : preference == Motion::Reduced ? 100 : 0);
+  if (revealed) gtk_widget_set_visible(widget, TRUE);
   gtk_revealer_set_reveal_child(revealer, revealed);
 }
 

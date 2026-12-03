@@ -163,7 +163,7 @@ bool Accounts::add() {
   // Said rather than nothing happening (the entry points are hidden at the limit; the debug command isn't).
   if (!canAdd()) {
     ShowToast(Translated("No more accounts can be added", "Больше аккаунтов добавить нельзя",
-                         "Більше облікових записів додати не можна"));
+                         "Досягнуто межі облікових записів"));
     return false;
   }
   if (_active && !_active->everReady()) {
@@ -278,7 +278,7 @@ void Accounts::closed(Account &account, bool lost) {
       // Said when it was found out.
     } else if (wasActive && !only && _active && _active->everReady()) {
       // Which account is shown now, after logging out of the one that was (UX-085).
-      ShowToast(Translated("Logged out. Now: ", "Вы вышли. Открыт аккаунт: ", "Ви вийшли. Відкрито обліковий запис: ")
+      ShowToast(Translated("Logged out. Now: ", "Вы вышли. Открыт аккаунт: ", "Ви вийшли. Відкрито: ")
                 + (_active->display().name.empty() ? _active->name() : _active->display().name));
     }
   });

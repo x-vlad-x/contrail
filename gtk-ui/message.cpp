@@ -675,10 +675,10 @@ const api::photo *PhotoWithFile(const api::MessageContent *content, Td::FileId f
   return has ? photo : nullptr;
 }
 
-MessageWidget::MessageWidget(Items items, ChatView &chat) : _items(std::move(items)), _chat(chat) {
+MessageWidget::MessageWidget(Items items, ChatView &chat, GtkWidget *row) : _items(std::move(items)), _chat(chat) {
 
   g_assert(!_items.empty());
-  _row = gtk_list_box_row_new();
+  _row = row ? row : gtk_list_box_row_new();
   g_object_ref_sink(_row);
   gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(_row), FALSE);
   gtk_list_box_row_set_selectable(GTK_LIST_BOX_ROW(_row), FALSE);

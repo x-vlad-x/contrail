@@ -51,7 +51,8 @@ class MessageWidget final {
  public:
   using Items = std::vector<MessageItem *>;
 
-  MessageWidget(Items items, ChatView &chat);
+  // `row`: an empty row already in the list to fill, or null for a new one.
+  MessageWidget(Items items, ChatView &chat, GtkWidget *row = nullptr);
   ~MessageWidget();
 
   [[nodiscard]] GtkWidget *row() const { return _row; }

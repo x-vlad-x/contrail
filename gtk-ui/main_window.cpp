@@ -52,6 +52,34 @@ GtkWidget *MakeLoadingPage() {
   return page;
 }
 
+// Going back from a chat changed things above its history, and GTK styled all of it again in the first frame of the
+// slide (FLX1s+, 2026-12-03, gdb on gtk_css_static_style_new_compute and gtk_css_node_set_state):
+// - libadwaita keeps the input shield of a navigation view above its pages and moves it to the end on every switch,
+//   taking the chat page off the end (some 590 styles);
+// - a tap on the list leaves the focus there, libadwaita moves it into the chat page on the way in and back out on the
+//   way back, and the page and everything above it lose :focus-within (the history and the list again, 40 ms).
+// Once shown, while the history is still mostly empty rows, the page goes under the shield itself and lets a focus
+// that came with a tap go; going back then moves nothing. The focus stays when it is shown (keyboard). The shield is
+// the one sibling that isn't a page, named "widget"; the view draws its pages in its own order, not the children's.
+void PrepareShownPage(AdwNavigationPage *page) {
+  g_idle_add_once(+[](gpointer data) {
+    auto *page = static_cast<GtkWidget *>(data);
+    auto *view = gtk_widget_get_parent(page);
+    auto *shield = gtk_widget_get_prev_sibling(page);
+    if (view && ADW_IS_NAVIGATION_VIEW(view) && !gtk_widget_get_next_sibling(page) && gtk_widget_get_child_visible(page)
+        && shield && !ADW_IS_NAVIGATION_PAGE(shield) && std::string_view(gtk_widget_get_css_name(shield)) == "widget") {
+      gtk_widget_insert_before(page, view, shield);
+    }
+    auto *root = gtk_widget_get_root(page);
+    auto *focus = root ? gtk_root_get_focus(root) : nullptr;
+    if (GTK_IS_WINDOW(root) && !gtk_window_get_focus_visible(GTK_WINDOW(root)) && focus
+        && gtk_widget_is_ancestor(focus, page) && !GTK_IS_EDITABLE(focus) && !GTK_IS_TEXT_VIEW(focus)) {
+      gtk_root_set_focus(root, nullptr);
+    }
+    g_object_unref(page);
+  }, g_object_ref(page));
+}
+
 void AlertInWindow(GtkWidget *window, const std::string &heading, const std::string &body) {
   auto *dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
   adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", Tr("lng_box_ok").c_str());
@@ -64,9 +92,9 @@ bool AccountAction::current() const {
   const auto window = GetApp().window;
   if (!_context || window != _window || !window) return false;
   if (_account.expired() || _attachment.expired() || window->accountContext() != _context) {
-    window->showToast(Translated("Action canceled because the account changed",
-                                "Действие отменено из-за смены аккаунта",
-                                "Дію скасовано через зміну облікового запису"));
+    // Short enough for a phone: a toast's title stays on one line and is cut off past ~290 lp.
+    window->showToast(Translated("Canceled: the account changed", "Отменено: аккаунт сменился",
+                                "Скасовано: обліковий запис змінено"));
     return false;
   }
   return !_link || !_link->expired();
@@ -217,8 +245,12 @@ void MainWindow::buildChats() {
   });
   Connect<void(AdwNavigationPage *)>(_contentPage, "hidden", [this](AdwNavigationPage *) {
     if (!adw_navigation_split_view_get_collapsed(_split) || adw_navigation_split_view_get_show_content(_split)) return;
+    // The list page goes last right after this, and the chat page, now first, would be styled again in full in the
+    // next frame (some 500 styles on the FLX1s+). A hidden widget isn't styled; closeChatSoon() shows it if it stays.
+    if (_chat) gtk_widget_set_visible(_chat->widget(), FALSE);
     closeChatSoon();
   });
+  Connect<void(AdwNavigationPage *)>(_contentPage, "shown", [](AdwNavigationPage *page) { PrepareShownPage(page); });
 }
 
 MainWindow::~MainWindow() {
@@ -678,6 +710,8 @@ void MainWindow::closeChatSoon() {
     if (self->_split && adw_navigation_split_view_get_collapsed(self->_split)
         && !adw_navigation_split_view_get_show_content(self->_split)) {
       self->closeChat();
+    } else if (self->_chat) {
+      gtk_widget_set_visible(self->_chat->widget(), TRUE);
     }
   }, this);
 }

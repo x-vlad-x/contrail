@@ -1494,7 +1494,7 @@ section_account_actions() {
   c 'link https://t.me/+places' 0
   c 'account-switch 2' 1.2
   [[ $(asked 'current-chat:' current-chat) == *'chat=0 '* ]] || fail "an invite opened in the other account"
-  grep -q 'toast: Action canceled because the account changed' "$WORK/log.txt" || fail "no reason for the canceled link"
+  grep -q 'toast: Canceled: the account changed' "$WORK/log.txt" || fail "no reason for the canceled link"
   c 'account-switch 1' 0.6
   c 'link https://t.me/+hikers' 1
   c 'account-switch 2' 0
@@ -1512,7 +1512,7 @@ section_account_actions() {
   c 'contacts-open 0' 0
   c 'account-switch 2' 1.1
   [[ $(asked 'current-chat:' current-chat) == *'chat=0 '* ]] || fail "a contact opened in the other account"
-  [[ $(grep -c 'toast: Action canceled because the account changed' "$WORK/log.txt") -ge 3 ]] ||
+  [[ $(grep -c 'toast: Canceled: the account changed' "$WORK/log.txt") -ge 3 ]] ||
     fail "no reason for the canceled contact or round trip"
   stop
   echo "   ok"

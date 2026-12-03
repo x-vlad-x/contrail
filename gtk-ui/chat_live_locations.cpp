@@ -243,10 +243,8 @@ ChatLiveBar::ChatLiveBar(MainWindow &window, Td::Store &store, Td::ChatId chat)
         if (TapAllowed()) ShowLiveMap(_window, _chat);
       });
   gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(click));
-  _revealer = gtk_revealer_new();
+  _revealer = MakeFadeRevealer(box);
   g_object_ref_sink(_revealer);
-  gtk_revealer_set_transition_type(GTK_REVEALER(_revealer), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
-  gtk_revealer_set_child(GTK_REVEALER(_revealer), box);
   _locations = std::make_unique<ChatLiveLocations>(store, chat);
   _locations->onChanged([this] { refresh(); });
   Live(_store).onChanged([this] { refresh(); }, _lifetime);

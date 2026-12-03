@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <utility>
@@ -88,6 +89,26 @@ void Shutdown(GApplication *) {
   Calls::WaitForStoppedMedia();
 }
 
+// FuriOS sets GSK_RENDERER=gl for its whole session. On the FLX1s+ GTK's Vulkan renderer runs on the same Mali
+// driver (libhybris) and is faster: the worst frame when a chat opens is about half, scrolling has fewer long
+// frames, and it takes ~15 MB less memory. So on libhybris Contrail asks for Vulkan unless the user chose otherwise
+// with CONTRAIL_GSK_RENDERER (for example "gl"). If Vulkan can't start, GTK falls back to its other renderers.
+void ChooseRenderer() {
+  if (const auto chosen = g_getenv("CONTRAIL_GSK_RENDERER")) {
+    g_setenv("GSK_RENDERER", chosen, TRUE);
+    return;
+  }
+  const auto session = g_getenv("GSK_RENDERER");
+  if (!session || (g_strcmp0(session, "gl") != 0 && g_strcmp0(session, "ngl") != 0)) return;
+  const auto vendors = g_getenv("__EGL_VENDOR_LIBRARY_FILENAMES");
+  // A Flatpak doesn't get that variable; the phone's driver comes into it as the GL extension "hybris".
+  const auto hybris = (vendors && strstr(vendors, "libhybris")) ||
+                      g_file_test("/usr/lib/aarch64-linux-gnu/GL/hybris", G_FILE_TEST_IS_DIR);
+  if (!hybris) return;
+  g_setenv("GSK_RENDERER", "vulkan", TRUE);
+  g_message("renderer: Vulkan instead of the session's %s (libhybris)", session);
+}
+
 gboolean Quit(gpointer) {
   // A signal to stop wins over a restart already asked for.
   Instance().restart = false;
@@ -117,6 +138,7 @@ void RestartWithoutWindow(const std::string &chat, const std::string &notificati
 int main(int argc, char **argv) {
   using namespace Contrail;
   auto &program = Instance();
+  ChooseRenderer();
   // Started again in the background: what the last process left. Nothing it starts should take these along.
   if (const auto chat = g_getenv(kRestartedChat)) {
     program.restartedChat = chat;

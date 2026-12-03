@@ -225,6 +225,7 @@ class ChatView final {
   void finishPage();
   void updateUnreadRow();
   void cancelRowBuild();
+  void placePendingRows();
   MessageWidget *addRow(Items items);
   void setRowItems(MessageWidget *row, Items items);
   void forgetRow(MessageWidget *row);
@@ -333,6 +334,7 @@ class ChatView final {
 
   GtkWidget *_root = nullptr;
   GtkWidget *_historyColumn = nullptr;
+  GtkWidget *_topBars = nullptr;  // The pinned and live location bars, above the history.
   GtkWidget *_title = nullptr;
   GtkWidget *_list = nullptr;
   GtkWidget *_topSpacer = nullptr;
@@ -376,6 +378,8 @@ class ChatView final {
   std::unordered_map<const MessageItem *, MessageWidget *> _itemRows;
   std::unordered_set<MessageWidget *> _nearRows;  // Those with their pictures decoded (updateNearPictures).
   std::vector<Items> _rowsToBuild;
+  // The empty rows already in the list for _rowsToBuild, by the first message of each (placePendingRows()).
+  std::unordered_map<const MessageItem *, GtkWidget *> _pendingRows;
   std::optional<BuildingPage> _buildingPage;
   guint _rowBuildTick = 0;
   // The messages replies point to, when they aren't near the screen. Null: there is no such message any more.

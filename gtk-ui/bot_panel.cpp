@@ -114,16 +114,12 @@ BotPanel::BotPanel(ChatView &chat, GtkWidget *composer, GtkWidget *field, GtkWid
                                                            _chat.putInField(std::string());
                                                            sendCommand(command);
                                                          });
-  _suggestions = gtk_revealer_new();
-  gtk_revealer_set_transition_type(GTK_REVEALER(_suggestions), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
-  gtk_revealer_set_child(GTK_REVEALER(_suggestions), _suggestionList);
+  _suggestions = MakeFadeRevealer(_suggestionList);
   gtk_box_insert_child_after(GTK_BOX(composer), _suggestions, gtk_widget_get_prev_sibling(stack));
   // The reply keyboard under the field.
   _keyboardRows = gtk_box_new(GTK_ORIENTATION_VERTICAL, 6);
   gtk_widget_add_css_class(_keyboardRows, "bot-keyboard");
-  _keyboard = gtk_revealer_new();
-  gtk_revealer_set_transition_type(GTK_REVEALER(_keyboard), GTK_REVEALER_TRANSITION_TYPE_CROSSFADE);
-  gtk_revealer_set_child(GTK_REVEALER(_keyboard), _keyboardRows);
+  _keyboard = MakeFadeRevealer(_keyboardRows);
   gtk_box_insert_child_after(GTK_BOX(composer), _keyboard, stack);
 
   auto &store = _chat.store();
