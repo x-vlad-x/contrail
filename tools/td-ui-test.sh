@@ -428,12 +428,15 @@ grep -q 'Scenario: sponsored message 5 clicked, media=0' "$WORK/log.txt" || fail
 [[ $(asked 'chat topic=' state) == *' id=1' ]] || fail "the sponsored link didn't open Friend 1"
 c back 1
 c 'chat 42' 3
-# A video: how much of it came, then it opens by itself.
+# A video plays in the viewer: how much of it came while it downloads, then its player; nothing opens outside.
 c 'tap 4' 0.6
-line=$(asked 'chat media:' 'media 4')
-[[ $line == *' downloading '*' opens status="'*' MB · '* ]] || fail "the video's progress: $line"
+line=$(asked 'viewer:' viewer-state)
+[[ $line == *'open=1 '*'video=1 '*'progress="'*' % · '*' / '*'B"'* ]] || fail "the video's progress in the viewer: $line"
 sleep 5
-grep -q 'open: file://.*showcase-3000001.bin' "$WORK/log.txt" || fail "the video didn't open by itself"
+line=$(asked 'viewer:' viewer-state)
+[[ $line == *'open=1 '*'loading=0 '*'progress=""'* ]] || fail "the video in the viewer once here: $line"
+grep -q 'open: file://.*showcase-3000001.bin' "$WORK/log.txt" && fail "the video opened in another app"
+c 'viewer-close' 0.5
 # A file: a tap downloads it, another while it comes stops it; once here a second tap opens it.
 c 'tap 14' 0.6
 line=$(asked 'chat media:' 'media 14')
@@ -1089,7 +1092,8 @@ attach() { asked 'attach state:' attach-state; }
 sent() { grep -c 'Scenario: sent ' "$WORK/log.txt" || true; }
 section_media_send_attach() {
   echo "14. Sending files"
-  "$(dirname "$BIN")/paste-test" > /dev/null || fail "paste-test"
+  # 77: no display to run on, which under xvfb would mean xvfb broke.
+  "$(dirname "$BIN")/paste-test" > /dev/null || fail "paste-test (exit $?)"
   start 150
   local F=$WORK/files line before
   mkdir -p "$F/folder"

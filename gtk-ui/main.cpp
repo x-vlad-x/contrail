@@ -109,6 +109,16 @@ void ChooseRenderer() {
   g_message("renderer: Vulkan instead of the session's %s (libhybris)", session);
 }
 
+// The phone's V4L2 video decoders take videos they can't decode: an H.264 one 722 pixels wide failed with
+// "unsupported pixel format" and the viewer said it couldn't open it. FFmpeg's decoders (gst-libav) play them all, so
+// GStreamer gets them first, unless the user set GST_PLUGIN_FEATURE_RANK.
+void ChooseVideoDecoders() {
+  if (g_getenv("GST_PLUGIN_FEATURE_RANK")) return;
+  g_setenv("GST_PLUGIN_FEATURE_RANK",
+           "v4l2h263dec:NONE,v4l2h264dec:NONE,v4l2h265dec:NONE,v4l2mpeg2dec:NONE,v4l2mpeg4dec:NONE,"
+           "v4l2vp8dec:NONE,v4l2vp9dec:NONE,v4l2av1dec:NONE", TRUE);
+}
+
 gboolean Quit(gpointer) {
   // A signal to stop wins over a restart already asked for.
   Instance().restart = false;
@@ -139,6 +149,7 @@ int main(int argc, char **argv) {
   using namespace Contrail;
   auto &program = Instance();
   ChooseRenderer();
+  ChooseVideoDecoders();
   // Started again in the background: what the last process left. Nothing it starts should take these along.
   if (const auto chat = g_getenv(kRestartedChat)) {
     program.restartedChat = chat;

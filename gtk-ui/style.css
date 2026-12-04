@@ -519,6 +519,17 @@ avatar.archive-avatar {
   margin: var(--space-s);
 }
 
+.viewer-play {
+  min-width: 72px;
+  min-height: 72px;
+  background-color: var(--viewer-scrim);
+  color: var(--light-ink);
+}
+
+.viewer-play image {
+  -gtk-icon-size: 32px;
+}
+
 /* --- history loading --- */
 .history-loading {
   border-radius: var(--radius-pill);

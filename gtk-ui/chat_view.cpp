@@ -3579,6 +3579,11 @@ void ChatView::openPhoto(const MessageItem &item, Td::FileId file) {
 }
 
 void ChatView::openDocument(const MessageItem &item, Td::FileId file) {
+  // A video plays in the viewer, which downloads it and shows how far it is; a tap no longer stops its download.
+  if (item.data && Cast<api::messageVideo>(item.data->content_.get())
+      && ShowVideoViewer(*this, *item.data, bool(item.sponsored))) {
+    return;
+  }
   const auto known = _store.file(file);
   if (known && known->complete) {
     OpenPath(known->path);

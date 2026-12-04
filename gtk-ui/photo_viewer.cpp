@@ -28,6 +28,9 @@ constexpr auto kDownloadPriority = 32;
 constexpr auto kPrefetchPriority = 4;
 constexpr auto kSearchHalf = 8;
 constexpr auto kGalleryLimit = 48;
+// The next page is asked for this many photos before its edge, so that a swipe never waits for it: a swipe
+// that did wait left the photo in place, and the page arriving moved on by itself, under the next swipe.
+constexpr auto kPageAhead = 3;
 constexpr auto kViewerKey = "contrail-viewer";
 std::atomic<int> TexturesAlive = 0;
 
@@ -72,21 +75,28 @@ Media PhotoOf(const api::message &message, const api::photo &photo) {
   return result;
 }
 
-Media MediaOf(const api::message &message) {
+Media VideoOf(const api::message &message, const api::messageVideo &content) {
+  if (!content.video_ || !content.video_->video_) return {};
+  const auto &video = *content.video_;
+  auto result = Media{.video = FileOf(*video.video_, video.width_, video.height_), .filename = video.file_name_,
+                      .date = message.date_, .canSave = message.can_be_saved_ && !message.self_destruct_type_};
+  if (video.minithumbnail_) result.mini = video.minithumbnail_->data_;
+  if (content.caption_) result.caption = content.caption_->text_;
+  return result;
+}
+
+// `album`: the album of the media opened, whose others show even behind a spoiler (that post is open already).
+Media MediaOf(const api::message &message, std::int64_t album = 0) {
+  const auto shown = album && message.media_album_id_ == album;
   if (!message.content_ || message.self_destruct_type_ || message.sending_state_ || message.scheduling_state_) return {};
   if (message.content_->get_id() == api::messagePhoto::ID) {
     const auto &photo = static_cast<const api::messagePhoto &>(*message.content_);
-    // A swipe must never reveal media the sender hid behind a spoiler.
-    if (photo.photo_ && !photo.has_spoiler_ && !photo.is_secret_) return PhotoOf(message, *photo.photo_);
+    // A swipe never reveals media the sender hid behind a spoiler, but in the post opened already.
+    if (photo.photo_ && (shown || !photo.has_spoiler_) && !photo.is_secret_) return PhotoOf(message, *photo.photo_);
   } else if (message.content_->get_id() == api::messageVideo::ID) {
     const auto &content = static_cast<const api::messageVideo &>(*message.content_);
-    if (content.has_spoiler_ || content.is_secret_ || !content.video_ || !content.video_->video_) return {};
-    const auto &video = *content.video_;
-    auto result = Media{.video = FileOf(*video.video_, video.width_, video.height_), .filename = video.file_name_,
-                        .date = message.date_, .canSave = message.can_be_saved_};
-    if (video.minithumbnail_) result.mini = video.minithumbnail_->data_;
-    if (content.caption_) result.caption = content.caption_->text_;
-    return result;
+    if ((!shown && content.has_spoiler_) || content.is_secret_) return {};
+    return VideoOf(message, content);
   }
   return {};
 }
@@ -107,9 +117,13 @@ struct Viewer {
   GtkWidget *external = nullptr;
   GtkWidget *date = nullptr;
   GtkWidget *caption = nullptr;
+  GtkWidget *captionScroll = nullptr;
+  bool captionOpen = false;  // The whole caption, scrolled within half the screen, rather than three lines.
   GtkWidget *spinner = nullptr;
+  GtkWidget *progress = nullptr;  // How much of a video has come, under the spinner.
   GtkWidget *error = nullptr;
   GtkWidget *controls = nullptr;
+  GtkWidget *play = nullptr;  // Play / pause in the middle of a video, shown with the panels or while paused.
   GtkMediaStream *stream = nullptr;
   GdkSurface *videoSurface = nullptr;
   GCancellable *decode = nullptr;
@@ -137,6 +151,7 @@ struct Viewer {
   bool canGoNewer = false;
   bool searching = false;
   bool gallery = false;
+  std::int64_t album = 0;  // The opened message's album: its media show in the gallery even behind a spoiler.
   bool panels = true;
   bool closed = false;
   bool full = false;  // The shown picture is decoded at its own size, not just the screen's.
@@ -224,6 +239,7 @@ void ResetMedia(Viewer &viewer) {
   g_clear_object(&viewer.videoSurface);
   gtk_media_controls_set_media_stream(GTK_MEDIA_CONTROLS(viewer.controls), nullptr);
   gtk_widget_set_visible(viewer.controls, FALSE);
+  gtk_widget_set_visible(viewer.play, FALSE);
   ZoomViewSetPhoto(viewer.zoom, nullptr, 1, 1);
   g_clear_object(&viewer.stream);
   StopPrefetch(viewer);
@@ -241,7 +257,20 @@ void Close(Viewer &viewer) {
   viewer.chat.window().hideMediaPage(viewer.page);
 }
 
+void UpdatePlay(Viewer &viewer) {
+  const auto playing = viewer.stream && gtk_media_stream_get_playing(viewer.stream);
+  const auto ended = viewer.stream && gtk_media_stream_get_ended(viewer.stream);
+  gtk_widget_set_visible(viewer.play, viewer.stream && gtk_media_stream_is_prepared(viewer.stream)
+                                          && (viewer.panels || !playing));
+  gtk_button_set_icon_name(GTK_BUTTON(viewer.play), playing ? "media-playback-pause-symbolic"
+                                                    : ended ? "media-playlist-repeat-symbolic"
+                                                            : "media-playback-start-symbolic");
+  gtk_widget_set_tooltip_text(viewer.play, playing ? Translated("Pause", "Пауза", "Пауза").c_str()
+                                                   : Translated("Play", "Воспроизвести", "Відтворити").c_str());
+}
+
 void UpdatePanels(Viewer &viewer) {
+  UpdatePlay(viewer);
   gtk_widget_set_visible(viewer.top, viewer.panels);
   gtk_widget_set_visible(viewer.bottom, viewer.panels && (!viewer.media().caption.empty() || viewer.stream));
   const auto at = viewer.items.find(viewer.message);
@@ -252,6 +281,25 @@ void UpdatePanels(Viewer &viewer) {
 void Loading(Viewer &viewer, bool loading) {
   gtk_widget_set_visible(viewer.spinner, loading);
   gtk_spinner_set_spinning(GTK_SPINNER(viewer.spinner), loading);
+  if (!loading) gtk_widget_set_visible(viewer.progress, FALSE);
+}
+
+// "45 % · 12.3 MB / 27.1 MB" while the shown video downloads.
+void ShowProgress(Viewer &viewer, const Td::File &file) {
+  const auto total = file.size;
+  if (file.complete || total <= 0 || !gtk_widget_get_visible(viewer.spinner)) {
+    gtk_widget_set_visible(viewer.progress, FALSE);
+    return;
+  }
+  const auto done = std::clamp<std::int64_t>(file.downloaded, 0, total);
+  auto *have = g_format_size(guint64(done));
+  auto *all = g_format_size(guint64(total));
+  auto *text = g_strdup_printf("%d %% · %s / %s", int(done * 100 / total), have, all);
+  gtk_label_set_text(GTK_LABEL(viewer.progress), text);
+  gtk_widget_set_visible(viewer.progress, TRUE);
+  g_free(text);
+  g_free(all);
+  g_free(have);
 }
 
 void ShowBest(Viewer &viewer);
@@ -334,6 +382,11 @@ void ShowVideo(Viewer &viewer) {
   g_signal_connect(stream, "notify::error", G_CALLBACK(+[](GtkMediaStream *s, GParamSpec *, Viewer *viewer) {
     gtk_widget_set_visible(viewer->error, gtk_media_stream_get_error(s) != nullptr);
   }), &viewer);
+  for (const auto property : {"notify::playing", "notify::prepared", "notify::ended"}) {
+    g_signal_connect_swapped(stream, property, G_CALLBACK(+[](Viewer *viewer) { UpdatePlay(*viewer); }), &viewer);
+  }
+  // It plays as soon as it opens, as in the phone apps.
+  gtk_media_stream_play(stream);
   gtk_widget_set_visible(viewer.error, gtk_media_stream_get_error(stream) != nullptr);
   UpdatePanels(viewer);
 }
@@ -399,10 +452,17 @@ void Surround(Viewer &viewer) {
     return at == viewer.ready.end() ? nullptr : at->second.texture;
   };
   ZoomViewSetSurrounding(viewer.zoom, texture(older), texture(newer));
-  if (!viewer.searching && !viewer.pending) {
-    if (!newer && viewer.canGoNewer) Search(viewer, 1);
-    else if (!older && viewer.canGoOlder) Search(viewer, -1);
+  if (viewer.searching) return;
+  if (viewer.pending) {
+    Search(viewer, viewer.pending);
+    return;
   }
+  const auto at = viewer.items.find(viewer.message);
+  if (at == viewer.items.end()) return;
+  const auto ahead = std::distance(at, viewer.items.end()) - 1;
+  const auto behind = std::distance(viewer.items.begin(), at);
+  if (ahead < kPageAhead && viewer.canGoNewer) Search(viewer, 1);
+  else if (behind < kPageAhead && viewer.canGoOlder) Search(viewer, -1);
 }
 
 void Prefetched(GObject *source, GAsyncResult *result, gpointer) {
@@ -466,6 +526,31 @@ void Prefetch(Viewer &viewer) {
   }
 }
 
+// Pango limits the lines of each paragraph, not of the text: a caption of many paragraphs kept all of them and
+// covered the photo. Closed, its paragraphs become lines of one (U+2028) so three lines are three lines in all.
+std::string CollapsedCaption(std::string text) {
+  std::erase(text, '\r');
+  for (auto at = text.find('\n'); at != std::string::npos; at = text.find('\n', at + 3)) {
+    text.replace(at, 1, "\u2028");
+  }
+  return text;
+}
+
+void ShowCaption(Viewer &viewer) {
+  const auto &caption = viewer.media().caption;
+  const auto open = viewer.captionOpen;
+  auto *label = GTK_LABEL(viewer.caption);
+  gtk_label_set_text(label, open ? caption.c_str() : CollapsedCaption(caption).c_str());
+  gtk_label_set_lines(label, open ? -1 : 3);
+  gtk_label_set_ellipsize(label, open ? PANGO_ELLIPSIZE_NONE : PANGO_ELLIPSIZE_END);
+  const auto height = gtk_widget_get_height(viewer.page);
+  gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(viewer.captionScroll),
+                                             open ? std::max(height / 2, 120) : -1);
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(viewer.captionScroll), GTK_POLICY_NEVER,
+                                 open ? GTK_POLICY_AUTOMATIC : GTK_POLICY_NEVER);
+  if (!open) gtk_adjustment_set_value(gtk_scrolled_window_get_vadjustment(GTK_SCROLLED_WINDOW(viewer.captionScroll)), 0.);
+}
+
 void Display(Viewer &viewer, std::int64_t message) {
   ResetMedia(viewer);
   viewer.message = message;
@@ -476,13 +561,19 @@ void Display(Viewer &viewer, std::int64_t message) {
   viewer.failed.assign(media.pictures.size(), false);
   viewer.decode = g_cancellable_new();
   gtk_label_set_text(GTK_LABEL(viewer.date), Td::FormatListDate(media.date).c_str());
-  gtk_label_set_text(GTK_LABEL(viewer.caption), media.caption.c_str());
-  gtk_widget_set_visible(viewer.caption, !media.caption.empty());
+  viewer.captionOpen = false;
+  ShowCaption(viewer);
+  gtk_widget_set_visible(viewer.captionScroll, !media.caption.empty());
   gtk_widget_set_sensitive(viewer.save, media.canSave);
   gtk_widget_set_visible(viewer.jump, viewer.gallery);
   gtk_widget_set_visible(viewer.external, FALSE);
   gtk_widget_set_visible(viewer.error, FALSE);
   Loading(viewer, TRUE);
+  // The previous media's numbers go; a video already coming shows how far it is at once.
+  gtk_widget_set_visible(viewer.progress, FALSE);
+  if (media.video.id) {
+    if (const auto known = viewer.store().file(media.video.id)) ShowProgress(viewer, *known);
+  }
   ZoomViewSetPhoto(viewer.zoom, nullptr, file.width, file.height);
   if (const auto ready = viewer.ready.find(message); ready != viewer.ready.end() && ready->second.texture) {
     ZoomViewSetTexture(viewer.zoom, ready->second.texture);
@@ -516,7 +607,10 @@ void Move(Viewer &viewer, int direction) {
     Display(viewer, target->first);
     return;
   }
-  if (direction < 0 ? !viewer.canGoOlder : !viewer.canGoNewer) return;
+  if (direction < 0 ? !viewer.canGoOlder : !viewer.canGoNewer) {
+    viewer.pending = 0;  // The latest swipe wins over one still waiting the other way.
+    return;
+  }
   viewer.pending = direction;
   if (!viewer.searching) Search(viewer, direction);
 }
@@ -554,7 +648,7 @@ void Search(Viewer &viewer, int direction) {
           oldest = std::min(oldest, message->id_);
           newest = std::max(newest, message->id_);
           if (viewer.items.contains(message->id_)) continue;
-          auto media = MediaOf(*message);
+          auto media = MediaOf(*message, viewer.album);
           if (media.hasFile()) viewer.items.emplace(message->id_, std::move(media));
         }
         if (direction <= 0) {
@@ -567,9 +661,11 @@ void Search(Viewer &viewer, int direction) {
           viewer.canGoNewer = newest > from;
         }
         viewer.searching = false;
-        if (const auto pending = std::exchange(viewer.pending, 0)) {
+        // A swipe that waited for this page: on to its photo, or, if this page went the other way, still waiting.
+        if (const auto pending = viewer.pending) {
           const auto at = viewer.items.find(viewer.message);
           if (pending < 0 ? at != viewer.items.begin() : std::next(at) != viewer.items.end()) Move(viewer, pending);
+          else if (direction == pending || (pending < 0 ? !viewer.canGoOlder : !viewer.canGoNewer)) viewer.pending = 0;
         }
         TrimGallery(viewer);
         UpdatePanels(viewer);
@@ -599,7 +695,9 @@ void Swipe(Viewer &viewer, double dx, double dy) {
 // While a dismiss drag goes on: the backdrop and the panels fade, the photo stays as it is.
 void Fade(Viewer &viewer, double background, double panels) {
   gtk_widget_set_opacity(viewer.backdrop, background);
-  for (auto *panel : {viewer.top, viewer.bottom, viewer.previous, viewer.next}) gtk_widget_set_opacity(panel, panels);
+  for (auto *panel : {viewer.top, viewer.bottom, viewer.previous, viewer.next, viewer.play}) {
+    gtk_widget_set_opacity(panel, panels);
+  }
 }
 
 void MakePage(Viewer &viewer) {
@@ -658,9 +756,20 @@ void MakePage(Viewer &viewer) {
   gtk_widget_add_css_class(viewer.bottom, "viewer-panel");
   viewer.caption = gtk_label_new(nullptr);
   gtk_label_set_wrap(GTK_LABEL(viewer.caption), TRUE);
-  gtk_label_set_lines(GTK_LABEL(viewer.caption), 3);
-  gtk_label_set_ellipsize(GTK_LABEL(viewer.caption), PANGO_ELLIPSIZE_END);
-  gtk_box_append(GTK_BOX(viewer.bottom), viewer.caption);
+  gtk_label_set_wrap_mode(GTK_LABEL(viewer.caption), PANGO_WRAP_WORD_CHAR);
+  gtk_label_set_xalign(GTK_LABEL(viewer.caption), 0.);
+  // A tap opens the whole caption, scrolled within half the screen; another closes it to three lines.
+  viewer.captionScroll = gtk_scrolled_window_new();
+  gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(viewer.captionScroll), TRUE);
+  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(viewer.captionScroll), viewer.caption);
+  auto *captionTap = gtk_gesture_click_new();
+  Connect<void(GtkGestureClick *, int, double, double)>(captionTap, "released",
+      [&viewer](GtkGestureClick *, int, double, double) {
+        viewer.captionOpen = !viewer.captionOpen;
+        ShowCaption(viewer);
+      });
+  gtk_widget_add_controller(viewer.caption, GTK_EVENT_CONTROLLER(captionTap));
+  gtk_box_append(GTK_BOX(viewer.bottom), viewer.captionScroll);
   viewer.controls = gtk_media_controls_new(nullptr);
   gtk_box_append(GTK_BOX(viewer.bottom), viewer.controls);
   overlay(viewer.bottom, GTK_ALIGN_FILL, GTK_ALIGN_END);
@@ -675,10 +784,32 @@ void MakePage(Viewer &viewer) {
   viewer.previous = arrow("go-previous-symbolic", Translated("Previous", "Предыдущее", "Попереднє").c_str(), -1, GTK_ALIGN_START);
   viewer.next = arrow("go-next-symbolic", Translated("Next", "Следующее", "Наступне").c_str(), 1, GTK_ALIGN_END);
 
+  viewer.play = MakeIconButton("media-playback-start-symbolic", Translated("Play", "Воспроизвести", "Відтворити").c_str(), "circular");
+  gtk_widget_add_css_class(viewer.play, "viewer-play");
+  gtk_widget_set_visible(viewer.play, FALSE);
+  overlay(viewer.play, GTK_ALIGN_CENTER, GTK_ALIGN_CENTER);
+  OnClicked(viewer.play, [&viewer] {
+    auto *stream = viewer.stream;
+    if (!stream) return;
+    if (gtk_media_stream_get_playing(stream)) {
+      gtk_media_stream_pause(stream);
+    } else {
+      if (gtk_media_stream_get_ended(stream)) gtk_media_stream_seek(stream, 0);
+      gtk_media_stream_play(stream);
+    }
+  });
+
   viewer.spinner = gtk_spinner_new();
   gtk_widget_set_size_request(viewer.spinner, 32, 32);
   gtk_widget_set_can_target(viewer.spinner, FALSE);
   overlay(viewer.spinner, GTK_ALIGN_CENTER, GTK_ALIGN_CENTER);
+  viewer.progress = gtk_label_new(nullptr);
+  gtk_widget_add_css_class(viewer.progress, "viewer-panel");
+  gtk_widget_add_css_class(viewer.progress, "numeric");
+  gtk_widget_set_can_target(viewer.progress, FALSE);
+  gtk_widget_set_visible(viewer.progress, FALSE);
+  gtk_widget_set_margin_top(viewer.progress, 64);
+  overlay(viewer.progress, GTK_ALIGN_CENTER, GTK_ALIGN_CENTER);
   viewer.error = gtk_label_new(Translated("Couldn't open media", "Не удалось открыть медиа", "Не вдалося відкрити медіа").c_str());
   gtk_widget_add_css_class(viewer.error, "viewer-panel");
   overlay(viewer.error, GTK_ALIGN_CENTER, GTK_ALIGN_CENTER);
@@ -720,26 +851,26 @@ void MakePage(Viewer &viewer) {
       });
 }
 
-}  // namespace
-
-void ShowPhotoViewer(ChatView &chat, const api::message &message, const api::photo &photo, bool sponsored) {
-  auto media = PhotoOf(message, photo);
+void Open(ChatView &chat, const api::message &message, Media media, bool sponsored) {
   if (!media.hasFile() || !chat.window().widget()) return;
   if (Shown) Close(*Shown);
   auto data = std::make_unique<Viewer>(chat);
   auto &viewer = *data;
   viewer.items.emplace(message.id_, std::move(media));
   viewer.message = viewer.older = viewer.newer = message.id_;
+  viewer.album = message.media_album_id_;
   viewer.gallery = !sponsored && !message.self_destruct_type_ && !message.sending_state_ && message.id_ > 0
-      && message.content_ && message.content_->get_id() == api::messagePhoto::ID;
+      && message.content_
+      && (message.content_->get_id() == api::messagePhoto::ID || message.content_->get_id() == api::messageVideo::ID);
   viewer.canGoNewer = viewer.canGoOlder = viewer.gallery;
   MakePage(viewer);
   auto *raw = AttachData(viewer.page, kViewerKey, std::move(data));
   Shown = raw;
   chat.window().showMediaPage(raw->page);
   chat.store().onFile([raw](const Td::File &file) {
-    if (!file.complete) return;
     const auto &media = raw->media();
+    if (file.id == media.video.id) ShowProgress(*raw, file);
+    if (!file.complete) return;
     if (file.id == media.video.id || std::ranges::any_of(media.pictures, [&](const MediaFile &image) {
           return image.id == file.id;
         })) {
@@ -751,6 +882,23 @@ void ShowPhotoViewer(ChatView &chat, const api::message &message, const api::pho
   // The first search goes out before the photo shows, so that showing it doesn't ask for a page of its own.
   if (raw->gallery) Search(*raw, 0);
   Display(*raw, message.id_);
+}
+
+}  // namespace
+
+void ShowPhotoViewer(ChatView &chat, const api::message &message, const api::photo &photo, bool sponsored) {
+  Open(chat, message, PhotoOf(message, photo), sponsored);
+}
+
+bool ShowVideoViewer(ChatView &chat, const api::message &message, bool sponsored) {
+  const auto *content = message.content_ && message.content_->get_id() == api::messageVideo::ID
+      ? static_cast<const api::messageVideo *>(message.content_.get()) : nullptr;
+  // The tapped video itself plays here even behind a spoiler: the tap was on it. Swipes still skip such ones.
+  if (!content || content->is_secret_ || message.self_destruct_type_) return false;
+  auto media = VideoOf(message, *content);
+  if (!media.hasFile()) return false;
+  Open(chat, message, std::move(media), sponsored);
+  return true;
 }
 
 void ClosePhotoViewer(ChatView &chat) {
@@ -767,13 +915,14 @@ void PhotoViewerDebug(MainWindow &, const std::string &action) {
     const auto &media = viewer.media();
     const auto shown = viewer.shown >= 0 ? media.pictures[viewer.shown] : MediaFile();
     g_message("viewer: open=1 message=%lld shown=%d/%zu size=%dx%d loading=%d textures=%d "
-              "panels=%d gallery=%zu video=%d playable=%d playing=%d ready=%d full=%d %s",
+              "panels=%d gallery=%zu video=%d playable=%d playing=%d ready=%d full=%d %s progress=\"%s\"",
               (long long)viewer.message, viewer.shown, media.pictures.size(), shown.width, shown.height,
               gtk_widget_get_visible(viewer.spinner), TexturesAlive.load(), int(viewer.panels), viewer.items.size(),
               int(media.video.id != 0), int(viewer.stream && gtk_media_stream_is_prepared(viewer.stream)),
               int(viewer.stream && gtk_media_stream_get_playing(viewer.stream)),
               int(std::ranges::count_if(viewer.ready, [](const auto &entry) { return entry.second.index >= 0; })),
-              int(viewer.full), ZoomViewState(viewer.zoom).c_str());
+              int(viewer.full), ZoomViewState(viewer.zoom).c_str(),
+              gtk_widget_get_visible(viewer.progress) ? gtk_label_get_text(GTK_LABEL(viewer.progress)) : "");
   } else if (Shown) {
     if (action == "save") g_signal_emit_by_name(Shown->save, "clicked");
     else if (action == "close") Close(*Shown);
