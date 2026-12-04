@@ -56,19 +56,24 @@ release for x86_64 and the last one as an RPM or an AppImage. Its files stay on 
 
 - **Sign-in** with a phone number, the code and the cloud password (two-step verification); sign-up for
   a new number.
+- Add up to five **Telegram accounts** and switch from Settings or the chat list menu. Each account
+  keeps its own chats and receives notifications in the background.
 - **Chat list** in Telegram's order: pinned chats, unread and mention badges, previews, drafts, read
-  ticks; the archive; search by name and global search by username; pin, mute, archive, mark as read,
-  delete or leave from a long press.
+  ticks; the archive; search by name and global search by username. Swipe left to archive or unarchive and
+  right to mark a chat read or unread. Long-press for the full menu at the bottom of the screen.
 - **Chats**: history loaded page by page while you scroll (in both directions, without jumps), date
   separators and an "Unread messages" bar, grouped senders with avatars, replies (tap to jump),
   forwards, formatted text with links, mentions and hidden spoilers, photos, albums (photos and videos sent
   together, in Telegram's grid, each with its own taps, menu and progress; files sent together one under the
   other), stickers, files, videos and GIFs (opened in the system player), voice messages and music (played in
   the app, also while they download, with seeking on their bar), link previews, polls, shared contacts. Scrolling over text and links never turns into a tap.
-- **Photo viewer**: pinch to zoom (up to 6×) around the point between the fingers, drag a zoomed photo,
-  double tap to zoom in around the tap and back; Ctrl+wheel with a mouse.
-- **Writing**: text, replies (long press or swipe left), editing (also Up in an empty field), deleting
+- Open a photo in the **fullscreen media viewer**, then swipe left or right to browse the chat's photos and videos.
+  Tap to hide or bring back the controls, swipe down to close, and pinch or double-tap to zoom (up to 6×);
+  Ctrl+wheel zooms with a mouse. The controls can save the file or take you to its message.
+- **Writing**: text, replies (swipe horizontally or use the long-press menu), editing (also Up in an empty field), deleting
   (for everyone too), drafts kept per chat.
+- For **bots**, Start opens the conversation and typing `/` offers commands. Reply keyboards and inline
+  buttons work in the chat, and group bot commands include the bot's username.
 - **Forwarding**: choose the chat (and the topic in a group with topics), and the messages wait above its message
   field, to go with a comment or alone, with or without the senders' names.
 - **Pinned messages**: a bar with the pinned message above the chat; a tap shows it and goes on to the one pinned
@@ -92,7 +97,7 @@ release for x86_64 and the last one as an RPM or an AppImage. Its files stay on 
 - **Voice messages** as in the phone apps: hold the microphone to record and release to send, slide
   left to cancel or up to keep recording hands-free.
 - **Calls**: one-to-one audio and video calls — accept or decline, mute, front/back camera,
-  encryption emoji, back to an ongoing call from any chat. The remote video fills the window with your
+  encryption emoji, back to an ongoing call from any chat or account. The remote video fills the window with your
   camera in a corner. As in the phone apps, a call is heard where the sound already goes (Bluetooth or
   wired headphones), otherwise on the earpiece, and can be moved to the loudspeaker or another device;
   each of the phone's outputs keeps its own call volume, apart from the media volume. The screen goes
@@ -119,7 +124,7 @@ release for x86_64 and the last one as an RPM or an AppImage. Its files stay on 
   follows the system.
 
 Not there yet: group calls, screen sharing, stories, voting in polls, selecting several messages, sticker and
-emoji panels, recording video messages, folders, multiple accounts. Secret chats aren't planned.
+emoji panels, recording video messages and folders. Secret chats aren't planned.
 
 ## Memory and speed
 
@@ -246,8 +251,9 @@ It appears as "Contrail TDLib" in the app list, the command is `contrail-td`. It
 
 ## How it works
 
-The GTK interface sends requests to TDLib. A receive thread forwards responses and updates to the GLib
-main loop. The interface holds the messages around the visible part of a chat, and TDLib keeps its
+The GTK interface sends requests to the active account's TDLib client. Each signed-in account has its own
+client and receive thread, which forwards responses and updates to the GLib main loop. The interface holds
+the messages around the visible part of a chat, and TDLib keeps its
 history on disk. Closing the window in background mode releases the interface while TDLib, notifications,
 downloads and calls keep running. GTK keeps the GPU driver loaded once a window has been shown. A minute after
 the window closes, when no call, recording, playback or file transfer is running, the process restarts itself

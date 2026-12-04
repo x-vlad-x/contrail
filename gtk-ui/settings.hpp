@@ -24,9 +24,11 @@ class SettingsView final {
   // "settings: notify=1 ..." into the log; a switch turned as a tap would.
   void debugState() const;
   void debugSet(const std::string &key, bool value);
+  // A tap on the row of account `what` (its slot), or on "Add Account" ("add").
+  void debugAccount(const std::string &what);
 
  private:
-  void buildAccount(GtkWidget *prefs);
+  void buildAccounts(GtkWidget *prefs);
   void buildNotifications(GtkWidget *prefs);
   void buildBackground(GtkWidget *prefs);
   void buildOther(GtkWidget *prefs);
@@ -37,7 +39,9 @@ class SettingsView final {
   Td::Store &_store;
   MainWindow &_window;
   AdwNavigationPage *_page = nullptr;
-  GtkWidget *_account = nullptr;
+  GtkWidget *_account = nullptr;  // The row of the account shown.
+  std::map<int, GtkWidget *> _accountRows;  // By slot.
+  GtkWidget *_addAccount = nullptr;
   std::map<std::string, GtkWidget *> _switches;
   std::string _phone;
   Td::Lifetime _lifetime;

@@ -1,19 +1,108 @@
 /* Contrail: styles on top of libadwaita. Colors follow the system light/dark style and accent color. */
 
+:root {
+  --touch-size: 44px;
+  /* T-046 (06_DESIGN_SYSTEM.md §2): lengths, radii and type in one place. */
+  --target-min: var(--touch-size);
+  --target-gap: 8px;
+  --space-xxs: 2px;
+  --space-xs: 4px;
+  --space-s: 6px;
+  --space-m: 8px;
+  --space-l: 12px;
+  --space-xl: 16px;
+  --space-xxl: 24px;
+  --radius-xs: 4px;
+  --radius-s: 6px;
+  --radius-m: 9px;
+  --radius-l: 12px;
+  --radius-xl: 16px;
+  --radius-pill: 999px;
+  --font-xs: 0.8em;
+  --font-s: 0.85em;
+  --font-m: 0.9em;
+  --emoji-s: 1.15em;
+  --emoji-m: 1.3em;
+  --emoji-l: 1.45em;
+  --emoji-xl: 1.8em;
+  --glyph: 1.15em;
+  --live-color: var(--error-color);
+  --dark-ink: black;
+  --light-ink: white;
+  --chat-backdrop: color-mix(in srgb, var(--accent-bg-color) 14%, #dce2e8);
+  --bubble-in-bg: #ffffff;
+  --bubble-out-bg: color-mix(in srgb, var(--accent-bg-color) 30%, #ffffff);
+  --bubble-fg: #1e1f24;
+  --bubble-out-link: color-mix(in srgb, var(--accent-bg-color) 55%, black);
+  --bubble-shadow: 0 1px 2px alpha(black, 0.16);
+  --pill-bg: alpha(black, 0.5);
+  --paid-bg: alpha(#e8a600, 0.2);
+  --paid-fg: #7a5500;
+  --viewer-bg: #080808;
+  --viewer-scrim: alpha(black, 0.72);
+  --call-bg: #101820;
+  --peer-0: #c01c28;
+  --peer-1: #b14a00;
+  --peer-2: #8a3fb0;
+  --peer-3: #1d7a3a;
+  --peer-4: #0f7280;
+  --peer-5: #1a62b8;
+  --peer-6: #b02a74;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chat-backdrop: color-mix(in srgb, var(--accent-bg-color) 8%, #101216);
+    --bubble-in-bg: #2a2d34;
+    --bubble-out-bg: color-mix(in srgb, var(--accent-bg-color) 62%, #1c1f24);
+    --bubble-fg: #ffffff;
+    --bubble-out-link: color-mix(in srgb, var(--accent-bg-color) 20%, white);
+    --bubble-shadow: 0 1px 2px alpha(black, 0.4);
+    --pill-bg: alpha(black, 0.4);
+    --paid-fg: #f5c211;
+    --peer-0: #ff7b72;
+    --peer-1: #ffa348;
+    --peer-2: #c6a0f6;
+    --peer-3: #62d07a;
+    --peer-4: #4fc8d4;
+    --peer-5: #7fb3f5;
+    --peer-6: #f589c4;
+  }
+}
+
+
+.touch-target,
+headerbar button,
+.composer button,
+.chat-top-bar button,
+.record-bar button,
+.reply-bar button,
+.forwarded-target {
+  min-width: var(--touch-size);
+  min-height: var(--touch-size);
+  padding: 0;
+}
+
+popover.menu modelbutton {
+  min-height: var(--touch-size);
+}
+
 /* --- chat list --- */
 .chat-list row {
-  border-radius: 12px;
+  border-radius: var(--radius-l);
 }
 .chat-name {
   font-weight: bold;
 }
+.chat-typing {
+  color: var(--accent-color);
+}
 .unread-badge {
   background-color: var(--accent-bg-color);
   color: var(--accent-fg-color);
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   min-width: 14px;
-  padding: 1px 6px;
-  font-size: 0.8em;
+  padding: 1px var(--space-s);
+  font-size: var(--font-xs);
   font-weight: bold;
 }
 .unread-badge.muted {
@@ -43,54 +132,42 @@ avatar.archive-avatar {
   background: none;
 }
 .bubble {
-  padding: 6px 10px 4px 10px;
-  border-radius: 16px;
+  padding: var(--space-s) 10px var(--space-xs) 10px;
+  border-radius: var(--radius-xl);
   min-width: 60px;
 }
-/* As in Telegram's phone apps: a tinted backdrop, white (dark grey) bubbles from others and
-   accent-colored ones of your own, so the messages stand out from the background. */
 .chat-background {
-  background-color: color-mix(in srgb, var(--accent-bg-color) 14%, #dce2e8);
+  background-color: var(--chat-backdrop);
 }
 .bubble.incoming {
-  background-color: #ffffff;
-  color: #1e1f24;
-  box-shadow: 0 1px 2px alpha(black, 0.16);
+  background-color: var(--bubble-in-bg);
+  color: var(--bubble-fg);
+  box-shadow: var(--bubble-shadow);
   border-bottom-left-radius: 6px;
 }
 .bubble.outgoing {
-  background-color: color-mix(in srgb, var(--accent-bg-color) 30%, #ffffff);
-  color: #1e1f24;
-  box-shadow: 0 1px 2px alpha(black, 0.16);
+  background-color: var(--bubble-out-bg);
+  color: var(--bubble-fg);
+  box-shadow: var(--bubble-shadow);
   border-bottom-right-radius: 6px;
 }
+.bubble.outgoing .message-text link,
+.bubble.outgoing .forwarded,
+.bubble.outgoing .reply-quote .reply-name,
+.bubble.outgoing .webpage-site {
+  color: var(--bubble-out-link);
+}
 @media (prefers-color-scheme: dark) {
-  .chat-background {
-    background-color: color-mix(in srgb, var(--accent-bg-color) 8%, #101216);
-  }
-  .bubble.incoming {
-    background-color: #2a2d34;
-    color: #ffffff;
-    box-shadow: 0 1px 2px alpha(black, 0.4);
-  }
-  .bubble.outgoing {
-    background-color: color-mix(in srgb, var(--accent-bg-color) 62%, #1c1f24);
-    color: #ffffff;
-    box-shadow: 0 1px 2px alpha(black, 0.4);
-  }
-  /* Accent-colored text would melt into an accent bubble. */
-  .bubble.outgoing .message-text link,
-  .bubble.outgoing .forwarded,
-  .bubble.outgoing .reply-name,
-  .bubble.outgoing .webpage-site {
-    color: color-mix(in srgb, var(--accent-color) 35%, #ffffff);
-  }
   .bubble.outgoing .reply-quote,
   .bubble.outgoing .webpage {
-    border-left-color: alpha(white, 0.75);
+    border-left-color: alpha(var(--light-ink), 0.75);
   }
   .bubble.outgoing .reply-quote {
-    background-color: alpha(white, 0.1);
+    background-color: alpha(var(--light-ink), 0.1);
+  }
+  /* 0.8 gives 4.3:1 on the yellow accent's dark outgoing bubble; 0.9 keeps every accent at 4.9:1 or more. */
+  .bubble.outgoing .message-footer {
+    opacity: 0.9;
   }
 }
 .bubble.sticker {
@@ -99,27 +176,27 @@ avatar.archive-avatar {
   padding: 0;
 }
 .bubble.sticker .message-footer {
-  background-color: alpha(black, 0.35);
-  color: white;
-  border-radius: 999px;
-  padding: 0 6px;
+  background-color: alpha(var(--dark-ink), 0.5);
+  color: var(--light-ink);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--space-s);
 }
 .message-text {
   padding: 0;
 }
 .message-footer {
-  font-size: 0.75em;
-  opacity: 0.65;
+  font-size: var(--font-xs);
+  opacity: 0.8;
 }
 .message-photo {
-  border-radius: 10px;
+  border-radius: var(--radius-l);
 }
 .round-video {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 /* An album: its outer corners rounded as a single photo's, a highlighted cell lit up. */
 .album {
-  border-radius: 10px;
+  border-radius: var(--radius-l);
 }
 .album-cell.highlighted {
   outline: 3px solid var(--accent-bg-color);
@@ -128,39 +205,44 @@ avatar.archive-avatar {
 }
 /* The attach dialog's previews. */
 .attach-tile {
-  border-radius: 10px;
+  border-radius: var(--radius-l);
   background-color: alpha(currentColor, 0.08);
 }
 .attach-remove {
-  margin: 4px;
-  min-width: 24px;
-  min-height: 24px;
+  min-width: var(--touch-size);
+  min-height: var(--touch-size);
   padding: 0;
+}
+.attach-remove-icon {
+  color: var(--light-ink);
+  background-color: var(--viewer-scrim);
+  border-radius: var(--radius-pill);
+  padding: var(--space-s);
 }
 .media-play {
   padding: 10px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .media-status {
-  margin: 6px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  font-size: 0.8em;
+  margin: var(--space-s);
+  padding: 1px var(--space-s);
+  border-radius: var(--radius-pill);
+  font-size: var(--font-xs);
 }
 .sender-name {
   font-weight: bold;
-  font-size: 0.9em;
+  font-size: var(--font-m);
 }
 .forwarded {
-  font-size: 0.9em;
+  font-size: var(--font-m);
   color: var(--accent-color);
 }
 .reply-quote {
   border-left: 3px solid var(--accent-color);
   background-color: alpha(var(--accent-color), 0.1);
-  border-radius: 4px;
-  padding: 2px 8px;
-  font-size: 0.9em;
+  border-radius: var(--radius-xs);
+  padding: var(--space-xxs) var(--space-m);
+  font-size: var(--font-m);
 }
 .reply-name {
   font-weight: bold;
@@ -168,12 +250,12 @@ avatar.archive-avatar {
 }
 .webpage {
   border-left: 3px solid var(--accent-color);
-  padding-left: 8px;
-  margin-top: 2px;
+  padding-left: var(--space-m);
+  margin-top: var(--space-xxs);
 }
 .webpage-site {
   font-weight: bold;
-  font-size: 0.9em;
+  font-size: var(--font-m);
   color: var(--accent-color);
 }
 .document-button {
@@ -191,20 +273,14 @@ avatar.archive-avatar {
 }
 .service-message,
 .date-separator {
-  background-color: alpha(black, 0.25);
-  color: white;
-  border-radius: 999px;
-  padding: 2px 12px;
-  font-size: 0.85em;
-}
-@media (prefers-color-scheme: dark) {
-  .service-message,
-  .date-separator {
-    background-color: alpha(black, 0.4);
-  }
+  background-color: var(--pill-bg);
+  color: var(--light-ink);
+  border-radius: var(--radius-pill);
+  padding: var(--space-xxs) var(--space-l);
+  font-size: var(--font-s);
 }
 .date-separator {
-  margin: 8px 0 4px 0;
+  margin: var(--space-m) 0 var(--space-xs) 0;
   font-weight: bold;
 }
 .message-list > row.highlighted .bubble {
@@ -213,62 +289,70 @@ avatar.archive-avatar {
 }
 
 /* Sender name colors, as in Telegram (7 colors). */
-.peer-color-0 { color: #e5534b; }
-.peer-color-1 { color: #e0823d; }
-.peer-color-2 { color: #a074d4; }
-.peer-color-3 { color: #3fa34d; }
-.peer-color-4 { color: #2c9ea8; }
-.peer-color-5 { color: #3b82d1; }
-.peer-color-6 { color: #d4609e; }
-.reply-quote.peer-color-0 { border-left-color: #e5534b; }
-.reply-quote.peer-color-1 { border-left-color: #e0823d; }
-.reply-quote.peer-color-2 { border-left-color: #a074d4; }
-.reply-quote.peer-color-3 { border-left-color: #3fa34d; }
-.reply-quote.peer-color-4 { border-left-color: #2c9ea8; }
-.reply-quote.peer-color-5 { border-left-color: #3b82d1; }
-.reply-quote.peer-color-6 { border-left-color: #d4609e; }
-.reply-quote.peer-color-0 .reply-name { color: #e5534b; }
-.reply-quote.peer-color-1 .reply-name { color: #e0823d; }
-.reply-quote.peer-color-2 .reply-name { color: #a074d4; }
-.reply-quote.peer-color-3 .reply-name { color: #3fa34d; }
-.reply-quote.peer-color-4 .reply-name { color: #2c9ea8; }
-.reply-quote.peer-color-5 .reply-name { color: #3b82d1; }
-.reply-quote.peer-color-6 .reply-name { color: #d4609e; }
+.peer-color-0 { color: var(--peer-0); }
+.peer-color-1 { color: var(--peer-1); }
+.peer-color-2 { color: var(--peer-2); }
+.peer-color-3 { color: var(--peer-3); }
+.peer-color-4 { color: var(--peer-4); }
+.peer-color-5 { color: var(--peer-5); }
+.peer-color-6 { color: var(--peer-6); }
+.reply-quote.peer-color-0 { border-left-color: var(--peer-0); }
+.reply-quote.peer-color-1 { border-left-color: var(--peer-1); }
+.reply-quote.peer-color-2 { border-left-color: var(--peer-2); }
+.reply-quote.peer-color-3 { border-left-color: var(--peer-3); }
+.reply-quote.peer-color-4 { border-left-color: var(--peer-4); }
+.reply-quote.peer-color-5 { border-left-color: var(--peer-5); }
+.reply-quote.peer-color-6 { border-left-color: var(--peer-6); }
+.reply-quote.peer-color-0 .reply-name { color: var(--peer-0); }
+.reply-quote.peer-color-1 .reply-name { color: var(--peer-1); }
+.reply-quote.peer-color-2 .reply-name { color: var(--peer-2); }
+.reply-quote.peer-color-3 .reply-name { color: var(--peer-3); }
+.reply-quote.peer-color-4 .reply-name { color: var(--peer-4); }
+.reply-quote.peer-color-5 .reply-name { color: var(--peer-5); }
+.reply-quote.peer-color-6 .reply-name { color: var(--peer-6); }
 
 /* --- reactions --- */
 .reactions {
-  margin-top: 2px;
+  margin-top: var(--space-xxs);
 }
 .reactions > flowboxchild {
   padding: 0;
 }
 .reaction-chip {
-  min-height: 26px;
-  padding: 0 8px;
-  border-radius: 999px;
+  min-width: var(--touch-size);
+  min-height: var(--touch-size);
+  padding: 0;
+  background: none;
+  box-shadow: none;
+}
+.reaction-pill {
+  min-height: 32px;
+  padding: 0 var(--space-m);
+  border-radius: var(--radius-pill);
   background-color: alpha(var(--accent-color), 0.12);
   color: var(--accent-color);
   font-weight: bold;
-  font-size: 0.85em;
+  font-size: var(--font-s);
 }
-.reaction-chip.chosen {
+.reaction-chip.chosen .reaction-pill {
   background-color: var(--accent-bg-color);
   color: var(--accent-fg-color);
+  box-shadow: inset 0 0 0 2px currentColor;
 }
-.bubble.outgoing .reaction-chip {
+.bubble.outgoing .reaction-chip .reaction-pill {
   background-color: alpha(currentColor, 0.1);
   color: inherit;
 }
-.bubble.outgoing .reaction-chip.chosen {
+.bubble.outgoing .reaction-chip.chosen .reaction-pill {
   background-color: var(--accent-bg-color);
   color: var(--accent-fg-color);
 }
-.reaction-chip.paid {
-  background-color: alpha(#e8a600, 0.2);
-  color: #9a6c00;
+.reaction-chip.paid .reaction-pill {
+  background-color: var(--paid-bg);
+  color: var(--paid-fg);
 }
 .reaction-emoji {
-  font-size: 1.15em;
+  font-size: var(--emoji-s);
 }
 .reaction-userpics avatar {
   margin-left: -4px;
@@ -277,37 +361,37 @@ avatar.archive-avatar {
   margin-left: 0;
 }
 .reactions-strip {
-  padding: 2px 4px 6px 4px;
+  padding: var(--space-xxs) var(--space-xs) var(--space-s) var(--space-xs);
 }
 .reaction-choice {
-  min-width: 38px;
-  min-height: 38px;
+  min-width: var(--touch-size);
+  min-height: var(--touch-size);
   padding: 0;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
 }
 .reaction-choice.chosen {
   background-color: alpha(var(--accent-bg-color), 0.3);
 }
 .reaction-strip-emoji {
-  font-size: 1.45em;
+  font-size: var(--emoji-l);
 }
 .reaction-grid-emoji {
-  font-size: 1.8em;
+  font-size: var(--emoji-xl);
 }
 .reaction-row-emoji {
-  font-size: 1.3em;
+  font-size: var(--emoji-m);
 }
 
 /* --- locations --- */
 .map-pin {
-  color: #e53945;
-  -gtk-icon-shadow: 0 1px 2px alpha(black, 0.45);
+  color: var(--error-color);
+  -gtk-icon-shadow: 0 1px 2px alpha(var(--dark-ink), 0.45);
 }
 .map-position {
-  background-color: #3584e4;
-  border: 3px solid white;
-  border-radius: 999px;
-  box-shadow: 0 0 0 6px alpha(#3584e4, 0.25), 0 1px 3px alpha(black, 0.4);
+  background-color: var(--accent-bg-color);
+  border: 3px solid var(--light-ink);
+  border-radius: var(--radius-pill);
+  box-shadow: 0 0 0 6px alpha(var(--accent-bg-color), 0.25), 0 1px 3px var(--pill-bg);
 }
 .map-button {
   min-width: 42px;
@@ -318,63 +402,63 @@ avatar.archive-avatar {
 }
 .location-row-icon {
   padding: 9px;
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   background-color: var(--accent-bg-color);
   color: var(--accent-fg-color);
 }
 .location-row-icon.live-location {
-  background-color: #e53945;
-  color: white;
+  background-color: var(--live-color);
+  color: var(--light-ink);
 }
 .location-row-icon.venue {
   background-color: alpha(currentColor, 0.1);
   color: inherit;
 }
 .location-details {
-  padding: 12px;
+  padding: var(--space-l);
 }
 
 /* --- bars under a chat's header: the pinned message, live locations --- */
 .chat-top-bar {
-  padding: 4px 6px 4px 12px;
+  padding: var(--space-xs) var(--space-s) var(--space-xs) var(--space-l);
   min-height: 44px;
   background-color: var(--headerbar-bg-color);
   border-bottom: 1px solid var(--headerbar-shade-color);
 }
 .chat-top-bar .top-bar-title {
   font-weight: bold;
-  font-size: 0.9em;
+  font-size: var(--font-m);
   color: var(--accent-color);
 }
 .chat-top-bar.pinned-bar .top-bar-text {
   border-left: 2px solid var(--accent-color);
-  padding-left: 8px;
+  padding-left: var(--space-m);
 }
 .chat-top-bar.live-bar .top-bar-title {
-  color: #e53945;
+  color: var(--live-color);
 }
 .chat-top-bar .location-row-icon {
-  padding: 6px;
+  padding: var(--space-s);
 }
 .pinned-preview {
-  border-radius: 6px;
+  border-radius: var(--radius-s);
 }
 
 /* --- message field --- */
 .composer {
-  padding: 6px;
+  padding: var(--space-s);
 }
 .message-input-frame {
-  border-radius: 18px;
+  border-radius: var(--radius-xl);
   background-color: alpha(currentColor, 0.08);
-  padding: 7px 12px;
+  padding: 7px var(--space-l);
 }
 .message-input,
 .message-input text {
   background: none;
 }
 .reply-bar {
-  padding: 4px 6px 0 14px;
+  padding: var(--space-xs) var(--space-s) 0 14px;
 }
 .join-button {
   min-height: 46px;
@@ -382,23 +466,74 @@ avatar.archive-avatar {
   color: var(--accent-color);
 }
 .to-bottom {
-  min-width: 42px;
-  min-height: 42px;
+  min-width: var(--touch-size);
+  min-height: var(--touch-size);
 }
 .jump-glyph {
   font-weight: bold;
-  font-size: 17px;
+  font-size: var(--glyph);
 }
 
 /* --- photo viewer --- */
 .photo-viewer {
-  background-color: black;
+  color: var(--light-ink);
+}
+
+.viewer-backdrop {
+  background-color: var(--viewer-bg);
+}
+
+.viewer-panel,
+.viewer-arrow {
+  background-color: var(--viewer-scrim);
+  color: var(--light-ink);
+}
+
+.swipe-hint {
+  background-color: var(--accent-bg-color);
+  color: var(--accent-fg-color);
+  border-radius: var(--radius-pill);
+  min-height: 28px;
+  margin: 0 var(--space-s);
+  padding: var(--space-xs) var(--space-l);
+  font-weight: 600;
+}
+
+.touch-menu-button {
+  min-height: 48px;
+  padding: 0 14px;
+}
+
+.viewer-panel {
+  padding: var(--space-s) 10px;
+}
+
+.viewer-panel button {
+  min-width: 36px;
+  min-height: 36px;
+}
+
+.viewer-arrow {
+  min-width: 44px;
+  min-height: 44px;
+  margin: var(--space-s);
+}
+
+.viewer-play {
+  min-width: 72px;
+  min-height: 72px;
+  background-color: var(--viewer-scrim);
+  color: var(--light-ink);
+}
+
+.viewer-play image {
+  -gtk-icon-size: 32px;
 }
 
 /* --- history loading --- */
 .history-loading {
-  border-radius: 999px;
-  padding: 8px;
+  border-radius: var(--radius-pill);
+  padding: var(--space-m);
 }
 
 /* --- voice recording --- */
@@ -412,84 +547,130 @@ avatar.archive-avatar {
 /* The microphone under the finger: a big red circle, larger than the bar (scaled, not laid out). */
 .record-mic {
   padding: 9px;
-  border-radius: 999px;
-  background-color: var(--destructive-bg-color);
+  border-radius: var(--radius-pill);
+  background-color: var(--error-color);
   color: var(--destructive-fg-color);
   transform: scale(1.5);
-  margin-right: 6px;
+  margin-right: var(--space-s);
 }
 .record-lock {
-  border-radius: 999px;
+  border-radius: var(--radius-pill);
   padding: 10px 9px;
 }
 .unread-bar {
-  margin: 6px 0;
+  margin: var(--space-s) 0;
   padding: 3px 0;
   background-color: alpha(var(--accent-bg-color), 0.15);
   color: var(--accent-color);
   font-weight: bold;
-  font-size: 0.85em;
+  font-size: var(--font-s);
 }
 
 /* Call video fills the window, with a small local preview and controls above it. */
 .call-window, .call-stage {
-  background: #101820;
-  color: white;
+  background: var(--call-bg);
+  color: var(--light-ink);
 }
 .call-header {
   background: transparent;
-  color: white;
+  color: var(--light-ink);
   box-shadow: none;
 }
 .call-info {
-  text-shadow: 0 1px 3px black;
+  text-shadow: 0 1px 3px var(--dark-ink);
 }
 .call-preview {
-  border-radius: 16px;
-  box-shadow: 0 2px 8px alpha(black, 0.5);
-  background: #101820;
+  border-radius: var(--radius-xl);
+  box-shadow: 0 2px 8px alpha(var(--dark-ink), 0.5);
+  background: var(--call-bg);
 }
 .call-controls {
   padding: 10px;
   border-radius: 28px;
-  background: alpha(#101820, 0.8);
+  background: alpha(var(--call-bg), 0.8);
 }
 .call-control {
   min-width: 24px;
   min-height: 24px;
   padding: 10px;
-  background: alpha(white, 0.15);
-  color: white;
+  background: alpha(var(--light-ink), 0.15);
+  color: var(--light-ink);
 }
 .call-control.active {
-  background: white;
-  color: #101820;
+  background: var(--light-ink);
+  color: var(--call-bg);
 }
 .call-control.destructive-action {
-  background: #e53945;
-  color: white;
+  background: var(--destructive-bg-color);
+  color: var(--light-ink);
 }
 .call-proximity-shield {
-  background: black;
+  background: var(--dark-ink);
 }
 /* The call over the lock screen: big round buttons, as in the phone's dialer. */
 .lockscreen-call-button {
   min-width: 40px;
   min-height: 40px;
-  padding: 16px;
-  background: alpha(white, 0.15);
-  color: white;
+  padding: var(--space-xl);
+  background: alpha(var(--light-ink), 0.15);
+  color: var(--light-ink);
   -gtk-icon-size: 28px;
 }
 .lockscreen-call-button.active {
-  background: white;
-  color: #101820;
+  background: var(--light-ink);
+  color: var(--call-bg);
 }
 .lockscreen-call-button.destructive-action {
-  background: #e53945;
-  color: white;
+  background: var(--destructive-bg-color);
+  color: var(--light-ink);
 }
 .lockscreen-call-button.lockscreen-call-accept {
-  background: #2ec27e;
-  color: white;
+  background: var(--success-bg-color);
+  color: var(--light-ink);
+}
+
+/* --- bots --- */
+.inline-keyboard {
+  margin-top: var(--space-xxs);
+}
+.inline-keyboard-button {
+  min-width: var(--touch-size);
+  min-height: var(--touch-size);
+  padding: 0 var(--space-xs);
+  border-radius: var(--radius-l);
+  background-color: alpha(currentColor, 0.1);
+  font-weight: normal;
+}
+.bot-keyboard {
+  padding: var(--space-xs) var(--space-s) var(--space-s) var(--space-s);
+}
+.bot-keyboard-button {
+  min-height: 40px;
+  border-radius: var(--radius-l);
+  font-weight: normal;
+}
+.bot-suggestions {
+  background-color: transparent;
+}
+.bot-command-row {
+  padding: var(--space-m) var(--space-l);
+}
+.bot-command {
+  color: var(--accent-color);
+  font-weight: bold;
+}
+.bot-menu-label {
+  padding: 0 10px;
+  border-radius: var(--radius-pill);
+  color: var(--accent-fg-color);
+  background-color: var(--accent-bg-color);
+}
+.poll-chosen {
+  font-weight: bold;
+}
+.bot-description {
+  margin: 0 var(--space-l);
+}
+.bot-start {
+  margin-top: var(--space-xs);
 }

@@ -1,10 +1,13 @@
 #include "userpics.hpp"
 
+#include "debug_perf.hpp"
 #include "device_scale.hpp"
 #include "picture_decode.hpp"
 
 #include <algorithm>
 #include <memory>
+#include <string>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +32,7 @@ struct Sized {
 struct Cached {
   std::vector<Sized> sizes;
   std::vector<GWeakRef *> waiting;
+  std::vector<int> loading;  // Sizes being decoded on a thread.
   bool requested = false;
   bool broken = false;  // The file isn't a picture: initials stay.
 };
@@ -53,9 +57,49 @@ void ClearWaiting(Cached &cached) {
   cached.waiting.clear();
 }
 
+// Decodes on the main thread stay within 2 ms of every 16: the first screen of a list shows its pictures at once,
+// without initials for a moment, and a fling over avatars not decoded yet leaves the rest to a thread (UX-029).
+constexpr auto kInlineBudget = gint64(2000);
+constexpr auto kInlineWindow = gint64(16000);
+
+struct InlineBudget {
+  gint64 windowStart = 0;
+  gint64 spent = 0;
+};
+
+InlineBudget &Budget() {
+  static auto budget = InlineBudget();
+  return budget;
+}
+
+bool InlineAllowed() {
+  auto &budget = Budget();
+  const auto now = g_get_monotonic_time();
+  if (now - budget.windowStart >= kInlineWindow) {
+    budget.windowStart = now;
+    budget.spent = 0;
+  }
+  return budget.spent < kInlineBudget;
+}
+
+unsigned NextCacheId() {
+  static auto id = 0u;
+  return ++id;
+}
+
+struct LoadJob {
+  unsigned cache = 0;
+  Td::FileId file = 0;
+  int pixels = 0;
+  std::string path;
+};
+
+class Cache;
+std::unique_ptr<Cache> &CurrentCache();
+
 class Cache final {
  public:
-  explicit Cache(Td::Store &store) : _store(store) {
+  explicit Cache(Td::Store &store) : _store(store), _id(NextCacheId()) {
     _store.onFile([this](const Td::File &file) { fileChanged(file); }, _lifetime);
   }
 
@@ -67,6 +111,7 @@ class Cache final {
   }
 
   [[nodiscard]] const Td::Store *store() const { return &_store; }
+  [[nodiscard]] unsigned id() const { return _id; }
   [[nodiscard]] std::int64_t bytes() const { return _bytes; }
 
   void bind(AdwAvatar *avatar, Td::FileId file) {
@@ -76,10 +121,15 @@ class Cache final {
     const auto pixels = AvatarPixels(avatar);
     // A texture kept is shown even if the file has gone from the disk since (TDLib's storage cleanup).
     auto *texture = keptTexture(cached, pixels);
-    if (!texture && known && known->complete) texture = textureFor(cached, *known, pixels);
+    if (!texture && known && known->complete) texture = textureFor(cached, file, *known, pixels);
     adw_avatar_set_custom_image(avatar, texture ? GDK_PAINTABLE(texture) : nullptr);
     if (!texture && !cached.broken) {
       wait(cached, avatar);
+      if (known && known->complete) {
+        // Being decoded on a thread: shown when it comes.
+        trim();
+        return;
+      }
       // Asked again when the file went away after it was asked for and nothing is downloading it.
       if (!cached.requested || (known && !known->complete && !known->downloading)) {
         cached.requested = true;
@@ -120,11 +170,23 @@ class Cache final {
     return nullptr;
   }
 
-  // The file's texture at that size, read from the downloaded file if it isn't kept.
-  GdkTexture *textureFor(Cached &cached, const Td::File &file, int pixels) {
+  // The file's texture at that size: kept, read from the downloaded file right here while the main thread's budget
+  // lasts, or nullptr while a thread reads it (`loaded` shows it in the avatars waiting).
+  GdkTexture *textureFor(Cached &cached, Td::FileId id, const Td::File &file, int pixels) {
     if (cached.broken) return nullptr;
     if (auto *kept = keptTexture(cached, pixels)) return kept;
+    if (!InlineAllowed()) {
+      loadOnThread(cached, id, file.path, pixels);
+      return nullptr;
+    }
+    const auto start = g_get_monotonic_time();
     auto *texture = load(file.path, pixels);
+    Budget().spent += g_get_monotonic_time() - start;
+    if (DebugPerfEnabled()) RecordDebugWork("Avatar load", start);
+    return keep(cached, pixels, texture);
+  }
+
+  GdkTexture *keep(Cached &cached, int pixels, GdkTexture *texture) {
     if (!texture) {
       cached.broken = true;
       return nullptr;
@@ -134,9 +196,69 @@ class Cache final {
     return texture;
   }
 
-  // Small enough to read right here, before the avatar is drawn: the chat list shows no initials for a moment.
+  void loadOnThread(Cached &cached, Td::FileId file, const std::string &path, int pixels) {
+    if (std::ranges::find(cached.loading, pixels) != cached.loading.end()) return;
+    cached.loading.push_back(pixels);
+    auto *task = g_task_new(nullptr, nullptr, +[](GObject *, GAsyncResult *result, gpointer) {
+      auto *task = G_TASK(result);
+      auto *texture = static_cast<GdkTexture *>(g_task_propagate_pointer(task, nullptr));
+      const auto &job = *static_cast<const LoadJob *>(g_task_get_task_data(task));
+      // The cache may have gone with its account since.
+      if (const auto &cache = CurrentCache(); cache && cache->id() == job.cache) {
+        cache->loaded(job.file, job.pixels, std::exchange(texture, nullptr));
+      }
+      g_clear_object(&texture);
+    }, nullptr);
+    g_task_set_task_data(task, new LoadJob{_id, file, pixels, path}, +[](gpointer data) {
+      delete static_cast<LoadJob *>(data);
+    });
+    g_task_run_in_thread(task, +[](GTask *task, gpointer, gpointer data, GCancellable *) {
+      const auto &job = *static_cast<const LoadJob *>(data);
+      g_task_return_pointer(task, load(job.path, job.pixels), g_object_unref);
+    });
+    g_object_unref(task);
+  }
+
+ public:
+  // A texture decoded on a thread (owned), for the avatars of that file and size still waiting for it.
+  void loaded(Td::FileId file, int pixels, GdkTexture *texture) {
+    const auto it = _cached.find(file);
+    if (it == _cached.end()) {
+      g_clear_object(&texture);
+      return;
+    }
+    auto &cached = it->second;
+    std::erase(cached.loading, pixels);
+    if (!texture) {
+      cached.broken = true;
+      return;
+    }
+    if (keptTexture(cached, pixels)) {
+      g_object_unref(texture);
+    } else {
+      keep(cached, pixels, texture);
+    }
+    auto *kept = keptTexture(cached, pixels);
+    std::erase_if(cached.waiting, [&](GWeakRef *ref) {
+      auto *object = g_weak_ref_get(ref);
+      if (!object) {
+        FreeWeak(ref);
+        return true;
+      }
+      auto *avatar = ADW_AVATAR(object);
+      // A recycled avatar may be showing another chat by now, or be another size.
+      const auto mine = GPOINTER_TO_INT(g_object_get_data(G_OBJECT(object), kFileKey)) == file && AvatarPixels(avatar) == pixels;
+      if (mine) adw_avatar_set_custom_image(avatar, GDK_PAINTABLE(kept));
+      g_object_unref(object);
+      if (mine) FreeWeak(ref);
+      return mine;
+    });
+    trim();
+  }
+
+ private:
+  // Safe on any thread. Never waits for a large photo being decoded elsewhere: an avatar file is at most 640 px.
   static GdkTexture *load(const std::string &path, int pixels) {
-    // Never waits here for a large photo being decoded on a thread (an avatar file is at most 640 px anyway).
     const auto options = DecodeOptions{.pixbufFallback = false, .waitForLarge = false};
     if (auto *pixbuf = DecodePictureFile(path.c_str(), pixels, pixels, options)) return TextureFromPixbuf(pixbuf);
     // Neither JPEG nor PNG, or a large one whose turn hasn't come: GTK reads it, whole.
@@ -154,18 +276,21 @@ class Cache final {
     if (it == _cached.end() || !file.complete) return;
     auto &cached = it->second;
     cached.broken = false;  // Downloaded again: what failed to read before may read now.
-    for (auto *ref : cached.waiting) {
+    auto waiting = std::exchange(cached.waiting, {});
+    for (auto *ref : waiting) {
       auto *avatar = g_weak_ref_get(ref);
+      FreeWeak(ref);
       if (!avatar) continue;
       // A recycled avatar may be showing another chat by now.
       if (GPOINTER_TO_INT(g_object_get_data(G_OBJECT(avatar), kFileKey)) == file.id) {
-        if (auto *texture = textureFor(cached, file, AvatarPixels(ADW_AVATAR(avatar)))) {
+        if (auto *texture = textureFor(cached, file.id, file, AvatarPixels(ADW_AVATAR(avatar)))) {
           adw_avatar_set_custom_image(ADW_AVATAR(avatar), GDK_PAINTABLE(texture));
+        } else if (!cached.broken) {
+          wait(cached, ADW_AVATAR(avatar));
         }
       }
       g_object_unref(avatar);
     }
-    ClearWaiting(cached);
     trim();
   }
 
@@ -195,6 +320,7 @@ class Cache final {
   }
 
   Td::Store &_store;
+  unsigned _id = 0;
   Td::Lifetime _lifetime;
   std::unordered_map<Td::FileId, Cached> _cached;
   std::int64_t _bytes = 0;

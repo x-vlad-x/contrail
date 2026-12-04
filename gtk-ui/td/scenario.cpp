@@ -62,6 +62,8 @@ constexpr auto kCustomNoStill = std::int64_t(5000000003);  // Animated, its thum
 constexpr auto kCustomStillFile = 2000001;
 constexpr auto kCustomThumbnailFile = 2000002;
 constexpr auto kCustomAnimatedFile = 2000003;
+// CONTRAIL_SCENARIO_AVATARS (with the photos): each friend's chat has a picture, not on the disk until asked for.
+constexpr auto kAvatarFileBase = 2100000;
 constexpr auto kUnreadReactionChat = std::int64_t(2);
 // Friend 6: two unread mentions and an unread reaction far above the end of the chat, for the buttons that jump to
 // them (FarMentionIndexes, FarReactionIndex).
@@ -98,6 +100,15 @@ constexpr auto kMapFileIds = 4300000;
 // on from there, as TDLib's does.
 constexpr auto kMediaId = std::int64_t(3201);
 constexpr auto kMediaOrder = (std::int64_t(1) << 28) - 1;  // Under "Places".
+// Bots, under Mira: "Helper Bot" with three commands, a welcome with an inline keyboard (a link, callbacks, a text to
+// copy, a login, a disabled button) and a reply keyboard it takes away for "Weather" and gives again, one-time, for
+// "/news"; "Fresh Bot" with nothing in its chat yet and blocked (Restart), whose start brings a keyboard.
+constexpr auto kBotId = std::int64_t(3301);
+constexpr auto kFreshBotId = std::int64_t(3302);
+constexpr auto kBotOrder = kMediaOrder - 1;
+constexpr auto kFreshBotOrder = kMediaOrder - 2;
+constexpr auto kBotMessages = 3;
+constexpr auto kBotReplyMs = 200u;
 constexpr auto kMediaMessages = 6;
 constexpr auto kMediaVoiceFile = 4000001;
 constexpr auto kMediaVoice2File = 4000002;
@@ -125,8 +136,12 @@ int MessagesInChat() {
 std::vector<int> FarMentionIndexes() { return {MessagesInChat() / 6, MessagesInChat() / 2}; }
 int FarReactionIndex() { return MessagesInChat() / 4; }
 
+bool IsBotChat(std::int64_t chat) { return chat == kBotId || chat == kFreshBotId; }
+
 int Count(std::int64_t chat) {
   if (chat == kMediaId) return kMediaMessages;
+  if (chat == kBotId) return kBotMessages;
+  if (chat == kFreshBotId) return 0;
   return chat == kShowcaseId ? kShowcaseMessages : MessagesInChat();
 }
 
@@ -151,6 +166,7 @@ api::object_ptr<api::message> MakeMessage(std::int64_t chatId, std::int64_t id, 
   message->chat_id_ = chatId;
   message->sender_id_ = api::make_object<api::messageSenderUser>(senderId);
   message->is_outgoing_ = senderId == kSelfId;
+  message->can_be_saved_ = true;
   message->date_ = date;
   auto content = api::make_object<api::messageText>();
   content->text_ = Formatted(text);
@@ -165,6 +181,11 @@ constexpr auto kScenarioPictures = 8;
 
 bool WithPhotos() {
   static const auto result = g_getenv("CONTRAIL_SCENARIO_PHOTOS") != nullptr;
+  return result;
+}
+
+bool WithAvatars() {
+  static const auto result = WithPhotos() && g_getenv("CONTRAIL_SCENARIO_AVATARS") != nullptr;
   return result;
 }
 
@@ -354,6 +375,9 @@ std::int64_t ShowcaseSize(std::int32_t file) {
 // a real picture.
 std::string ShowcasePath(std::int32_t file) {
   if (file == kShowcaseStickerFile) return EmojiFile("sticker.png", 0x60c060ff);
+  if (file == kShowcaseVideoFile) {
+    if (const auto path = g_getenv("CONTRAIL_SCENARIO_VIDEO_FILE")) return path;
+  }
   auto *name = g_strdup_printf("showcase-%d.bin", file);
   auto *path = g_build_filename(g_get_user_cache_dir(), "contrail-scenario", name, nullptr);
   auto result = std::string(path);
@@ -466,9 +490,17 @@ api::object_ptr<api::ChatList> ListObject(bool archive) {
   return api::make_object<api::chatListMain>();
 }
 
+unsigned LinkDelayMs = 0;
+
 class ScenarioTransport final : public Transport {
  public:
-  ScenarioTransport() : _fullList(g_strcmp0(g_getenv("CONTRAIL_SCENARIO"), "list") == 0) {}
+  // `instance`: which client of the process this is. Accounts after the first are "Vlad 2", "Vlad 3"...; from the
+  // third on the client asks for a phone number first, as a new account does.
+  explicit ScenarioTransport(int instance)
+      : _instance(instance), _fullList(g_strcmp0(g_getenv("CONTRAIL_SCENARIO"), "list") == 0) {}
+
+  [[nodiscard]] std::string selfLast() const { return _instance > 1 ? std::to_string(_instance) : std::string(); }
+  [[nodiscard]] std::string selfTitle() const { return _instance > 1 ? "Vlad " + std::to_string(_instance) : "Vlad"; }
 
   ~ScenarioTransport() override {
     if (_source) g_source_remove(_source);
@@ -490,7 +522,9 @@ class ScenarioTransport final : public Transport {
   }
 
   void send(std::uint64_t id, FunctionPtr function) override {
+    if (galleryRequest(id, *function)) return;
     if (mediaRequest(id, *function)) return;
+    if (botRequest(id, *function)) return;
     if (sendingRequest(id, *function)) return;
     if (callRequest(id, *function) || placesRequest(id, *function) || showcaseRequest(id, *function)
         || forumRequest(id, *function) || pinnedRequest(id, *function) || reactionRequest(id, *function)
@@ -500,8 +534,25 @@ class ScenarioTransport final : public Transport {
     switch (function->get_id()) {
       case api::setTdlibParameters::ID:
         answer(id, api::make_object<api::ok>());
+        if (_instance >= 3) {
+          authorization(api::make_object<api::authorizationStateWaitPhoneNumber>());
+          break;
+        }
         authorization(api::make_object<api::authorizationStateReady>());
         fill();
+        break;
+      case api::setAuthenticationPhoneNumber::ID:
+        // The sign-in of an account added: the number is enough here.
+        g_message("Scenario: phone number %s", static_cast<api::setAuthenticationPhoneNumber &>(*function).phone_number_.c_str());
+        answer(id, api::make_object<api::ok>());
+        authorization(api::make_object<api::authorizationStateReady>());
+        fill();
+        break;
+      case api::destroy::ID:
+        // A sign-in given up: the client closes and its data goes, without a logout.
+        answer(id, api::make_object<api::ok>());
+        authorization(api::make_object<api::authorizationStateClosing>());
+        later(100, [this] { authorization(api::make_object<api::authorizationStateClosed>()); });
         break;
       case api::getAuthorizationState::ID:
         answer(id, api::make_object<api::authorizationStateReady>());
@@ -520,7 +571,7 @@ class ScenarioTransport final : public Transport {
           update(api::make_object<api::updateNewChat>(
               api::move_object_as<api::chat>(makeChat(kSelfId))));
         }
-        answer(id, makeChat(user));
+        answerLink(id, makeChat(user));
         break;
       }
       case api::forwardMessages::ID:
@@ -657,16 +708,26 @@ class ScenarioTransport final : public Transport {
         break;
       }
       case api::getLanguagePackStrings::ID:
+        // CONTRAIL_SCENARIO_PACK_SILENT: as TDLib offline with no pack cached, no answer at all (TM-094).
+        if (g_getenv("CONTRAIL_SCENARIO_PACK_SILENT")) break;
         answer(id, api::make_object<api::error>(400, "The scenario has no language pack"));
         break;
       case api::openMessageContent::ID:
         g_message("scenario: content opened %lld", (long long)(static_cast<api::openMessageContent &>(*function).message_id_ >> 20));
         answer(id, api::make_object<api::ok>());
         break;
+      case api::setChatDraftMessage::ID: {
+        auto &request = static_cast<api::setChatDraftMessage &>(*function);
+        if (!request.topic_id_) {
+          update(api::make_object<api::updateChatDraftMessage>(request.chat_id_, std::move(request.draft_message_),
+              std::vector<api::object_ptr<api::chatPosition>>()));
+        }
+        answer(id, api::make_object<api::ok>());
+        break;
+      }
       case api::setOption::ID:
       case api::openChat::ID:
       case api::closeChat::ID:
-      case api::setChatDraftMessage::ID:
       case api::sendChatAction::ID:
       case api::downloadFile::ID:
         answer(id, api::make_object<api::ok>());
@@ -679,6 +740,14 @@ class ScenarioTransport final : public Transport {
 
  private:
   void answer(std::uint64_t id, ObjectPtr object) { _sink(id, std::move(object)); }
+  void answerLink(std::uint64_t id, ObjectPtr object) {
+    if (!LinkDelayMs) {
+      answer(id, std::move(object));
+      return;
+    }
+    auto pending = std::make_shared<ObjectPtr>(std::move(object));
+    later(LinkDelayMs, [this, id, pending] { answer(id, std::move(*pending)); });
+  }
   void update(api::object_ptr<api::Update> update) { _sink(0, std::move(update)); }
   void authorization(api::object_ptr<api::AuthorizationState> state) {
     update(api::make_object<api::updateAuthorizationState>(std::move(state)));
@@ -687,7 +756,7 @@ class ScenarioTransport final : public Transport {
   void fill() {
     if (WithPhotos()) MakePhotoFiles();
     update(api::make_object<api::updateOption>("my_id", api::make_object<api::optionValueInteger>(kSelfId)));
-    update(api::make_object<api::updateUser>(MakeUser(kSelfId, "Vlad", "")));
+    update(api::make_object<api::updateUser>(MakeUser(kSelfId, "Vlad", selfLast())));
     for (auto i = 1; i <= kChatCount; ++i) {
       const auto id = std::int64_t(i);
       update(api::make_object<api::updateUser>(MakeUser(id, "Friend", std::to_string(i))));
@@ -707,6 +776,11 @@ class ScenarioTransport final : public Transport {
       chat->positions_.push_back(api::make_object<api::chatPosition>(
           api::make_object<api::chatListMain>(), std::int64_t(kChatCount - i + 1) << 32, i == 1, nullptr));
       if (_fullList) decorate(*chat, i);
+      if (WithAvatars()) {
+        chat->photo_ = api::make_object<api::chatPhotoInfo>(
+            EmojiFileObject(kAvatarFileBase + i, PhotoFile(i % kScenarioPictures, 320, 240), false), nullptr, nullptr,
+            false, false);
+      }
       _orders[id] = {std::int64_t(kChatCount - i + 1) << 32, false};
       update(api::make_object<api::updateNewChat>(std::move(chat)));
     }
@@ -715,6 +789,7 @@ class ScenarioTransport final : public Transport {
     addShowcase();
     addPlaces();
     addMedia();
+    addBots();
     update(api::make_object<api::updateDefaultReactionType>(api::make_object<api::reactionTypeEmoji>("\xE2\x9D\xA4")));
     if (!_fullList) return;
     addOtherChats();
@@ -778,7 +853,7 @@ class ScenarioTransport final : public Transport {
   void addOtherChats() {
     update(api::make_object<api::updateUser>(MakeUser(2000, "Anna", "Long")));
     _selfAdded = true;
-    addChat(kSelfId, api::make_object<api::chatTypePrivate>(kSelfId), "Vlad", std::int64_t(100) << 32, false,
+    addChat(kSelfId, api::make_object<api::chatTypePrivate>(kSelfId), selfTitle(), std::int64_t(100) << 32, false,
             "Saved note", kSelfId);
     addChat(kGroupId, api::make_object<api::chatTypeBasicGroup>(100), "Team", std::int64_t(99) << 32, false,
             "Lunch at one?", 2000);
@@ -818,7 +893,7 @@ class ScenarioTransport final : public Transport {
     auto chat = api::make_object<api::chat>();
     chat->id_ = id;
     chat->type_ = api::make_object<api::chatTypePrivate>(id);
-    chat->title_ = id == kSelfId ? "Vlad" : "Chat " + std::to_string(id);
+    chat->title_ = id == kSelfId ? selfTitle() : "Chat " + std::to_string(id);
     chat->notification_settings_ = api::make_object<api::chatNotificationSettings>();
     chat->notification_settings_->sound_id_ = 1;
     return chat;
@@ -883,6 +958,7 @@ class ScenarioTransport final : public Transport {
   api::object_ptr<api::message> messageAt(std::int64_t chatId, int index) {
     if (chatId == kShowcaseId) return showcaseMessage(index);
     if (chatId == kMediaId) return mediaMessage(index);
+    if (IsBotChat(chatId)) return botMessage(chatId, index);
     const auto sender = index % 3 == 0 ? kSelfId : chatId;
     auto message = MakeMessage(chatId, index * kIdStep, sender, kNow - (MessagesInChat() - index) * 600, MessageText(index));
     if (chatId == kReactionsChannelId) {
@@ -1029,15 +1105,20 @@ class ScenarioTransport final : public Transport {
     // Section media-send: a file sent (its id in _sentFiles), and the album it went in.
     std::int32_t sentFile = 0;
     std::int64_t album = 0;
+    // Bots: a message from the bot (its id) instead of one sent, and the keyboard it brings (BotKeyboard).
+    std::int64_t fromBot = 0;
+    int keyboard = 0;
   };
+  enum BotKeyboard { kNoKeyboard, kReplyKeyboard, kOneTimeKeyboard, kRemoveKeyboard };
 
   // A message sent or forwarded here: it stays as sent when the chat is opened again.
   void applyEntry(api::message &message) {
     const auto it = _entries.find({message.chat_id_, message.id_ - message.id_ % kIdStep});
     if (it == _entries.end()) return;
     const auto &entry = it->second;
-    message.sender_id_ = api::make_object<api::messageSenderUser>(kSelfId);
-    message.is_outgoing_ = true;
+    message.sender_id_ = api::make_object<api::messageSenderUser>(entry.fromBot ? entry.fromBot : kSelfId);
+    message.is_outgoing_ = !entry.fromBot;
+    message.reply_markup_ = botKeyboard(entry.keyboard);
     message.date_ = kNow;
     message.reply_to_ = nullptr;
     message.media_album_id_ = entry.album;
@@ -1563,6 +1644,10 @@ class ScenarioTransport final : public Transport {
       case api::downloadFile::ID: {
         // The custom emoji pictures are not here until asked for.
         const auto file = static_cast<api::downloadFile &>(function).file_id_;
+        if (WithAvatars() && file > kAvatarFileBase && file <= kAvatarFileBase + kChatCount) {
+          answer(id, EmojiFileObject(file, PhotoFile((file - kAvatarFileBase) % kScenarioPictures, 320, 240), true));
+          return true;
+        }
         if (file != kCustomStillFile && file != kCustomThumbnailFile) return false;
         _customDownloaded = true;
         answer(id, EmojiFileObject(file, file == kCustomStillFile ? CustomStillPath() : CustomThumbnailPath(), true));
@@ -1601,6 +1686,228 @@ class ScenarioTransport final : public Transport {
           _burst = 0;
         }
         return false;
+      default:
+        return false;
+    }
+  }
+
+  // --- bots -----------------------------------------------------------------------
+
+  static api::object_ptr<api::user> MakeBot(std::int64_t id, const std::string &name, const std::string &username) {
+    auto bot = MakeUser(id, name, "Bot");
+    bot->type_ = api::make_object<api::userTypeBot>();
+    bot->usernames_ = api::make_object<api::usernames>();
+    bot->usernames_->active_usernames_.push_back(username);
+    bot->usernames_->editable_username_ = username;
+    return bot;
+  }
+
+  static std::string BotName(std::int64_t id) { return id == kBotId ? "Helper Bot" : "Fresh Bot"; }
+
+  void addBots() {
+    update(api::make_object<api::updateUser>(MakeBot(kBotId, "Helper", "helperbot")));
+    update(api::make_object<api::updateUser>(MakeBot(kFreshBotId, "Fresh", "freshbot")));
+    const auto add = [&](std::int64_t id, std::int64_t order) {
+      auto chat = api::make_object<api::chat>();
+      chat->id_ = id;
+      chat->type_ = api::make_object<api::chatTypePrivate>(id);
+      chat->title_ = BotName(id);
+      chat->notification_settings_ = api::make_object<api::chatNotificationSettings>();
+      if (const auto count = Count(id)) {
+        chat->last_message_ = messageAt(id, count);
+        chat->last_read_inbox_message_id_ = count * kIdStep;
+        chat->reply_markup_message_id_ = count * kIdStep;
+      }
+      chat->positions_.push_back(api::make_object<api::chatPosition>(ListObject(false), order, false, nullptr));
+      _orders[id] = {order, false};
+      update(api::make_object<api::updateNewChat>(std::move(chat)));
+    };
+    add(kBotId, kBotOrder);
+    add(kFreshBotId, kFreshBotOrder);
+  }
+
+  static api::object_ptr<api::ReplyMarkup> botKeyboard(int kind) {
+    const auto row = [](std::initializer_list<const char *> texts) {
+      auto result = std::vector<api::object_ptr<api::keyboardButton>>();
+      for (const auto *text : texts) {
+        result.push_back(api::make_object<api::keyboardButton>(text, 0, nullptr, api::make_object<api::keyboardButtonTypeText>()));
+      }
+      return result;
+    };
+    switch (kind) {
+      case kReplyKeyboard: {
+        auto markup = api::make_object<api::replyMarkupShowKeyboard>();
+        markup->rows_.push_back(row({"Weather", "News"}));
+        markup->rows_.push_back(row({"Help"}));
+        markup->resize_keyboard_ = true;
+        return markup;
+      }
+      case kOneTimeKeyboard: {
+        auto markup = api::make_object<api::replyMarkupShowKeyboard>();
+        markup->rows_.push_back(row({"More", "Done"}));
+        markup->one_time_ = true;
+        return markup;
+      }
+      case kRemoveKeyboard:
+        return api::make_object<api::replyMarkupRemoveKeyboard>(false);
+      default:
+        return nullptr;
+    }
+  }
+
+  // Helper Bot's welcome: every kind of inline button the chat shows.
+  static api::object_ptr<api::ReplyMarkup> inlineKeyboard() {
+    const auto button = [](const char *text, api::object_ptr<api::InlineKeyboardButtonType> type) {
+      return api::make_object<api::inlineKeyboardButton>(text, 0, nullptr, std::move(type));
+    };
+    auto markup = api::make_object<api::replyMarkupInlineKeyboard>();
+    auto &rows = markup->rows_;
+    rows.emplace_back();
+    rows.back().push_back(button("Open", api::make_object<api::inlineKeyboardButtonTypeUrl>("https://example.org/bot")));
+    rows.back().push_back(button("Hello", api::make_object<api::inlineKeyboardButtonTypeCallback>("hello")));
+    rows.emplace_back();
+    rows.back().push_back(button("Copy", api::make_object<api::inlineKeyboardButtonTypeCopyText>("copied text")));
+    rows.back().push_back(button("Login", api::make_object<api::inlineKeyboardButtonTypeLoginUrl>("https://example.org/login", 7, std::string())));
+    rows.emplace_back();
+    rows.back().push_back(button("Alert", api::make_object<api::inlineKeyboardButtonTypeCallback>("alert")));
+    rows.back().push_back(button("Disabled", api::make_object<api::inlineKeyboardButtonTypeDisabled>()));
+    return markup;
+  }
+
+  api::object_ptr<api::message> botMessage(std::int64_t chatId, int index) {
+    const auto count = Count(chatId);
+    if (index > count) {
+      // Sent here, or the bot's answer.
+      auto message = MakeMessage(chatId, index * kIdStep, kSelfId, kNow, "");
+      applyEntry(*message);
+      return message;
+    }
+    const auto date = kNow - (count - index) * 600;
+    switch (index) {
+      case 1: {
+        auto message = MakeMessage(chatId, kIdStep, chatId, date, "Welcome! Tap a button.");
+        message->reply_markup_ = inlineKeyboard();
+        return message;
+      }
+      case 2:
+        return MakeMessage(chatId, 2 * kIdStep, kSelfId, date, "/start");
+      default: {
+        auto message = MakeMessage(chatId, 3 * kIdStep, chatId, date, "Choose:");
+        message->reply_markup_ = botKeyboard(kReplyKeyboard);
+        return message;
+      }
+    }
+  }
+
+  // The bot's message `ms` from now; with a keyboard, TDLib tells the chat about it as updateChatReplyMarkup.
+  void botAnswers(std::int64_t chatId, const std::string &text, int keyboard, guint ms = kBotReplyMs) {
+    later(ms, [this, chatId, text, keyboard] {
+      const auto index = Count(chatId) + ++_sentExtra[chatId];
+      _entries[{chatId, index * kIdStep}] = Entry{.text = text, .fromBot = chatId, .keyboard = keyboard};
+      g_message("Scenario: %s answers \"%s\" keyboard=%d", BotName(chatId).c_str(), text.c_str(), keyboard);
+      update(api::make_object<api::updateNewMessage>(messageAt(chatId, index)));
+      update(api::make_object<api::updateChatLastMessage>(chatId, messageAt(chatId, index),
+                                                          std::vector<api::object_ptr<api::chatPosition>>()));
+      if (keyboard != kNoKeyboard) update(api::make_object<api::updateChatReplyMarkup>(chatId, messageAt(chatId, index)));
+    });
+  }
+
+  // The same three commands for both bots; Fresh Bot is blocked until Restart.
+  api::object_ptr<api::userFullInfo> botFullInfo(std::int64_t user) const {
+    auto full = api::make_object<api::userFullInfo>();
+    if (user == kFreshBotId && !_freshBotUnblocked) full->block_list_ = api::make_object<api::blockListMain>();
+    auto info = api::make_object<api::botInfo>();
+    info->short_description_ = "I help with tests.";
+    info->description_ = user == kBotId ? "I help with tests: commands, keyboards and buttons." : "Start me.";
+    const auto command = [&](const char *name, const char *description) {
+      info->commands_.push_back(api::make_object<api::botCommand>(name, description, false));
+    };
+    command("help", "Show help");
+    command("weather", "Weather today");
+    command("news", "Latest news");
+    full->bot_info_ = std::move(info);
+    return full;
+  }
+
+  bool botRequest(std::uint64_t id, api::Function &function) {
+    switch (function.get_id()) {
+      case api::getUserFullInfo::ID: {
+        const auto user = static_cast<api::getUserFullInfo &>(function).user_id_;
+        if (!IsBotChat(user)) return false;
+        answer(id, botFullInfo(user));
+        return true;
+      }
+      case api::setMessageSenderBlockList::ID: {
+        const auto &request = static_cast<api::setMessageSenderBlockList &>(function);
+        const auto sender = request.sender_id_ && request.sender_id_->get_id() == api::messageSenderUser::ID
+            ? static_cast<const api::messageSenderUser &>(*request.sender_id_).user_id_ : 0;
+        if (sender != kFreshBotId) return false;
+        _freshBotUnblocked = !request.block_list_;
+        g_message("Scenario: Fresh Bot %s", _freshBotUnblocked ? "unblocked" : "blocked");
+        answer(id, api::make_object<api::ok>());
+        // As TDLib tells it: the full info again, without the block.
+        update(api::make_object<api::updateUserFullInfo>(kFreshBotId, botFullInfo(kFreshBotId)));
+        return true;
+      }
+      case api::sendBotStartMessage::ID: {
+        const auto &request = static_cast<api::sendBotStartMessage &>(function);
+        if (!IsBotChat(request.chat_id_)) return false;
+        g_message("Scenario: %s started \"%s\"", BotName(request.chat_id_).c_str(), request.parameter_.c_str());
+        answer(id, outgoing(request.chat_id_, Entry{.text = "/start"}));
+        botAnswers(request.chat_id_, "Hi! I'm " + BotName(request.chat_id_) + ". Pick:", kReplyKeyboard);
+        return true;
+      }
+      case api::sendMessage::ID: {
+        auto &request = static_cast<api::sendMessage &>(function);
+        if (!IsBotChat(request.chat_id_)) return false;
+        auto text = std::string();
+        if (request.input_message_content_ && request.input_message_content_->get_id() == api::inputMessageText::ID) {
+          text = static_cast<api::inputMessageText &>(*request.input_message_content_).text_->text_;
+        }
+        g_message("Scenario: sent to %s: \"%s\"", BotName(request.chat_id_).c_str(), text.c_str());
+        answer(id, outgoing(request.chat_id_, Entry{.text = text}));
+        if (text == "Weather") botAnswers(request.chat_id_, "Sunny, +20", kRemoveKeyboard);
+        else if (text == "/news") botAnswers(request.chat_id_, "Nothing new. More?", kOneTimeKeyboard);
+        else if (text.starts_with("/")) botAnswers(request.chat_id_, "Command " + text + " received", kNoKeyboard);
+        else botAnswers(request.chat_id_, "You said: " + text, kNoKeyboard);
+        return true;
+      }
+      case api::getCallbackQueryAnswer::ID: {
+        const auto &request = static_cast<api::getCallbackQueryAnswer &>(function);
+        if (!IsBotChat(request.chat_id_)) return false;
+        const auto payload = request.payload_ && request.payload_->get_id() == api::callbackQueryPayloadData::ID
+            ? static_cast<const api::callbackQueryPayloadData &>(*request.payload_).data_ : std::string();
+        g_message("Scenario: callback \"%s\" on %lld", payload.c_str(), (long long)(request.message_id_ / kIdStep));
+        auto result = api::make_object<api::callbackQueryAnswer>();
+        if (payload == "hello") {
+          result->text_ = "Hello back!";
+        } else if (payload == "alert") {
+          result->text_ = "An alert from the bot";
+          result->show_alert_ = true;
+        }
+        answer(id, std::move(result));
+        return true;
+      }
+      case api::getLoginUrlInfo::ID: {
+        const auto &request = static_cast<api::getLoginUrlInfo &>(function);
+        if (!IsBotChat(request.chat_id_)) return false;
+        g_message("Scenario: login info for button %lld", (long long)request.button_id_);
+        answer(id, api::make_object<api::loginUrlInfoRequestConfirmation>("https://example.org/login", "example.org",
+                                                                          kBotId, true));
+        return true;
+      }
+      case api::getLoginUrl::ID: {
+        const auto &request = static_cast<api::getLoginUrl &>(function);
+        if (!IsBotChat(request.chat_id_)) return false;
+        if (request.message_id_ != kIdStep) {
+          answer(id, api::make_object<api::error>(400, "Message not found"));
+          return true;
+        }
+        g_message("Scenario: login url for button %lld allow=%d", (long long)request.button_id_,
+                  int(request.allow_write_access_));
+        answer(id, api::make_object<api::httpUrl>("https://example.org/login?token=1"));
+        return true;
+      }
       default:
         return false;
     }
@@ -2117,6 +2424,12 @@ class ScenarioTransport final : public Transport {
     message->sender_id_ = api::make_object<api::messageSenderChat>(kShowcaseId);
     message->is_outgoing_ = false;
     message->is_channel_post_ = true;
+    if (g_getenv("CONTRAIL_SCENARIO_GALLERY") && (index == 17 || index == 19)) {
+      auto photo = api::move_object_as<api::messagePhoto>(PhotoContent(index));
+      photo->has_spoiler_ = index == 19;
+      message->content_ = std::move(photo);
+      return message;
+    }
     const auto user = [&](std::int64_t id) {
       message->sender_id_ = api::make_object<api::messageSenderUser>(id);
       message->is_channel_post_ = false;
@@ -2262,6 +2575,31 @@ class ScenarioTransport final : public Transport {
     return message;
   }
 
+  bool galleryRequest(std::uint64_t id, api::Function &function) {
+    if (function.get_id() != api::searchChatMessages::ID) return false;
+    const auto &request = static_cast<const api::searchChatMessages &>(function);
+    if (!request.filter_ || request.filter_->get_id() != api::searchMessagesFilterPhotoAndVideo::ID) return false;
+    auto matches = std::vector<api::object_ptr<api::message>>();
+    const auto known = Count(request.chat_id_) + _sentExtra[request.chat_id_];
+    for (auto index = known; index > 0; --index) {
+      auto message = messageAt(request.chat_id_, index);
+      if (!message || !message->content_) continue;
+      const auto content = message->content_->get_id();
+      if (content == api::messagePhoto::ID || content == api::messageVideo::ID) matches.push_back(std::move(message));
+    }
+    const auto from = std::ranges::find_if(matches, [&](const auto &message) {
+      return !request.from_message_id_ || message->id_ <= request.from_message_id_;
+    });
+    const auto first = std::max(int(from - matches.begin()) + request.offset_, 0);
+    const auto last = std::min(first + request.limit_, int(matches.size()));
+    auto result = api::make_object<api::foundChatMessages>();
+    result->total_count_ = int(matches.size());
+    if (last < int(matches.size())) result->next_from_message_id_ = matches[last]->id_;
+    for (auto index = first; index < last; ++index) result->messages_.push_back(std::move(matches[index]));
+    answer(id, std::move(result));
+    return true;
+  }
+
   api::object_ptr<api::sponsoredMessages> sponsoredMessages(std::int64_t chat) {
     auto result = api::make_object<api::sponsoredMessages>();
     if (chat != kShowcaseId) return result;
@@ -2365,7 +2703,7 @@ class ScenarioTransport final : public Transport {
         return true;
       }
       case api::getInternalLinkType::ID:
-        answer(id, internalLink(static_cast<api::getInternalLinkType &>(function).link_));
+        answerLink(id, internalLink(static_cast<api::getInternalLinkType &>(function).link_));
         return true;
       case api::checkChatInviteLink::ID: {
         // t.me/+places: a chat joined already; t.me/+hikers: one to join; anything else has expired.
@@ -2381,10 +2719,10 @@ class ScenarioTransport final : public Transport {
           info->description_ = "Weekend walks";
           info->member_count_ = 7;
         } else {
-          answer(id, api::make_object<api::error>(400, "INVITE_HASH_EXPIRED"));
+          answerLink(id, api::make_object<api::error>(400, "INVITE_HASH_EXPIRED"));
           return true;
         }
-        answer(id, std::move(info));
+        answerLink(id, std::move(info));
         return true;
       }
       case api::joinChatByInviteLink::ID: {
@@ -2861,6 +3199,11 @@ class ScenarioTransport final : public Transport {
     full->slow_mode_delay_ = 30;
     const auto left = (_placesSlowModeUntil - g_get_monotonic_time()) / 1e6;
     full->slow_mode_delay_expires_in_ = left > 0 ? left : 0;
+    // Helper Bot is in the group: its commands go into the group's menu as "/help@helperbot".
+    auto commands = api::make_object<api::botCommands>();
+    commands->bot_user_id_ = kBotId;
+    commands->commands_.push_back(api::make_object<api::botCommand>("help", "Show help", false));
+    full->bot_commands_.push_back(std::move(commands));
     return full;
   }
   void placesSlowMode(int seconds) {
@@ -3127,7 +3470,7 @@ class ScenarioTransport final : public Transport {
           return chat;
         };
         update(api::make_object<api::updateNewChat>(make()));
-        answer(id, make());
+        answerLink(id, make());
         return true;
       }
       case api::getMessage::ID: {
@@ -3161,8 +3504,8 @@ class ScenarioTransport final : public Transport {
         }
         return false;
       case api::getMe::ID: {
-        auto me = MakeUser(kSelfId, "Vlad", "");
-        me->phone_number_ = "15550001000";
+        auto me = MakeUser(kSelfId, "Vlad", selfLast());
+        me->phone_number_ = "1555000" + std::to_string(1000 + _instance - 1);
         answer(id, std::move(me));
         return true;
       }
@@ -3435,7 +3778,9 @@ class ScenarioTransport final : public Transport {
   bool _callVideo = false;
   bool _callActive = false;
 
+  const int _instance;
   const bool _fullList;
+  bool _freshBotUnblocked = false;
   Sink _sink;
   guint _source = 0;
   guint _ticker = 0;
@@ -3495,7 +3840,12 @@ class ScenarioTransport final : public Transport {
 }  // namespace
 
 std::unique_ptr<Transport> MakeScenarioTransport() {
-  return std::make_unique<ScenarioTransport>();
+  static auto instances = 0;
+  return std::make_unique<ScenarioTransport>(++instances);
+}
+
+void SetScenarioLinkDelay(unsigned milliseconds) {
+  LinkDelayMs = milliseconds;
 }
 
 }  // namespace Contrail::Td

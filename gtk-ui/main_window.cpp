@@ -1,11 +1,13 @@
 #include "main_window.hpp"
 
+#include "accounts.hpp"
 #include "scroll_helpers.hpp"
 #include "calls.hpp"
 
 #include "chat_list.hpp"
 #include "chat_view.hpp"
 #include "contrail_app.h"
+#include "debug_perf.hpp"
 #include "dialogs.hpp"
 #include "live_location.hpp"
 #include "local_state.hpp"
@@ -50,6 +52,34 @@ GtkWidget *MakeLoadingPage() {
   return page;
 }
 
+// Going back from a chat changed things above its history, and GTK styled all of it again in the first frame of the
+// slide (FLX1s+, 2026-12-03, gdb on gtk_css_static_style_new_compute and gtk_css_node_set_state):
+// - libadwaita keeps the input shield of a navigation view above its pages and moves it to the end on every switch,
+//   taking the chat page off the end (some 590 styles);
+// - a tap on the list leaves the focus there, libadwaita moves it into the chat page on the way in and back out on the
+//   way back, and the page and everything above it lose :focus-within (the history and the list again, 40 ms).
+// Once shown, while the history is still mostly empty rows, the page goes under the shield itself and lets a focus
+// that came with a tap go; going back then moves nothing. The focus stays when it is shown (keyboard). The shield is
+// the one sibling that isn't a page, named "widget"; the view draws its pages in its own order, not the children's.
+void PrepareShownPage(AdwNavigationPage *page) {
+  g_idle_add_once(+[](gpointer data) {
+    auto *page = static_cast<GtkWidget *>(data);
+    auto *view = gtk_widget_get_parent(page);
+    auto *shield = gtk_widget_get_prev_sibling(page);
+    if (view && ADW_IS_NAVIGATION_VIEW(view) && !gtk_widget_get_next_sibling(page) && gtk_widget_get_child_visible(page)
+        && shield && !ADW_IS_NAVIGATION_PAGE(shield) && std::string_view(gtk_widget_get_css_name(shield)) == "widget") {
+      gtk_widget_insert_before(page, view, shield);
+    }
+    auto *root = gtk_widget_get_root(page);
+    auto *focus = root ? gtk_root_get_focus(root) : nullptr;
+    if (GTK_IS_WINDOW(root) && !gtk_window_get_focus_visible(GTK_WINDOW(root)) && focus
+        && gtk_widget_is_ancestor(focus, page) && !GTK_IS_EDITABLE(focus) && !GTK_IS_TEXT_VIEW(focus)) {
+      gtk_root_set_focus(root, nullptr);
+    }
+    g_object_unref(page);
+  }, g_object_ref(page));
+}
+
 void AlertInWindow(GtkWidget *window, const std::string &heading, const std::string &body) {
   auto *dialog = adw_alert_dialog_new(heading.c_str(), body.c_str());
   adw_alert_dialog_add_response(ADW_ALERT_DIALOG(dialog), "ok", Tr("lng_box_ok").c_str());
@@ -57,6 +87,45 @@ void AlertInWindow(GtkWidget *window, const std::string &heading, const std::str
 }
 
 }  // namespace
+
+bool AccountAction::current() const {
+  const auto window = GetApp().window;
+  if (!_context || window != _window || !window) return false;
+  if (_account.expired() || _attachment.expired() || window->accountContext() != _context) {
+    // Short enough for a phone: a toast's title stays on one line and is cut off past ~290 lp.
+    window->showToast(Translated("Canceled: the account changed", "Отменено: аккаунт сменился",
+                                "Скасовано: обліковий запис змінено"));
+    return false;
+  }
+  return !_link || !_link->expired();
+}
+
+void AccountAction::send(Td::FunctionPtr function, Td::Client::Handler handler) const {
+  if (!current()) return;
+  if (!handler) {
+    _context->client().send(std::move(function));
+    return;
+  }
+  _context->client().send(std::move(function), [action = *this, handler = std::move(handler)](Td::ObjectPtr object) {
+    if (action.current()) handler(std::move(object));
+  });
+}
+
+AccountAction MainWindow::accountAction() const {
+  auto action = AccountAction();
+  action._window = this;
+  action._context = _authorized ? accountContext() : nullptr;
+  if (action._context) action._account = action._context->asyncLifetime.token();
+  action._attachment = _accountActionLifetime.token();
+  return action;
+}
+
+AccountAction MainWindow::startLinkAction() {
+  _linkLifetime.reset();
+  auto action = accountAction();
+  action._link = _linkLifetime.token();
+  return action;
+}
 
 MainWindow::MainWindow(GtkApplication *application)
     : _application(application),
@@ -67,6 +136,7 @@ MainWindow::MainWindow(GtkApplication *application)
 
 void MainWindow::buildWindow() {
   _window = adw_application_window_new(_application);
+  AttachDebugFrameProbe(_window);
   // GTK destroys it itself when it is closed to quit.
   g_object_add_weak_pointer(G_OBJECT(_window), reinterpret_cast<gpointer *>(&_window));
   // Every press, motion and release passes here before the widgets under the finger: see TrackTap.
@@ -89,18 +159,22 @@ void MainWindow::buildWindow() {
   _callBar = adw_banner_new("");
   g_object_add_weak_pointer(G_OBJECT(_callBar), reinterpret_cast<gpointer *>(&_callBar));
   adw_banner_set_use_markup(ADW_BANNER(_callBar), FALSE);
-  Connect<void(AdwBanner *)>(_callBar, "button-clicked", [this](AdwBanner *) { if (_call) _call->present(); });
+  Connect<void(AdwBanner *)>(_callBar, "button-clicked", [this](AdwBanner *) {
+    if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->present();
+  });
   gtk_box_append(GTK_BOX(pages), _callBar);
   gtk_widget_set_vexpand(GTK_WIDGET(_stack), TRUE);
   gtk_box_append(GTK_BOX(pages), GTK_WIDGET(_stack));
-  adw_toast_overlay_set_child(_toasts, pages);
+  _surface = GTK_STACK(gtk_stack_new());
+  gtk_stack_add_named(_surface, pages, "main");
+  adw_toast_overlay_set_child(_toasts, GTK_WIDGET(_surface));
   adw_application_window_set_content(ADW_APPLICATION_WINDOW(_window), GTK_WIDGET(_toasts));
   gtk_stack_add_named(_stack, MakeLoadingPage(), "loading");
   buildChats();
 
   // Section calls: closing the chat window must leave an ongoing call alive.
   Connect<gboolean(GtkWindow *)>(_window, "close-request", [this](GtkWindow *) -> gboolean {
-    if (!_call || !_call->active() || Settings().background) return FALSE;
+    if (!_accounts || !_accounts->activeCall() || Settings().background) return FALSE;
     gtk_widget_set_visible(_window, FALSE);
     return TRUE;
   });
@@ -122,7 +196,7 @@ void MainWindow::buildWindow() {
     g_idle_add_once(+[](gpointer data) { static_cast<MainWindow *>(data)->closeToBackground(); }, this);
     return TRUE;
   });
-  if (_call) _call->setParentWindow(GTK_WINDOW(_window));
+  if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->setParentWindow(GTK_WINDOW(_window));
   setCallStatus(_callStatus);
   _memoryGuard->setForeground(true);
 }
@@ -160,17 +234,23 @@ void MainWindow::buildChats() {
   g_value_unset(&collapsed);
   adw_application_window_add_breakpoint(ADW_APPLICATION_WINDOW(_window), breakpoint);
 
-  // Back from a chat on a phone: forget it, so its messages stop being marked as read.
+  // Keep the chat's surfaces until the navigation animation finishes.
   Connect<void(GObject *, GParamSpec *)>(_split, "notify::show-content", [this](GObject *, GParamSpec *) {
-    if (!adw_navigation_split_view_get_collapsed(_split) || adw_navigation_split_view_get_show_content(_split)) return;
-    g_idle_add_once(+[](gpointer data) {
-      auto *self = static_cast<MainWindow *>(data);
-      if (self->_split && adw_navigation_split_view_get_collapsed(self->_split)
-          && !adw_navigation_split_view_get_show_content(self->_split)) {
-        self->closeChat();
-      }
-    }, this);
+    if (!_chat || !adw_navigation_split_view_get_collapsed(_split)) return;
+    const auto leaving = !adw_navigation_split_view_get_show_content(_split);
+    // Under the fullscreen viewer the page goes without an animation, and its "hidden" never comes.
+    const auto animated = gtk_widget_get_mapped(GTK_WIDGET(_contentPage));
+    _chat->setLeavingHistory(leaving);
+    if (leaving && !animated) closeChatSoon();
   });
+  Connect<void(AdwNavigationPage *)>(_contentPage, "hidden", [this](AdwNavigationPage *) {
+    if (!adw_navigation_split_view_get_collapsed(_split) || adw_navigation_split_view_get_show_content(_split)) return;
+    // The list page goes last right after this, and the chat page, now first, would be styled again in full in the
+    // next frame (some 500 styles on the FLX1s+). A hidden widget isn't styled; closeChatSoon() shows it if it stays.
+    if (_chat) gtk_widget_set_visible(_chat->widget(), FALSE);
+    closeChatSoon();
+  });
+  Connect<void(AdwNavigationPage *)>(_contentPage, "shown", [](AdwNavigationPage *page) { PrepareShownPage(page); });
 }
 
 MainWindow::~MainWindow() {
@@ -185,28 +265,26 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::clearChats() {
-  _call = nullptr;
-  setCallStatus({});
   clearViews();
-  _forwardDrafts.clear();
-  _notifier = nullptr;
-  _network = nullptr;
-  _unreadLifetime.reset();
-  _unreadUnmuted = 0;
-  updateTray();
   _authorized = false;
-  _saved = std::nullopt;
+  _notificationChat = std::nullopt;
   _player = nullptr;
-  _recorder = nullptr;
   _store = nullptr;
 }
 
 // What shows the account goes; the store and what waits to be forwarded stay.
 void MainWindow::clearViews() {
+  // The retired views still refer to the current store. Finish their destruction before changing accounts.
+  if (_teardownSource) g_source_remove(std::exchange(_teardownSource, 0));
+  _retiredChats.clear();
   dropForwardPicker();
   // Quitting, GTK may have destroyed the window and its pages already.
-  if (_chat && _window) adw_navigation_page_set_child(_contentPage, _placeholder);
-  _chat = nullptr;
+  auto current = std::move(_chat);
+  if (current && _window) adw_navigation_page_set_child(_contentPage, _placeholder);
+  current.reset();
+  // On a phone the next account starts at its chat list, not at the empty "select a chat" page (UX-088): its own
+  // chat, if it had one open, comes back after this.
+  if (_split && adw_navigation_split_view_get_collapsed(_split)) adw_navigation_split_view_set_show_content(_split, FALSE);
   // The stack emptied at once, without the animation of going back: a page in the stack (the chat list at its
   // bottom too) is only removed once it has been popped.
   if (_sidebarNav && _chatList) {
@@ -221,8 +299,24 @@ void MainWindow::clearViews() {
 }
 
 VoiceRecorder *MainWindow::recorder() {
-  if (!_recorder && _store) _recorder = std::make_unique<VoiceRecorder>(*_store);
-  return _recorder.get();
+  const auto context = accountContext();
+  if (!context) return nullptr;
+  if (!context->recorder) context->recorder = std::make_unique<VoiceRecorder>(context->store);
+  return context->recorder.get();
+}
+
+AccountContext *MainWindow::accountContext() const {
+  return _account ? &_account->context() : nullptr;
+}
+
+std::string MainWindow::activeAccountName() const {
+  return _account && _accounts && _accounts->multipleReady() ? _account->name() : std::string();
+}
+
+void MainWindow::refreshAccountIdentity() {
+  if (_chatList) _chatList->connectionChanged();
+  if (_archive) _archive->connectionChanged();
+  if (_chat) _chat->refreshAccountIdentity();
 }
 
 AudioPlayer *MainWindow::player() {
@@ -240,15 +334,20 @@ void MainWindow::present() {
     // Otherwise the window waits for the next state: a session that ended in the background starts again.
     if (_authorized) {
       showChats();
-      restoreChat();
     }
   }
   gtk_window_present(GTK_WINDOW(_window));
 }
 
-void MainWindow::showToast(const std::string &text) {
+void MainWindow::showToast(const std::string &text, const std::string &button, std::function<void()> clicked) {
   if (g_getenv("CONTRAIL_DEBUG")) g_message("toast: %s", text.c_str());
-  if (_toasts) adw_toast_overlay_add_toast(_toasts, adw_toast_new(text.c_str()));
+  if (!_toasts) return;
+  auto *toast = adw_toast_new(text.c_str());
+  if (clicked) {
+    adw_toast_set_button_label(toast, button.c_str());
+    Connect<void(AdwToast *)>(toast, "button-clicked", [clicked = std::move(clicked)](AdwToast *) { clicked(); });
+  }
+  adw_toast_overlay_add_toast(_toasts, toast);
 }
 
 void MainWindow::searchChats(const std::string &query) {
@@ -260,42 +359,114 @@ void MainWindow::searchChats(const std::string &query) {
 }
 
 void MainWindow::detach() {
-  Live().setStore(nullptr);
+  if (_chatList) saveAccountPlace();
+  _accountActionLifetime.reset();
+  _confirmingAccountSwitch = false;
+  if (_account) _pendingLink.clear();
+  if (_stringsTimeout) g_source_remove(std::exchange(_stringsTimeout, 0));
+  if (_window) {
+    auto *dialogs = adw_application_window_get_dialogs(ADW_APPLICATION_WINDOW(_window));
+    for (auto index = g_list_model_get_n_items(dialogs); index > 0; --index) {
+      if (auto *dialog = static_cast<AdwDialog *>(g_list_model_get_item(dialogs, index - 1))) {
+        adw_dialog_force_close(dialog);
+        g_object_unref(dialog);
+      }
+    }
+    g_object_unref(dialogs);
+  }
+  if (_login && _stack) gtk_stack_remove(_stack, _login->widget());
+  _login = nullptr;
   clearChats();
+  ReleaseAvatars();
   _sessionLifetime.reset();
   _session = nullptr;
+  _store = nullptr;
+  _account = nullptr;
 }
 
-void MainWindow::attach(Td::Session &session, const std::string &language) {
-  clearChats();
-  _session = &session;
-  _sessionLifetime.reset();
-  // From the first update on: TDLib sends what it knows about chats only once.
-  Live().setStore(nullptr);
-  _store = std::make_unique<Td::Store>(session.client(), [this](const api::message &message) {
-    return Td::MessagePreview(message, *_store);
-  });
-  _call = std::make_unique<CallView>(*this, *_store);
+void MainWindow::attach(Account &account, const std::string &language) {
+  detach();
+  _account = &account;
+  _session = &account.session();
+  _store = &account.store();
   // The card of a person calls too, as in 0.3.1.
   SetProfileCallHandler([this](Td::UserId user, bool video) { startCall(user, video); });
-  // Live locations go on in the background, with or without a window on the screen.
-  Live().setStore(_store.get());
-  _network = std::make_unique<NetworkWatch>(session.client());
-  // The tray icon's badge: chats with unread messages that aren't muted, as Telegram Desktop counts them.
-  session.client().subscribe([this](api::Update &update) {
-    if (update.get_id() != api::updateUnreadChatCount::ID) return;
-    auto &data = static_cast<api::updateUnreadChatCount &>(update);
-    if (!data.chat_list_ || data.chat_list_->get_id() != api::chatListMain::ID) return;
-    _unreadUnmuted = data.unread_unmuted_count_;
-    updateTray();
-  }, _unreadLifetime);
   _language = language;
   _stringsAsked = false;
   _stringsReady = false;
   _loginShown = false;
   _login = nullptr;
-  gtk_stack_set_visible_child_name(_stack, "loading");
-  session.setAuthorizationHandler([this](api::AuthorizationState &state) { authorization(state); });
+  if (_stack) gtk_stack_set_visible_child_name(_stack, "loading");
+  // An account that has been running: its state won't come by itself.
+  if (account.state()) {
+    _session->client().send(api::make_object<api::getAuthorizationState>(),
+                            [this](Td::ObjectPtr object) {
+                              if (object && object->get_id() != api::error::ID) {
+                                authorization(static_cast<api::AuthorizationState &>(*object));
+                              }
+                            },
+                            _sessionLifetime);
+  }
+}
+
+void MainWindow::showAccount(int slot) {
+  if (_accounts) _accounts->switchTo(slot);
+}
+
+void MainWindow::openAccountChat(int slot, Td::ChatId chat, std::int32_t topic, std::int64_t message) {
+  if (!_accounts) return;
+  _accounts->switchTo(slot, [this, chat, topic, message] {
+    if (!_chatList || !_authorized) {
+      _notificationChat = SavedChat{chat, topic, message};
+    } else if (topic) {
+      openTopic(chat, topic, message);
+    } else {
+      openChat(chat, message);
+    }
+  });
+}
+
+bool MainWindow::confirmAccountSwitch(std::function<void()> confirmed) {
+  if (_confirmingAccountSwitch) return true;
+  const auto context = accountContext();
+  if (!context || !context->recorder || !context->recorder->active()) return false;
+  present();
+  if (!_window) return true;
+  const auto title = Translated("Discard voice message?", "Удалить голосовое сообщение?", "Видалити голосове повідомлення?");
+  const auto body = Translated("Switching accounts will discard this recording.",
+                               "При смене аккаунта запись будет удалена.",
+                               "Зміна облікового запису видалить цей запис.");
+  auto *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(title.c_str(), body.c_str()));
+  adw_alert_dialog_add_responses(dialog, "cancel", Tr("lng_cancel").c_str(),
+                               "discard", Tr("lng_delete").c_str(), nullptr);
+  adw_alert_dialog_set_response_appearance(dialog, "discard", ADW_RESPONSE_DESTRUCTIVE);
+  adw_alert_dialog_set_default_response(dialog, "cancel");
+  adw_alert_dialog_set_close_response(dialog, "cancel");
+  const auto attachment = _accountActionLifetime.token();
+  _confirmingAccountSwitch = true;
+  Connect<void(AdwDialog *)>(dialog, "closed", [this, attachment](AdwDialog *) {
+    if (!attachment.expired()) _confirmingAccountSwitch = false;
+  });
+  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response",
+      [attachment, confirmed = std::move(confirmed)](AdwAlertDialog *, const char *response) {
+    if (!attachment.expired() && g_strcmp0(response, "discard") == 0) confirmed();
+  });
+  adw_dialog_present(ADW_DIALOG(dialog), _window);
+  return true;
+}
+
+void MainWindow::discardAccountRecording() {
+  if (const auto context = accountContext(); context && context->recorder && context->recorder->active()) {
+    context->recorder->finish(false);
+  }
+}
+
+Notifier *MainWindow::notifier() const {
+  return _account ? _account->notifier() : nullptr;
+}
+
+NetworkWatch *MainWindow::networkWatch() const {
+  return _account ? _account->networkWatch() : nullptr;
 }
 
 void MainWindow::stringsReady() {
@@ -329,12 +500,12 @@ void MainWindow::authorization(api::AuthorizationState &state) {
     }
   }
   if (!_stringsReady) return;
+  if (_authorized && state.get_id() != api::authorizationStateReady::ID) _accountActionLifetime.reset();
   _authorized = state.get_id() == api::authorizationStateReady::ID;
-  if (_authorized && !_notifier) _notifier = std::make_unique<Notifier>(*_store, *this);
-  if (!_authorized) _notifier = nullptr;
   // Started again in the background: the chat the window comes back to is known before the chats are loaded.
-  if (_authorized && !_window && _saved && _saved->chat && !_store->chat(_saved->chat)) {
-    _session->client().send(api::make_object<api::getChat>(_saved->chat));
+  if (_authorized && !_window) {
+    const auto &saved = accountContext()->saved;
+    if (saved && !_store->chat(saved->chat)) _session->client().send(api::make_object<api::getChat>(saved->chat));
   }
   if (!_window) {
     // Without the window only signing in again needs it back: Telegram ended the session in the background.
@@ -371,6 +542,8 @@ void MainWindow::authorization(api::AuthorizationState &state) {
 void MainWindow::showLogin(api::AuthorizationState &state) {
   if (!_login) {
     _login = std::make_unique<LoginView>(*_session);
+    // Another account added: the sign-in can be given up for the one before.
+    if (_accounts && _accounts->canCancelLogin()) _login->setCancel([this] { _accounts->cancelLogin(); });
     if (auto *old = gtk_stack_get_child_by_name(_stack, "login")) gtk_stack_remove(_stack, old);
     gtk_stack_add_named(_stack, _login->widget(), "login");
   }
@@ -380,7 +553,8 @@ void MainWindow::showLogin(api::AuthorizationState &state) {
 }
 
 void MainWindow::showChats() {
-  if (!_chatList) {
+  const auto first = !_chatList;
+  if (first) {
     _chatList = std::make_unique<ChatList>(*_store, Td::ListKind::Main, *this);
     adw_navigation_view_add(_sidebarNav, _chatList->page());
     _store->loadMore(Td::ListKind::Main);
@@ -398,6 +572,12 @@ void MainWindow::showChats() {
     warnAboutConfirmation();
   }
   if (!_pendingLink.empty()) openLinkWhenReady(std::exchange(_pendingLink, std::string()));
+  if (auto link = std::exchange(accountContext()->pendingLink, {}); !link.empty()) OpenTelegramLink(link);
+  if (const auto chat = std::exchange(_notificationChat, std::nullopt)) {
+    openAccountChat(_accounts->activeSlot(), chat->chat, chat->topic, chat->message);
+  } else if (first) {
+    restoreChat();
+  }
 }
 
 void MainWindow::setCurrent(Td::ChatId chat, std::int32_t topic) {
@@ -413,6 +593,14 @@ Td::ChatId MainWindow::currentChat() const {
 
 std::int32_t MainWindow::currentTopic() const {
   return _chat ? _chat->topic() : 0;
+}
+
+void MainWindow::openChat(const AccountContext &context, Td::ChatId chat, std::int64_t showAt) {
+  if (&context == accountContext()) openChat(chat, showAt);
+}
+
+void MainWindow::openTopic(const AccountContext &context, Td::ChatId chat, std::int32_t topic, std::int64_t showAt) {
+  if (&context == accountContext()) openTopic(chat, topic, showAt);
 }
 
 void MainWindow::openChat(Td::ChatId chat, std::int64_t showAt) {
@@ -441,10 +629,7 @@ void MainWindow::openChat(Td::ChatId chat, std::int64_t showAt) {
     _chat = std::make_unique<ChatView>(*_store, chat, *this, showAt);
     adw_navigation_page_set_child(_contentPage, _chat->widget());
     adw_navigation_page_set_title(_contentPage, known->title.c_str());
-    if (old) {
-      old = nullptr;
-      TrimMemorySoon();
-    }
+    retireChat(std::move(old));
   }
   setCurrent(chat, 0);
   adw_navigation_split_view_set_show_content(_split, TRUE);
@@ -462,10 +647,7 @@ void MainWindow::openTopic(Td::ChatId chat, std::int32_t topic, std::int64_t sho
     adw_navigation_page_set_child(_contentPage, _chat->widget());
     const auto known = _store->topic(chat, topic);
     adw_navigation_page_set_title(_contentPage, known ? known->row.title.c_str() : _store->chat(chat)->title.c_str());
-    if (old) {
-      old = nullptr;
-      TrimMemorySoon();
-    }
+    retireChat(std::move(old));
   }
   setCurrent(chat, topic);
   adw_navigation_split_view_set_show_content(_split, TRUE);
@@ -519,13 +701,43 @@ void MainWindow::closeForum(Td::ChatId chat) {
   _topics = nullptr;
 }
 
+// Back on a phone: the chat goes once the window settles. A topic opened from elsewhere passes through the forum's
+// topics (show-content off, then on again), and the page's "hidden" can come in between: checked again when idle,
+// the new chat stays.
+void MainWindow::closeChatSoon() {
+  g_idle_add_once(+[](gpointer data) {
+    auto *self = static_cast<MainWindow *>(data);
+    if (self->_split && adw_navigation_split_view_get_collapsed(self->_split)
+        && !adw_navigation_split_view_get_show_content(self->_split)) {
+      self->closeChat();
+    } else if (self->_chat) {
+      gtk_widget_set_visible(self->_chat->widget(), TRUE);
+    }
+  }, this);
+}
+
 void MainWindow::closeChat() {
   if (!_chat) return;
+  auto old = std::move(_chat);
   adw_navigation_page_set_child(_contentPage, _placeholder);
   adw_navigation_page_set_title(_contentPage, "Contrail");
-  _chat = nullptr;
   setCurrent(0, 0);
-  TrimMemorySoon();
+  retireChat(std::move(old));
+}
+
+void MainWindow::retireChat(std::unique_ptr<ChatView> chat) {
+  if (!chat) return;
+  chat->stopHistory();
+  _retiredChats.push_back(std::move(chat));
+  if (_teardownSource) return;
+  _teardownSource = g_idle_add_full(G_PRIORITY_LOW, +[](gpointer data) -> gboolean {
+    auto *self = static_cast<MainWindow *>(data);
+    if (self->_retiredChats.front()->releaseHistorySlice()) self->_retiredChats.pop_front();
+    if (!self->_retiredChats.empty()) return G_SOURCE_CONTINUE;
+    self->_teardownSource = 0;
+    TrimMemorySoon();
+    return G_SOURCE_REMOVE;
+  }, this, nullptr);
 }
 
 void MainWindow::openArchive() {
@@ -586,21 +798,41 @@ void MainWindow::dropForwardPicker() {
 }
 
 const ForwardDraft *MainWindow::forwardDraft(Td::ChatId chat, std::int32_t topic) const {
-  const auto it = _forwardDrafts.find({chat, topic});
-  return it == _forwardDrafts.end() ? nullptr : &it->second;
+  const auto context = accountContext();
+  if (!context) return nullptr;
+  const auto it = context->forwardDrafts.find({chat, topic});
+  return it == context->forwardDrafts.end() ? nullptr : &it->second;
 }
 
 void MainWindow::setForwardDraft(Td::ChatId chat, std::int32_t topic, ForwardDraft draft) {
+  const auto context = accountContext();
+  if (!context) return;
   if (draft.ids.empty()) {
-    _forwardDrafts.erase({chat, topic});
+    context->forwardDrafts.erase({chat, topic});
   } else {
-    _forwardDrafts[{chat, topic}] = std::move(draft);
+    context->forwardDrafts[{chat, topic}] = std::move(draft);
   }
   if (_chat && _chat->chat() == chat && _chat->topic() == topic) _chat->forwardChanged();
 }
 
 void MainWindow::debugOpenChat(int index) {
   if (_chatList) _chatList->openRow(index);
+}
+
+void MainWindow::showMediaPage(GtkWidget *page) {
+  if (!_window) return;
+  gtk_stack_add_child(_surface, page);
+  gtk_stack_set_visible_child(_surface, page);
+  _wasFullscreen = gtk_window_is_fullscreen(GTK_WINDOW(_window));
+  if (!_wasFullscreen) gtk_window_fullscreen(GTK_WINDOW(_window));
+  gtk_widget_grab_focus(page);
+}
+
+void MainWindow::hideMediaPage(GtkWidget *page) {
+  if (!_window || gtk_widget_get_parent(page) != GTK_WIDGET(_surface)) return;
+  gtk_stack_set_visible_child_name(_surface, "main");
+  if (!_wasFullscreen) gtk_window_unfullscreen(GTK_WINDOW(_window));
+  gtk_stack_remove(_surface, page);
 }
 
 void MainWindow::debugOpenTopic(int index) {
@@ -713,7 +945,7 @@ void MainWindow::backgroundChanged() {
 }
 
 void MainWindow::updateTray() {
-  if (_tray) _tray->setUnread(_unreadUnmuted);
+  if (_tray) _tray->setUnread(_accounts ? _accounts->unreadTotal() : 0);
 }
 
 void MainWindow::closeToBackground() {
@@ -726,14 +958,11 @@ void MainWindow::closeToBackground() {
 }
 
 void MainWindow::releaseWindow() {
-  _saved = SavedChat{currentChat(), currentTopic()};
-  if (_chat) {
-    const auto place = _chat->place();
-    _saved->message = place.message;
-    _saved->y = place.y;
-  }
+  activeTouches.clear();
+  _confirmingAccountSwitch = false;
+  saveAccountPlace();
   clearViews();
-  if (_call) _call->setParentWindow(nullptr);
+  if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->setParentWindow(nullptr);
   if (_callBar) g_object_remove_weak_pointer(G_OBJECT(_callBar), reinterpret_cast<gpointer *>(&_callBar));
   _callBar = nullptr;
   if (_sidebarNav) g_object_remove_weak_pointer(G_OBJECT(_sidebarNav), reinterpret_cast<gpointer *>(&_sidebarNav));
@@ -744,6 +973,7 @@ void MainWindow::releaseWindow() {
   _toasts = nullptr;
   _callBar = nullptr;
   _stack = nullptr;
+  _surface = nullptr;
   _split = nullptr;
   _contentPage = nullptr;
   g_object_unref(std::exchange(_placeholder, nullptr));
@@ -777,26 +1007,26 @@ const char *MainWindow::restartBlocker() const {
   if (!Settings().background) return "foreground";
   if (!SurfacesUsed()) return "no-gpu";
   if (!_authorized || !_store) return "signing-in";
-  if (_call && _call->active()) return "call";
-  if (_recorder && _recorder->active()) return "recording";
+  if (_accounts && _accounts->activeCall()) return "call";
+  if (const auto context = accountContext(); context && context->recorder && context->recorder->active()) return "recording";
   if (_player) {
     const auto status = _player->state().status;
     if (status == AudioPlayer::Status::Playing || status == AudioPlayer::Status::Loading) return "playing";
   }
-  if (_store->transferring()) return "files";
-  if (_notifier && _notifier->busy()) return "notifying";
-  return nullptr;
+  // Every account's files and notifications, not only the shown one's.
+  return _accounts ? _accounts->restartBlocker() : nullptr;
 }
 
 void MainWindow::restartIfIdle() {
   const auto blocker = restartBlocker();
   if (!blocker) {
     auto chat = std::string();
-    if (_saved) {
-      chat = std::to_string(_saved->chat) + ' ' + std::to_string(_saved->topic) + ' ' + std::to_string(_saved->message)
-          + ' ' + std::to_string(_saved->y);
+    if (const auto context = accountContext(); context && context->saved) {
+      const auto &saved = *context->saved;
+      chat = std::to_string(saved.chat) + ' ' + std::to_string(saved.topic) + ' ' + std::to_string(saved.message)
+          + ' ' + std::to_string(saved.y);
     }
-    RestartWithoutWindow(chat, _notifier ? _notifier->handOver() : std::string());
+    RestartWithoutWindow(chat, _accounts ? _accounts->handOverNotifications() : std::string());
     return;
   }
   const auto blocking = std::string(blocker);
@@ -817,7 +1047,7 @@ void MainWindow::startWithoutWindow(const std::string &chat) {
   }
   // Before anything was shown: the chats come with TDLib and wait for the window.
   releaseWindow();
-  _saved = saved.chat ? std::optional(saved) : std::nullopt;
+  if (auto *context = accountContext()) context->saved = saved.chat ? std::optional(saved) : std::nullopt;
   g_message("background: started again without the window");
 }
 
@@ -828,16 +1058,37 @@ void MainWindow::debugRestart() {
 }
 
 // Opening the app again comes back to the chat it had, as after closing the window in 0.3.1.
+void MainWindow::saveAccountPlace() {
+  if (const auto context = accountContext()) {
+    if (_chat) {
+      const auto place = _chat->place();
+      context->saved = SavedChat{currentChat(), currentTopic(), place.message, place.y};
+      if (auto draft = _chat->takeAttachmentDraft()) {
+        context->attachDrafts[{currentChat(), currentTopic()}] = std::move(*draft);
+      }
+    } else {
+      context->saved.reset();
+    }
+  }
+}
+
 void MainWindow::restoreChat() {
-  const auto saved = std::exchange(_saved, std::nullopt);
+  const auto context = accountContext();
+  if (!context) return;
+  const auto saved = std::exchange(context->saved, std::nullopt);
   if (!saved || !saved->chat || !_store || !_store->chat(saved->chat)) return;
   if (saved->topic) {
     // A topic opens at the message that was on top: its history is the topic's, not the group's.
-    openTopic(saved->chat, saved->topic, saved->message);
-    return;
+    openTopic(*context, saved->chat, saved->topic);
+  } else {
+    openChat(*context, saved->chat);
   }
-  openChat(saved->chat);
-  if (_chat && _chat->chat() == saved->chat) _chat->restorePlace({saved->message, saved->y});
+  if (_chat && _chat->chat() == saved->chat && _chat->topic() == saved->topic) {
+    _chat->restorePlace({saved->message, saved->y});
+    if (auto draft = context->attachDrafts.extract({saved->chat, saved->topic}); !draft.empty()) {
+      _chat->restoreAttachmentDraft(std::move(draft.mapped()));
+    }
+  }
 }
 
 void MainWindow::releaseMemory(MemoryLevel level) {
@@ -851,19 +1102,50 @@ void MainWindow::releaseMemory(MemoryLevel level) {
 }
 
 void MainWindow::openLinkWhenReady(const std::string &link) {
+  if (!IsTelegramLink(link)) return;
   if (!_authorized || !_chatList) {
     // Only the last one: a link given while signing in waits for the chats.
     _pendingLink = link;
     return;
   }
-  if (IsTelegramLink(link)) OpenTelegramLink(link);
+  if (!_accounts || !_accounts->multipleReady()) {
+    OpenTelegramLink(link);
+    return;
+  }
+  auto *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
+      Translated("Open link with which account?", "В каком аккаунте открыть ссылку?",
+                 "У якому обліковому записі відкрити посилання?").c_str(), nullptr));
+  auto choices = std::map<std::string, std::pair<int, std::weak_ptr<void>>>();
+  for (const auto &account : _accounts->all()) {
+    if (!account->ready()) continue;
+    const auto id = std::to_string(account->slot());
+    const auto name = account->name();
+    if (name.empty()) continue;
+    adw_alert_dialog_add_response(dialog, id.c_str(), name.c_str());
+    choices.emplace(id, std::pair(account->slot(), account->context().asyncLifetime.token()));
+  }
+  adw_alert_dialog_add_response(dialog, "cancel", Tr("lng_cancel").c_str());
+  adw_alert_dialog_set_close_response(dialog, "cancel");
+  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response",
+      [this, link, choices = std::move(choices)](AdwAlertDialog *, const char *response) {
+        const auto choice = choices.find(response);
+        if (choice == choices.end() || choice->second.second.expired() || !_accounts) return;
+        _accounts->switchTo(choice->second.first, [this, link] {
+          if (_authorized && _chatList) OpenTelegramLink(link);
+          else if (const auto context = accountContext()) context->pendingLink = link;
+        });
+      });
+  adw_dialog_present(ADW_DIALOG(dialog), _window);
 }
 
 }  // namespace Contrail
 
 // Section calls: shared window hooks kept together for the TDLib migration.
 namespace Contrail {
-void MainWindow::startCall(Td::UserId user, bool video) { if (_call) _call->start(user, video); }
+void MainWindow::startCall(Td::UserId user, bool video) {
+  if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->present();
+  else if (_account) _account->callView().start(user, video);
+}
 void MainWindow::setCallStatus(const std::string &text) {
   _callStatus = text;
   if (!_callBar) return;
@@ -872,6 +1154,7 @@ void MainWindow::setCallStatus(const std::string &text) {
   adw_banner_set_revealed(ADW_BANNER(_callBar), !text.empty());
 }
 void MainWindow::debugCall(const std::string &action, const std::string &argument) {
-  if (_call) _call->debug(action, argument);
+  if (auto *call = _accounts ? _accounts->activeCall() : nullptr) call->debug(action, argument);
+  else if (_account) _account->callView().debug(action, argument);
 }
 } // namespace Contrail

@@ -31,4 +31,35 @@ int main(int argc, char **argv) {
     assert(depth == 0);
   }
   std::puts("CSS split for GTK before 4.20: passed");
+
+  // Fixed tokens are written in place; those of the theme or of libadwaita stay variables.
+  using Contrail::InlineStaticTokens;
+  const auto sample = InlineStaticTokens(
+      ":root {\n  /* sizes */\n  --a: 4px;\n  --b: var(--a);\n  --c: red;\n  --d: var(--accent-color);\n}\n"
+      "@media (prefers-color-scheme: dark) {\n  :root { --c: blue; }\n}\n"
+      "x { margin: var(--a); padding: var(--b) var(--a); color: var(--c); background: var(--d); }\n");
+  assert(sample.find("--a:") == std::string::npos && sample.find("--b:") == std::string::npos);
+  assert(sample.find("margin: 4px; padding: 4px 4px;") != std::string::npos);
+  assert(sample.find("color: var(--c);") != std::string::npos && sample.find("--c: red;") != std::string::npos);
+  assert(sample.find("background: var(--d);") != std::string::npos && sample.find("--d: var(--accent-color);") != std::string::npos);
+  assert(sample.find(":root { --c: blue; }") != std::string::npos);
+  assert(InlineStaticTokens("plain {}") == "plain {}");
+
+  const auto inlined = InlineStaticTokens(css.str());
+  for (const auto *token : {"var(--space-", "var(--radius-", "var(--font-", "var(--emoji-", "var(--touch-size)",
+                            "var(--glyph)", "var(--target-", "--space-m:", "--touch-size:"}) {
+    assert(inlined.find(token) == std::string::npos);
+  }
+  for (const auto *kept : {"var(--accent-bg-color)", "var(--bubble-fg)", "--bubble-fg:", "var(--live-color)"}) {
+    assert(inlined.find(kept) != std::string::npos);
+  }
+  // Still one stylesheet: braces paired, the dark rules split as before.
+  auto depth = 0;
+  for (const auto c : inlined) {
+    depth += (c == '{') - (c == '}');
+    assert(depth >= 0);
+  }
+  assert(depth == 0);
+  assert(SplitDarkRules(inlined).second.find("--bubble-fg: #ffffff") != std::string::npos);
+  std::printf("CSS tokens written in place: %zu -> %zu bytes: passed\n", css.str().size(), inlined.size());
 }

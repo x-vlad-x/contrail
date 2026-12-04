@@ -61,11 +61,14 @@ class VoiceRecordBar final {
   GtkWidget *_dot = nullptr;
   GtkWidget *_time = nullptr;
   GtkWidget *_hint = nullptr;
+  GtkWidget *_hintSlide = nullptr;
   GtkWidget *_send = nullptr;
   GtkWidget *_micIndicator = nullptr;
   GtkWidget *_lockHint = nullptr;
+  GtkWidget *_lockSlide = nullptr;
   bool _recording = false;
   bool _holding = false;  // The finger is on the microphone.
+  bool _touchHold = false;
   bool _locked = false;
   bool _fieldEmpty = true;
   gint64 _started = 0;

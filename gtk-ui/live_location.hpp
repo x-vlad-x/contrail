@@ -79,6 +79,6 @@ class LiveLocations final {
   const std::shared_ptr<char> _alive = std::make_shared<char>();
 };
 
-[[nodiscard]] LiveLocations &Live();
+[[nodiscard]] LiveLocations &Live(Td::Store &store);
 
 }  // namespace Contrail

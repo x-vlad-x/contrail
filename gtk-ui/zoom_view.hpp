@@ -2,6 +2,7 @@
 
 #include <gtk/gtk.h>
 
+#include <functional>
 #include <string>
 
 namespace Contrail {
@@ -16,6 +17,20 @@ GtkWidget *ZoomViewNew();
 void ZoomViewSetPhoto(GtkWidget *view, GdkTexture *texture, int width, int height);
 // A better picture of the same photo (the full size after the thumbnail): the view stays where it is.
 void ZoomViewSetTexture(GtkWidget *view, GdkTexture *texture);
+void ZoomViewSetVideo(GtkWidget *view, GtkMediaStream *stream, int width, int height);
+// A tap or a swipe on the fitted image belongs to the viewer; a zoomed image keeps its drag for panning.
+// The photo follows the finger: sideways it pages when `canPage(1)` (newer) or `canPage(-1)` (older) says
+// there is a photo that way, and `page` is called once it has slid there; up or down it dismisses, `fade`
+// getting the background's and the panels' opacity on the way, and `dismiss` once it left the screen.
+// `zoomed` tells when the photo goes past or back to its fitted size (to decode it at full size).
+void ZoomViewSetNavigation(GtkWidget *view, std::function<void()> tap,
+                           std::function<bool(int)> canPage = {},
+                           std::function<void(int)> page = {},
+                           std::function<void()> dismiss = {},
+                           std::function<void(double, double)> fade = {},
+                           std::function<void(bool)> zoomed = {});
+// The pictures that come into view beside the photo while it is dragged sideways (nullptr: none ready).
+void ZoomViewSetSurrounding(GtkWidget *view, GdkTexture *previous, GdkTexture *next);
 
 // For the debug actions: the zoom view under `root`, and where it is (scale, the photo's rectangle, the
 // point of the photo in the middle of the view, the texture's size).

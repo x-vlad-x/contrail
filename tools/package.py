@@ -69,6 +69,8 @@ FLATPAK_GL = ["libEGL.so.1", "libGL.so.1", "libGLX.so.0", "libGLdispatch.so.0", 
 FLATPAK_PERMISSIONS = [
     "--share=network", "--share=ipc", "--socket=wayland", "--socket=fallback-x11", "--socket=pulseaudio",
     "--device=all", "--filesystem=xdg-download", "--filesystem=xdg-pictures",
+    # OpenAL uses the PipeWire socket for capture when that backend is available.
+    "--filesystem=xdg-run/pipewire-0",
     "--talk-name=org.freedesktop.Notifications", "--talk-name=org.kde.StatusNotifierWatcher",
     # The tray icon's name has the process ID, which is 2 in the sandbox (gtk-ui/tray.cpp).
     "--own-name=org.kde.StatusNotifierItem-2-1", "--talk-name=org.sigxcpu.Feedback",
@@ -511,9 +513,10 @@ def flatpak_runtime(args, image):
     env = {"FLATPAK_USER_DIR": str(container_path(ROOT / "out/flatpak/user"))}
     (ROOT / "out/flatpak/user").mkdir(parents=True, exist_ok=True)
     ref = f"{runtime}/{args.arch}/{branch}"
-    script = (f"flatpak remote-add --user --if-not-exists flathub {FLATPAK_REMOTE} && "
-              f"(flatpak info --user {ref} >/dev/null 2>&1 || "
-              f"flatpak install --user -y --noninteractive --no-related --arch={args.arch} flathub {ref}) && "
+    # Flathub is reached only when the runtime isn't here yet: a downloaded one builds without the network.
+    script = (f"(flatpak info --user {ref} >/dev/null 2>&1 || "
+              f"(flatpak remote-add --user --if-not-exists flathub {FLATPAK_REMOTE} && "
+              f"flatpak install --user -y --noninteractive --no-related --arch={args.arch} flathub {ref})) && "
               f"flatpak info --user --show-commit {ref} && flatpak info --user --show-location {ref}")
     output = execute(image, ["sh", "-c", script], env=env, network=True, capture=True).stdout.split()
     commit, location = output[-2], output[-1]

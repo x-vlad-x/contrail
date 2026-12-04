@@ -26,7 +26,10 @@ PasteKind Kind(std::initializer_list<const char *> mimeTypes) {
 int main() {
   // GTK's readers of the clipboard formats are registered with the display, as in the app (tools/td-ui-test.sh
   // runs this under Xvfb).
-  gtk_init();
+  if (!gtk_init_check()) {
+    std::fprintf(stderr, "paste: skipped, needs a display (run it under xvfb-run)\n");
+    return 77;
+  }
   // A file manager's copy offers the file and its thumbnail: the file wins.
   g_assert_true(Kind({"x-special/gnome-copied-files", "text/uri-list", "image/png", "text/plain;charset=utf-8"}) == PasteKind::Files);
   // Flatpak: files come through the document portal. GTK reads them only where the portal runs: text elsewhere.

@@ -1,4 +1,5 @@
 #include "calls.hpp"
+#include "accounts.hpp"
 #include "call_camera.hpp"
 
 #include "main_window.hpp"
@@ -64,9 +65,9 @@ std::vector<Calls::Camera> Cameras() {
 }
 } // namespace
 
-CallView::CallView(MainWindow &window, Td::Store &store)
+CallView::CallView(MainWindow &window, Td::Store &store, CallBackend &backend)
     : _parent(window), _store(store)
-    , _backend(store.client(), g_getenv("CONTRAIL_SCENARIO") ? Calls::MakeScenarioMedia : Calls::StartMedia)
+    , _backend(backend)
     , _tones(Calls::MakeTonePlayer())
     , _audio([this] { updateAudioRoute(); }, Td::DataDirectory() + "/call-volumes.ini")
     , _proximity([this](bool near) { setProximityShield(near); })
@@ -112,6 +113,11 @@ CallView::CallView(MainWindow &window, Td::Store &store)
   gtk_label_set_ellipsize(GTK_LABEL(_name), PANGO_ELLIPSIZE_END);
   gtk_widget_add_css_class(_name, "title-2");
   gtk_box_append(GTK_BOX(info), _name);
+  _account = gtk_label_new("");
+  gtk_label_set_ellipsize(GTK_LABEL(_account), PANGO_ELLIPSIZE_END);
+  gtk_widget_add_css_class(_account, "caption");
+  gtk_widget_set_visible(_account, FALSE);
+  gtk_box_append(GTK_BOX(info), _account);
   _status = gtk_label_new("");
   ConfigureMessageWrapping(GTK_LABEL(_status));
   gtk_label_set_justify(GTK_LABEL(_status), GTK_JUSTIFY_CENTER);
@@ -181,14 +187,11 @@ CallView::CallView(MainWindow &window, Td::Store &store)
   });
   _signals.clicked(_switchCamera, [this] { switchCamera(); });
   _signals.clicked(_speaker, [this] { chooseAudioOutput(); });
-  _backend.setChanged([this] { refresh(); });
   _backend.setFrames([this](Calls::Frame frame, bool local) { showFrame(std::move(frame), local); });
 }
 
 CallView::~CallView() {
-  _backend.setChanged(nullptr);
   _backend.setFrames(nullptr);
-  _backend.hangup();
   _proximity.setEnabled(false);
   _idle.set(false);
   _ringer.stop();
@@ -266,6 +269,9 @@ void CallView::refresh() {
   gtk_window_set_title(GTK_WINDOW(_window), Tr("lng_call_box_title").c_str());
   gtk_widget_set_tooltip_text(_switchCamera, Tr("lng_settings_call_camera").c_str());
   gtk_label_set_text(GTK_LABEL(_name), name().c_str());
+  const auto account = accountName();
+  gtk_label_set_text(GTK_LABEL(_account), account.c_str());
+  gtk_widget_set_visible(_account, !account.empty());
   const auto text = status();
   gtk_label_set_text(GTK_LABEL(_status), text.c_str());
   gtk_label_set_text(GTK_LABEL(_fingerprint), call.emojis.c_str());
@@ -286,6 +292,9 @@ void CallView::refresh() {
   gtk_widget_set_tooltip_text(_mute, Tr(call.muted ? "lng_call_unmute_audio" : "lng_call_mute_audio").c_str());
   if (call.muted) gtk_widget_add_css_class(_mute, "active"); else gtk_widget_remove_css_class(_mute, "active");
   if (!call.camera.empty()) gtk_widget_add_css_class(_camera, "active"); else gtk_widget_remove_css_class(_camera, "active");
+  gtk_button_set_icon_name(GTK_BUTTON(_camera), call.camera.empty() ? "camera-disabled-symbolic" : "camera-video-symbolic");
+  gtk_accessible_update_state(GTK_ACCESSIBLE(_camera), GTK_ACCESSIBLE_STATE_PRESSED,
+      call.camera.empty() ? GTK_ACCESSIBLE_TRISTATE_FALSE : GTK_ACCESSIBLE_TRISTATE_TRUE, -1);
   gtk_widget_set_tooltip_text(_camera, Tr(call.camera.empty() ? "lng_call_start_video" : "lng_call_stop_video").c_str());
   _idle.set(active && !finishing);
   updateTone();
@@ -310,7 +319,8 @@ void CallView::refresh() {
   } else _notification.showOngoing(name(), text);
   updateProximity();
   updateLockScreen();
-  _parent.setCallStatus(active ? name() + " · " + text : std::string());
+  const auto otherCall = _parent.accounts() ? _parent.accounts()->activeCall() : nullptr;
+  if (!otherCall || otherCall == this) _parent.setCallStatus(active ? name() + " · " + text : std::string());
   if (active && !_timer) _timer = g_timeout_add_seconds(1, +[](gpointer data) -> gboolean {
     static_cast<CallView *>(data)->refresh(); return G_SOURCE_CONTINUE;
   }, this);
@@ -543,10 +553,23 @@ void CallView::debug(const std::string &action, const std::string &argument) {
   }
   const auto &call = _backend.snapshot();
   g_message("call-state: id=%d user=%lld stage=%d active=%d incoming=%d muted=%d camera=%s remote=%d local=%d "
-      "visible=%d shield=%d locked=%d notification=%u ringing=%u tone=%d emojis=\"%s\" status=\"%s\" sound=%s", call.id, (long long)call.user,
+      "visible=%d shield=%d locked=%d notification=%u ringing=%u tone=%d emojis=\"%s\" status=\"%s\" account=\"%s\" sound=%s",
+      call.id, (long long)call.user,
       int(call.stage), _backend.active(), call.stage == S::Incoming, call.muted, call.camera.c_str(),
       _remoteWidth, _localWidth, gtk_widget_get_visible(_window), gtk_widget_get_visible(_shield), _lockScreen.shown(), _notification.id(), _ringer.eventId(), _tones ? int(_tones->current()) : 0,
-      call.emojis.c_str(), status().c_str(), _backend.soundStats().c_str());
+      call.emojis.c_str(), status().c_str(), accountName().c_str(), _backend.soundStats().c_str());
+}
+
+// "Account: Vlad 2" when more than one account is signed in: a call can come to any of them.
+std::string CallView::accountName() const {
+  const auto accounts = GetApp().accounts;
+  if (!accounts || !accounts->multipleReady()) return {};
+  for (const auto &account : accounts->all()) {
+    if (&account->store() != &_store) continue;
+    const auto &display = account->display().name;
+    return Translated("Account: ", "Аккаунт: ", "Обліковий запис: ") + (display.empty() ? account->name() : display);
+  }
+  return {};
 }
 
 } // namespace Contrail

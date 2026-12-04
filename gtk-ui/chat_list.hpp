@@ -24,12 +24,15 @@ class ChatList final {
   void startSearch(const std::string &query = {});
   void openRow(int index);
 
-  void debugMenu(int index);
+  void debugMenu(int index, bool touch = false);
   void debugAction(int index, const std::string &action);
+  void debugSwipe(int index, double dx, double dy);
   // "Delete chat" / "Leave group" with the question, as the row's menu asks it (from the chat's card).
   void askToDelete(Td::ChatId id) { confirmDelete(id); }
   void debugScroll(const std::string &where);
   void debugState();
+  void debugAccountMenu();
+  void connectionChanged();
 
  private:
   // Global search results go in the same list: a list view has to be the scrolled window's only child, or it would
@@ -54,15 +57,24 @@ class ChatList final {
     GtkWidget *preview = nullptr;
     GtkWidget *pinned = nullptr;
     GtkWidget *badge = nullptr;
+    GtkWidget *swipeContent = nullptr;
+    GtkWidget *swipeStart = nullptr;
+    GtkWidget *swipeEnd = nullptr;
     std::string previewMarkup;
+    GtkListItem *item = nullptr;
+    std::string accessible;
   };
 
   void buildPage();
   GtkWidget *buildMenu();
+  GMenu *buildMenuModel() const;
   void setupRow(GtkListItem *item);
   void bindRow(GtkListItem *item);
   void unbindRow(GtkListItem *item);
   void updateRow(Row &row);
+  void describeRow(Row &row, const std::string &label);
+  bool openFocusedMenu();
+  GtkWidget *_rowMenu = nullptr;  // The row menu open, for the debug state (weak).
   void updateChatRow(Row &row);
   void updateArchiveRow(Row &row);
   void updateFoundRow(Row &row);
@@ -70,7 +82,6 @@ class ChatList final {
   void setBadge(Row &row, bool visible, const std::string &text, bool muted);
   void chatChanged(Td::ChatId id);
   void userChanged(Td::UserId id);
-  void connectionChanged();
 
   [[nodiscard]] std::string chatName(const Td::Chat &chat) const;
   [[nodiscard]] bool isSelf(const Td::Chat &chat) const;
@@ -81,10 +92,13 @@ class ChatList final {
   void activate(const Entry &entry);
   void loadMoreIfNear();
 
-  void showContextMenu(Td::ChatId id, GtkWidget *parent, double x, double y);
+  void showContextMenu(Td::ChatId id, GtkWidget *parent, double x, double y, bool touch = false);
+  void closeTouchMenu();
+  [[nodiscard]] const char *swipeAction(Td::ChatId id, int direction) const;
   void rowAction(Td::ChatId id, const std::string &action);
   void send(Td::FunctionPtr function);
   void toggleArchived(Td::ChatId id);
+  void archiveChat(Td::ChatId id, bool archive, bool undo);
   void confirmDelete(Td::ChatId id);
   void deleteChat(Td::ChatId id, bool revoke);
   void openSavedMessages();
@@ -100,13 +114,17 @@ class ChatList final {
 
   AdwNavigationPage *_page = nullptr;
   GtkWidget *_title = nullptr;
+  GtkWidget *_accountMenu = nullptr;
   GtkWidget *_list = nullptr;
   GListStore *_model = nullptr;  // Owned by _selection.
   GtkSingleSelection *_selection = nullptr;  // Owned by the list view.
   GtkWidget *_scroll = nullptr;
+  GtkGesture *_rowSwipe = nullptr;
+  Row *_swipeRow = nullptr;
   GtkWidget *_searchBar = nullptr;
   GtkWidget *_searchEntry = nullptr;
   GtkWidget *_stack = nullptr;
+  AdwDialog *_touchMenu = nullptr;
 
   std::vector<Entry> _shown;  // What the model holds, in its order.
   std::unordered_map<Td::ChatId, Row *> _bound;  // Rows on the screen, the only ones worth updating.

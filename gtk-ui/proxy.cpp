@@ -311,6 +311,7 @@ void ProxyView::rebuild() {
     const auto id = entry.id;
     Connect<void(AdwActionRow *)>(row, "activated", [this, id](AdwActionRow *) { enable(id); });
     auto *editButton = MakeIconButton("document-edit-symbolic", Tr("lng_proxy_menu_edit").c_str(), "flat");
+    gtk_widget_add_css_class(editButton, "touch-target");
     gtk_widget_set_valign(editButton, GTK_ALIGN_CENTER);
     OnClicked(editButton, [this, id] {
       const auto it = std::ranges::find(_entries, id, &Entry::id);
@@ -318,6 +319,7 @@ void ProxyView::rebuild() {
     });
     adw_action_row_add_suffix(ADW_ACTION_ROW(row), editButton);
     auto *removeButton = MakeIconButton("user-trash-symbolic", Tr("lng_proxy_menu_delete").c_str(), "flat");
+    gtk_widget_add_css_class(removeButton, "touch-target");
     gtk_widget_set_valign(removeButton, GTK_ALIGN_CENTER);
     OnClicked(removeButton, [this, id] { remove(id); });
     adw_action_row_add_suffix(ADW_ACTION_ROW(row), removeButton);
@@ -459,10 +461,10 @@ void ConfirmAddProxy(MainWindow &window, api::object_ptr<api::proxy> proxy) {
   adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "connect", ADW_RESPONSE_SUGGESTED);
   adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
   auto shared = std::make_shared<api::object_ptr<api::proxy>>(std::move(proxy));
-  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response", [shared](AdwAlertDialog *, const char *response) {
-    auto *window = GetApp().window;
-    if (g_strcmp0(response, "connect") != 0 || !window || !window->store() || !*shared) return;
-    window->store()->client().send(api::make_object<api::addProxy>(std::move(*shared), true, ""));
+  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response",
+      [shared, action = window.accountAction()](AdwAlertDialog *, const char *response) {
+    if (g_strcmp0(response, "connect") != 0 || !*shared) return;
+    action.send(api::make_object<api::addProxy>(std::move(*shared), true, ""));
   });
   adw_dialog_present(ADW_DIALOG(dialog), window.widget());
 }

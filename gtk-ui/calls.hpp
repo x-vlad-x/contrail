@@ -14,7 +14,7 @@ namespace Contrail {
 
 class CallView final {
  public:
-  CallView(MainWindow &window, Td::Store &store);
+  CallView(MainWindow &window, Td::Store &store, CallBackend &backend);
   ~CallView();
   void start(Td::UserId user, bool video = false);
   void present();
@@ -22,6 +22,7 @@ class CallView final {
   void debug(const std::string &action, const std::string &argument);
   [[nodiscard]] bool active() const { return _backend.active(); }
  private:
+  friend class Account;
   void refresh();
   void showFrame(Calls::Frame frame, bool local);
   void stopVideo();
@@ -36,15 +37,17 @@ class CallView final {
   void rating();
   void updateTone();
   [[nodiscard]] std::string name() const;
+  [[nodiscard]] std::string accountName() const;
   [[nodiscard]] std::string status() const;
 
   MainWindow &_parent;
   Td::Store &_store;
-  CallBackend _backend;
+  CallBackend &_backend;
   std::unique_ptr<Calls::TonePlayer> _tones;
   GtkWidget *_window = nullptr;
   GtkWidget *_avatarBox = nullptr;
   GtkWidget *_name = nullptr;
+  GtkWidget *_account = nullptr;  // Which account the call is on, with several signed in (UX-088).
   GtkWidget *_status = nullptr;
   GtkWidget *_fingerprint = nullptr;
   GtkWidget *_remoteMuted = nullptr;

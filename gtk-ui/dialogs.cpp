@@ -43,6 +43,7 @@ GtkWidget *InfoRow(const std::string &title, const std::string &value) {
   gtk_widget_add_css_class(row, "property");
   auto *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
   gtk_widget_add_css_class(copy, "flat");
+  gtk_widget_add_css_class(copy, "touch-target");
   gtk_widget_set_valign(copy, GTK_ALIGN_CENTER);
   gtk_widget_set_tooltip_text(copy, Tr("lng_context_copy_text").c_str());
   Connect<void(GtkButton *)>(copy, "clicked", [value](GtkButton *) {
@@ -67,12 +68,8 @@ GtkWidget *PersonRow(Td::Store &store, Td::UserId user, const std::string &subti
 
 // Opens the chat with a user (it is made if there is none yet), or calls `then` with its id instead.
 void WithPrivateChat(MainWindow &window, Td::UserId user, std::function<void(Td::ChatId)> then) {
-  const auto store = window.store();
-  if (!store) return;
-  // The window outlives every answer: it holds the store and the client.
-  store->client().send(api::make_object<api::createPrivateChat>(user, false), [then](Td::ObjectPtr object) {
-    if (const auto chat = Cast<api::chat>(object.get())) then(chat->id_);
-  });
+  window.accountAction().request<api::chat>(api::make_object<api::createPrivateChat>(user, false),
+      [then = std::move(then)](api::chat &chat) { then(chat.id_); }, [](api::error &) {});
 }
 
 // --- the card ----------------------------------------------------------------
@@ -449,7 +446,10 @@ ContactsPage::ContactsPage(MainWindow &window) : _window(window), _store(*window
   _signals.connect<void(GtkListBox *, GtkListBoxRow *)>(_list, "row-activated", [this](GtkListBox *, GtkListBoxRow *row) {
     const auto user = Td::UserId(std::atoll(gtk_widget_get_name(GTK_WIDGET(row))));
     auto &window = _window;
-    if (user) WithPrivateChat(window, user, [&window](Td::ChatId chat) { window.openChat(chat); });
+    const auto context = window.accountContext();
+    if (user && context) {
+      WithPrivateChat(window, user, [&window, context](Td::ChatId chat) { window.openChat(*context, chat); });
+    }
   });
   _empty = adw_status_page_new();
   adw_status_page_set_icon_name(ADW_STATUS_PAGE(_empty), "avatar-default-symbolic");

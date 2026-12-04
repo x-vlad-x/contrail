@@ -165,12 +165,13 @@ void LoadStyle() {
   auto *provider = gtk_css_provider_new();
   auto *manager = adw_style_manager_get_default();
   auto *display = gdk_display_get_default();
+  const auto css = InlineStaticTokens(kStyleCss);
 #if GTK_CHECK_VERSION(4, 20, 0)
   // Since GTK 4.20 the "prefers-color-scheme" media queries of a stylesheet follow its provider's
   // own property, which libadwaita sets only on the stylesheets it loads itself: without this the
   // dark variants in style.css never apply.
   if (g_object_class_find_property(G_OBJECT_GET_CLASS(provider), "prefers-color-scheme")) {
-    gtk_css_provider_load_from_string(provider, kStyleCss);
+    gtk_css_provider_load_from_string(provider, css.c_str());
     gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
                                                GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);
     const auto sync = +[](AdwStyleManager *manager, GParamSpec *, GtkCssProvider *provider) {
@@ -185,7 +186,7 @@ void LoadStyle() {
     return;
   }
 #endif
-  const auto [base, dark] = SplitDarkRules(kStyleCss);
+  const auto [base, dark] = SplitDarkRules(css);
   gtk_css_provider_load_from_string(provider, base.c_str());
   gtk_style_context_add_provider_for_display(display, GTK_STYLE_PROVIDER(provider),
                                              GTK_STYLE_PROVIDER_PRIORITY_APPLICATION);

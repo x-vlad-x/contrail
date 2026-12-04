@@ -2,7 +2,10 @@
 
 #include <gtk/gtk.h>
 
+#include "memory_trim.hpp"
+
 #include <cmath>
+#include <unordered_set>
 
 namespace Contrail {
 
@@ -37,19 +40,37 @@ struct TapState {
 };
 inline TapState tapState;
 inline gint64 lastListMotion = 0;
+inline gint64 lastFlick = 0;  // When a finger last left after a drag, or a wheel or touchpad scrolled.
+inline std::unordered_set<GdkEventSequence *> activeTouches;
 constexpr auto kTapSlop = 10.;  // Logical pixels, Android's touch slop is 8dp.
 
 // A scrolled list reports every position change: a press while it moves stops a fling, not a tap.
 inline void NoteListMotion() {
   lastListMotion = g_get_monotonic_time();
+  PostponeMemoryTrim();
 }
 inline bool ListMoving() {
   return lastListMotion && g_get_monotonic_time() - lastListMotion < 150 * 1000;
 }
+// A press stops a scroll only if the user set the list moving: photos coming in above the screen move it too, and a
+// tap then is a tap. A fling lasts a few seconds at most.
+inline bool FlingMoving() {
+  return ListMoving() && lastFlick && g_get_monotonic_time() - lastFlick < 4 * G_USEC_PER_SEC;
+}
 
 inline void TrackTap(GdkEvent *event) {
-  const auto listMoving = ListMoving();
+  const auto listMoving = FlingMoving();
   const auto type = gdk_event_get_event_type(event);
+  if (type == GDK_TOUCH_BEGIN) activeTouches.insert(gdk_event_get_event_sequence(event));
+  if (type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL) activeTouches.erase(gdk_event_get_event_sequence(event));
+  switch (type) {
+    case GDK_TOUCH_BEGIN: case GDK_TOUCH_UPDATE: case GDK_TOUCH_END: case GDK_TOUCH_CANCEL:
+    case GDK_BUTTON_PRESS: case GDK_BUTTON_RELEASE: case GDK_MOTION_NOTIFY:
+    case GDK_SCROLL: case GDK_KEY_PRESS: case GDK_KEY_RELEASE:
+      PostponeMemoryTrim();
+      break;
+    default: break;
+  }
   double x = 0, y = 0;
   const auto hasPosition = gdk_event_get_position(event, &x, &y);
   if (type == GDK_TOUCH_BEGIN || type == GDK_BUTTON_PRESS) {
@@ -58,7 +79,14 @@ inline void TrackTap(GdkEvent *event) {
     if (std::hypot(x - tapState.x, y - tapState.y) > kTapSlop) tapState.moved = true;
   } else if (type == GDK_TOUCH_END || type == GDK_TOUCH_CANCEL || type == GDK_BUTTON_RELEASE) {
     tapState.pressed = false;
-    if (hasPosition && std::hypot(x - tapState.x, y - tapState.y) > kTapSlop) tapState.moved = true;
+    if (type == GDK_TOUCH_CANCEL || (hasPosition && std::hypot(x - tapState.x, y - tapState.y) > kTapSlop)) {
+      tapState.moved = true;
+    }
+    if (tapState.moved) lastFlick = g_get_monotonic_time();
+  } else if (type == GDK_KEY_PRESS) {
+    tapState = {};
+  } else if (type == GDK_SCROLL) {
+    lastFlick = g_get_monotonic_time();
   }
 }
 

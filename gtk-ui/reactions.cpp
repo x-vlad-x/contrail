@@ -10,6 +10,7 @@
 #include "userpics.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <unordered_map>
@@ -365,9 +366,15 @@ CustomEmojiCache &CacheFor(Td::Store &store) {
 // --- views -------------------------------------------------------------------
 
 // The size of a reaction's emoji, as large as the emoji text next to it.
+// The size of a custom emoji next to the text: with the text made larger (Large Text, 1.25), it grows with it
+// as an emoji character does (UX-072).
 int ReactionSize(const char *cssClass) {
   const auto is = [&](const char *name) { return !std::strcmp(cssClass, name); };
-  return is("reaction-strip-emoji") ? 26 : is("reaction-grid-emoji") ? 32 : is("reaction-row-emoji") ? 22 : 18;
+  const auto base = is("reaction-strip-emoji") ? 26 : is("reaction-grid-emoji") ? 32 : is("reaction-row-emoji") ? 22 : 18;
+  auto dpi = 0;
+  if (auto *settings = gtk_settings_get_default()) g_object_get(settings, "gtk-xft-dpi", &dpi, nullptr);
+  const auto scale = dpi > 0 ? std::clamp(dpi / (96. * 1024.), 1., 3.) : 1.;
+  return int(std::lround(base * scale));
 }
 
 // The emoji of a reaction: a label, or the picture of a custom emoji (Telegram Premium).
@@ -547,6 +554,15 @@ std::string ReactionsCountKey(const api::message &message) {
   return result;
 }
 
+// Named by the reaction and how many: the avatars inside named a chip "Avatar of …", and a custom emoji nothing.
+static void NameChip(GtkWidget *chip, const std::string &key, int count) {
+  auto label = key == kPaidKey ? Translated("Paid reaction", "Платная реакция", "Платна реакція")
+      : CustomId(key)          ? Translated("Custom reaction", "Своя реакция", "Власна реакція")
+                               : EmojiText(key);
+  label += " " + std::to_string(count);
+  gtk_accessible_update_property(GTK_ACCESSIBLE(chip), GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), -1);
+}
+
 GtkWidget *MakeReactionsBar(ChatView &chat, const api::message &message) {
   const auto reactions = ReactionsOf(message);
   if (!reactions || reactions->reactions_.empty()) return nullptr;
@@ -555,8 +571,8 @@ GtkWidget *MakeReactionsBar(ChatView &chat, const api::message &message) {
   gtk_flow_box_set_selection_mode(GTK_FLOW_BOX(flow), GTK_SELECTION_NONE);
   gtk_flow_box_set_homogeneous(GTK_FLOW_BOX(flow), FALSE);
   gtk_flow_box_set_max_children_per_line(GTK_FLOW_BOX(flow), 20);
-  gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(flow), 4);
-  gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(flow), 4);
+  gtk_flow_box_set_column_spacing(GTK_FLOW_BOX(flow), 8);
+  gtk_flow_box_set_row_spacing(GTK_FLOW_BOX(flow), 0);
   gtk_widget_set_halign(flow, GTK_ALIGN_START);
   gtk_widget_add_css_class(flow, "reactions");
   const auto id = message.id_;
@@ -567,11 +583,15 @@ GtkWidget *MakeReactionsBar(ChatView &chat, const api::message &message) {
     const auto key = ReactionKey(reaction->type_.get());
     auto *chip = gtk_button_new();
     gtk_widget_add_css_class(chip, "reaction-chip");
+    gtk_accessible_update_state(GTK_ACCESSIBLE(chip), GTK_ACCESSIBLE_STATE_PRESSED,
+        reaction->is_chosen_ ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
     if (reaction->is_chosen_) gtk_widget_add_css_class(chip, "chosen");
     if (key == kPaidKey) gtk_widget_add_css_class(chip, "paid");
     if (reactions->are_tags_) gtk_widget_add_css_class(chip, "tag");
     g_object_set_data_full(G_OBJECT(chip), "contrail-reaction", g_strdup(key.c_str()), g_free);
     auto *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    gtk_widget_add_css_class(box, "reaction-pill");
+    gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(box), ReactionView(store, key, "reaction-emoji"));
     if (const auto who = WithUserpics(chat, message, *reaction)) {
       auto *avatars = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
@@ -587,12 +607,15 @@ GtkWidget *MakeReactionsBar(ChatView &chat, const api::message &message) {
       g_object_set_data(G_OBJECT(chip), kCountKey, count);
     }
     gtk_button_set_child(GTK_BUTTON(chip), box);
+    // Named by the reaction and how many: the avatars inside named it "Avatar of …", a custom emoji not at all.
+    NameChip(chip, key, reaction->total_count_);
     // Taps here are taps on the message: as for its links, not when they stop a scroll.
     OnClicked(chip, [=] {
       if (!TapAllowed() || token.expired()) return;
       if (const auto message = view->heldMessage(id)) ToggleReaction(*view, *message, key);
     });
     auto *longPress = gtk_gesture_long_press_new();
+    gtk_gesture_long_press_set_delay_factor(GTK_GESTURE_LONG_PRESS(longPress), 0.8);
     gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(longPress), TRUE);
     Connect<void(GtkGestureLongPress *, double, double)>(
         longPress, "pressed", [=](GtkGestureLongPress *gesture, double, double) {
@@ -623,6 +646,7 @@ void UpdateReactionsBar(GtkWidget *bar, const api::message &message) {
     if (auto *count = chip ? static_cast<GtkWidget *>(g_object_get_data(G_OBJECT(chip), kCountKey)) : nullptr) {
       gtk_label_set_text(GTK_LABEL(count), ShortCount(reaction->total_count_).c_str());
     }
+    if (chip) NameChip(chip, ReactionKey(reaction->type_.get()), reaction->total_count_);
     child = gtk_widget_get_next_sibling(child);
   }
 }
@@ -633,7 +657,7 @@ GtkWidget *MakeReactionsStrip(ChatView &chat, const api::message &message,
                               std::shared_ptr<api::availableReactions> available, std::function<void()> chosen) {
   const auto possible = PossibleReactions(chat.store(), available.get());
   if (possible.empty()) return nullptr;
-  auto *strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+  auto *strip = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_add_css_class(strip, "reactions-strip");
   const auto shown = std::min(int(possible.size()), kStripCount);
   for (auto i = 0; i != shown; ++i) {
@@ -643,6 +667,7 @@ GtkWidget *MakeReactionsStrip(ChatView &chat, const api::message &message,
     auto *more = MakeIconButton("pan-down-symbolic", Tr("lng_manage_peer_reactions").c_str(), "flat");
     gtk_widget_add_css_class(more, "circular");
     gtk_widget_add_css_class(more, "reactions-more");
+    gtk_widget_add_css_class(more, "touch-target");
     gtk_widget_set_valign(more, GTK_ALIGN_CENTER);
     const auto id = message.id_;
     const auto token = chat.lifetime().token();

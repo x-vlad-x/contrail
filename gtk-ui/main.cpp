@@ -1,11 +1,10 @@
+#include "accounts.hpp"
 #include "app.hpp"
 #include "call_media.hpp"
-#include "contrail_version.h"
 #include "debug.hpp"
 #include "local_state.hpp"
 #include "main_window.hpp"
 #include "notifications.hpp"
-#include "td/scenario.hpp"
 #include "td/session.hpp"
 #include "td/strings.hpp"
 
@@ -13,6 +12,7 @@
 #include <unistd.h>
 
 #include <cerrno>
+#include <cstring>
 #include <optional>
 #include <string>
 #include <utility>
@@ -27,7 +27,7 @@ constexpr char kRestartedNotifications[] = "CONTRAIL_RESTARTED_NOTIFICATIONS";
 struct Program {
   AdwApplication *application = nullptr;
   std::unique_ptr<MainWindow> window;
-  std::unique_ptr<Td::Session> session;
+  std::unique_ptr<Accounts> accounts;
   bool quitting = false;
   bool restart = false;  // Starts again without the window once the application has quit.
   std::optional<std::string> restartedChat;  // This process was started so: the window's chat, possibly empty.
@@ -38,32 +38,14 @@ Program &Instance() {
   return program;
 }
 
-void StartSession();
-
-void SessionClosed(bool lost) {
-  auto &program = Instance();
-  if (program.quitting) return;
-  // TDLib can't reopen a closed client, and this call comes from inside it: the new one starts from the main loop.
-  g_idle_add_once(+[](gpointer data) {
-    StartSession();
-    if (data) Instance().window->showSessionLost();
-  }, lost ? GINT_TO_POINTER(1) : nullptr);
-}
-
-void StartSession() {
+void StartAccounts() {
   auto &program = Instance();
   // The language Contrail 0.3 used, if this one came after it; otherwise the system's.
   const auto chosen = ChosenLanguage();
   const auto language = chosen.empty() ? SystemLanguage() : chosen;
-  // The window's store and open chat go with the client they talk to, while it is still there.
-  program.window->detach();
-  GetApp().session = nullptr;
-  program.session.reset();
-  program.session = std::make_unique<Td::Session>(
-      g_getenv("CONTRAIL_SCENARIO") ? Td::MakeScenarioTransport() : Td::MakeTdTransport(), Td::SessionConfig{Td::DataDirectory(), language, kContrailVersion});
-  GetApp().session = program.session.get();
-  program.session->setClosedHandler(SessionClosed);
-  program.window->attach(*program.session, language);
+  // Every account's TDLib client starts now; the window shows the one that was active.
+  program.accounts = std::make_unique<Accounts>(*program.window, language);
+  GetApp().accounts = program.accounts.get();
 }
 
 void Activate(GApplication *) {
@@ -75,7 +57,7 @@ void Activate(GApplication *) {
     program.window = std::make_unique<MainWindow>(GTK_APPLICATION(program.application));
     GetApp().window = program.window.get();
     if (g_getenv("CONTRAIL_DEBUG")) RegisterDebugActions(G_APPLICATION(program.application), *program.window);
-    StartSession();
+    StartAccounts();
     if (const auto chat = std::exchange(program.restartedChat, std::nullopt)) {
       // Before GTK has put anything on the screen: the GPU's driver isn't set up at all.
       program.window->startWithoutWindow(*chat);
@@ -98,13 +80,43 @@ void Open(GApplication *application, GFile **files, int count, const char *) {
 void Shutdown(GApplication *) {
   auto &program = Instance();
   program.quitting = true;
-  // Closes TDLib properly: its database must not be left in the middle of a write.
+  // Closes every TDLib client properly: a database must not be left in the middle of a write.
   if (program.window) program.window->detach();
-  GetApp().session = nullptr;
-  program.session.reset();
+  GetApp().accounts = nullptr;
+  program.accounts.reset();
   GetApp().window = nullptr;
   program.window.reset();
   Calls::WaitForStoppedMedia();
+}
+
+// FuriOS sets GSK_RENDERER=gl for its whole session. On the FLX1s+ GTK's Vulkan renderer runs on the same Mali
+// driver (libhybris) and is faster: the worst frame when a chat opens is about half, scrolling has fewer long
+// frames, and it takes ~15 MB less memory. So on libhybris Contrail asks for Vulkan unless the user chose otherwise
+// with CONTRAIL_GSK_RENDERER (for example "gl"). If Vulkan can't start, GTK falls back to its other renderers.
+void ChooseRenderer() {
+  if (const auto chosen = g_getenv("CONTRAIL_GSK_RENDERER")) {
+    g_setenv("GSK_RENDERER", chosen, TRUE);
+    return;
+  }
+  const auto session = g_getenv("GSK_RENDERER");
+  if (!session || (g_strcmp0(session, "gl") != 0 && g_strcmp0(session, "ngl") != 0)) return;
+  const auto vendors = g_getenv("__EGL_VENDOR_LIBRARY_FILENAMES");
+  // A Flatpak doesn't get that variable; the phone's driver comes into it as the GL extension "hybris".
+  const auto hybris = (vendors && strstr(vendors, "libhybris")) ||
+                      g_file_test("/usr/lib/aarch64-linux-gnu/GL/hybris", G_FILE_TEST_IS_DIR);
+  if (!hybris) return;
+  g_setenv("GSK_RENDERER", "vulkan", TRUE);
+  g_message("renderer: Vulkan instead of the session's %s (libhybris)", session);
+}
+
+// The phone's V4L2 video decoders take videos they can't decode: an H.264 one 722 pixels wide failed with
+// "unsupported pixel format" and the viewer said it couldn't open it. FFmpeg's decoders (gst-libav) play them all, so
+// GStreamer gets them first, unless the user set GST_PLUGIN_FEATURE_RANK.
+void ChooseVideoDecoders() {
+  if (g_getenv("GST_PLUGIN_FEATURE_RANK")) return;
+  g_setenv("GST_PLUGIN_FEATURE_RANK",
+           "v4l2h263dec:NONE,v4l2h264dec:NONE,v4l2h265dec:NONE,v4l2mpeg2dec:NONE,v4l2mpeg4dec:NONE,"
+           "v4l2vp8dec:NONE,v4l2vp9dec:NONE,v4l2av1dec:NONE", TRUE);
 }
 
 gboolean Quit(gpointer) {
@@ -136,6 +148,8 @@ void RestartWithoutWindow(const std::string &chat, const std::string &notificati
 int main(int argc, char **argv) {
   using namespace Contrail;
   auto &program = Instance();
+  ChooseRenderer();
+  ChooseVideoDecoders();
   // Started again in the background: what the last process left. Nothing it starts should take these along.
   if (const auto chat = g_getenv(kRestartedChat)) {
     program.restartedChat = chat;

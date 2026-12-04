@@ -1,4 +1,5 @@
 #include "chat_live_locations.hpp"
+#include "motion.hpp"
 
 #include "live_location.hpp"
 #include "live_map.hpp"
@@ -32,7 +33,7 @@ ChatLiveLocations::ChatLiveLocations(Td::Store &store, Td::ChatId chat) : _store
   _store.client().subscribe([this](api::Update &update) { updated(update); }, _lifetime);
   // One started or stopped here: the list is asked for again (a message being sent may have been taken by the open
   // chat before this saw it).
-  Live().onChanged([this] { request(); }, _lifetime);
+  Live(_store).onChanged([this] { request(); }, _lifetime);
   request();
 }
 
@@ -233,7 +234,7 @@ ChatLiveBar::ChatLiveBar(MainWindow &window, Td::Store &store, Td::ChatId chat)
   gtk_widget_add_css_class(_stop, "circular");
   gtk_widget_set_valign(_stop, GTK_ALIGN_CENTER);
   _signals.clicked(_stop, [this] {
-    if (const auto id = Live().sharingIn(_chat)) Live().stop(_chat, id);
+    if (const auto id = Live(_store).sharingIn(_chat)) Live(_store).stop(_chat, id);
   });
   gtk_box_append(GTK_BOX(box), _stop);
   auto *click = gtk_gesture_click_new();
@@ -242,13 +243,11 @@ ChatLiveBar::ChatLiveBar(MainWindow &window, Td::Store &store, Td::ChatId chat)
         if (TapAllowed()) ShowLiveMap(_window, _chat);
       });
   gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(click));
-  _revealer = gtk_revealer_new();
+  _revealer = MakeFadeRevealer(box);
   g_object_ref_sink(_revealer);
-  gtk_revealer_set_transition_type(GTK_REVEALER(_revealer), GTK_REVEALER_TRANSITION_TYPE_SLIDE_DOWN);
-  gtk_revealer_set_child(GTK_REVEALER(_revealer), box);
   _locations = std::make_unique<ChatLiveLocations>(store, chat);
   _locations->onChanged([this] { refresh(); });
-  Live().onChanged([this] { refresh(); }, _lifetime);
+  Live(_store).onChanged([this] { refresh(); }, _lifetime);
   refresh();
 }
 
@@ -261,8 +260,8 @@ ChatLiveBar::~ChatLiveBar() {
 void ChatLiveBar::refresh() {
   const auto names = LiveLocationNames(_store, *_locations);
   gtk_label_set_text(GTK_LABEL(_text), names.c_str());
-  gtk_widget_set_visible(_stop, Live().sharingIn(_chat) != 0);
-  gtk_revealer_set_reveal_child(GTK_REVEALER(_revealer), !_locations->active().empty());
+  gtk_widget_set_visible(_stop, Live(_store).sharingIn(_chat) != 0);
+  RevealWithFade(_revealer, !_locations->active().empty());
 }
 
 void ChatLiveBar::debugTap() {

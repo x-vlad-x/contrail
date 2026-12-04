@@ -296,6 +296,7 @@ class LocationPicker final {
   GtkWidget *_dialog = nullptr;
   GtkWidget *_map = nullptr;
   GtkWidget *_mapPin = nullptr;
+  GtkWidget *_followButton = nullptr;
   GtkWidget *_positionMarker = nullptr;
   GtkWidget *_sendRow = nullptr;
   GtkWidget *_liveRow = nullptr;
@@ -334,7 +335,7 @@ LocationPicker::LocationPicker(MainWindow &window, LocationTarget target)
     _closed = true;
     updateWatching();
   });
-  Live().onChanged([this] { refreshRows(); }, _lifetime);
+  Live(_store).onChanged([this] { refreshRows(); }, _lifetime);
   updateWatching();
   refreshRows();
   if (_fix) {
@@ -467,7 +468,7 @@ GtkWidget *LocationPicker::buildMap() {
   _mapPin = MakeMapPin();
   gtk_widget_set_visible(_mapPin, FALSE);
   gtk_overlay_add_overlay(GTK_OVERLAY(overlay), _mapPin);
-  auto *mine = MapButton("contrail-my-location-symbolic", MyLocationText());
+  auto *mine = _followButton = MapButton("contrail-my-location-symbolic", MyLocationText());
   gtk_widget_set_halign(mine, GTK_ALIGN_END);
   gtk_widget_set_valign(mine, GTK_ALIGN_END);
   gtk_widget_set_margin_end(mine, 12);
@@ -570,6 +571,12 @@ std::optional<std::pair<double, double>> LocationPicker::selected() const {
 }
 
 void LocationPicker::refreshRows() {
+  if (_followButton) {
+    gtk_button_set_icon_name(GTK_BUTTON(_followButton),
+        _follow ? "contrail-my-location-symbolic" : "mark-location-symbolic");
+    gtk_accessible_update_state(GTK_ACCESSIBLE(_followButton), GTK_ACCESSIBLE_STATE_PRESSED,
+        _follow ? GTK_ACCESSIBLE_TRISTATE_TRUE : GTK_ACCESSIBLE_TRISTATE_FALSE, -1);
+  }
   const auto point = selected();
   const auto away = point && (!_fix || DistanceMeters(point->first, point->second, _fix->lat, _fix->lon) > kSelectedAway);
   const auto chooseOnMap = _map && !_follow && away;
@@ -592,7 +599,7 @@ void LocationPicker::refreshRows() {
   adw_action_row_set_subtitle(ADW_ACTION_ROW(_sendRow), Escape(subtitle).c_str());
   gtk_widget_set_sensitive(_sendRow, point.has_value() && (chooseOnMap || _fix));
   if (_liveRow) {
-    const auto sharing = Live().sharingIn(_target.chat) != 0;
+    const auto sharing = Live(_store).sharingIn(_target.chat) != 0;
     if (sharing) {
       adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_liveRow), Escape(Tr("lng_group_call_screen_share_stop")).c_str());
       adw_action_row_set_subtitle(ADW_ACTION_ROW(_liveRow), Escape(Tr("lng_live_location")).c_str());
@@ -773,15 +780,15 @@ void LocationPicker::debug(const std::string &name, const std::string &rest) {
 }
 
 void LocationPicker::shareLive() {
-  if (const auto sharing = Live().sharingIn(_target.chat)) {
-    Live().stop(_target.chat, sharing);
+  if (const auto sharing = Live(_store).sharingIn(_target.chat)) {
+    Live(_store).stop(_target.chat, sharing);
     return;
   }
   if (!_fix || _done) return;
   const auto weak = std::weak_ptr<char>(_alive);
   ChooseLivePeriod(_dialog, [this, weak](std::int32_t period) {
     if (weak.expired() || !_fix || _done) return;
-    Live().start(_target.chat, _target.topic, _target.replyTo, period, *_fix);
+    Live(_store).start(_target.chat, _target.topic, _target.replyTo, period, *_fix);
     done();
   });
 }
@@ -894,7 +901,7 @@ LocationViewer::LocationViewer(MainWindow &window, const api::message &message)
   _stop = gtk_button_new_with_label(Tr("lng_group_call_screen_share_stop").c_str());
   gtk_widget_add_css_class(_stop, "pill");
   gtk_widget_add_css_class(_stop, "destructive-action");
-  _signals.clicked(_stop, [this] { Live().stop(_chat, _id); });
+  _signals.clicked(_stop, [this] { Live(_store).stop(_chat, _id); });
   gtk_box_append(GTK_BOX(actions), _stop);
   gtk_box_append(GTK_BOX(bottom), actions);
   auto *clamp = adw_clamp_new();
@@ -909,7 +916,7 @@ LocationViewer::LocationViewer(MainWindow &window, const api::message &message)
   });
   // A live location moves as it is edited.
   _store.client().subscribe([this](api::Update &update) { updated(update); }, _lifetime);
-  Live().onChanged([this] { refresh(); }, _lifetime);
+  Live(_store).onChanged([this] { refresh(); }, _lifetime);
   refresh();
   MapCenterOn(_map, _lat, _lon, kPlaceZoom, false);
   g_message("Location viewer: %s", FormatCoordinates(_lat, _lon).c_str());
@@ -985,7 +992,7 @@ void LocationViewer::refresh() {
   adw_window_title_set_title(ADW_WINDOW_TITLE(_title), title.c_str());
   adw_window_title_set_subtitle(ADW_WINDOW_TITLE(_title), subtitle.c_str());
   gtk_label_set_text(GTK_LABEL(_details), details.c_str());
-  gtk_widget_set_visible(_stop, Live().sharing(_chat, _id));
+  gtk_widget_set_visible(_stop, Live(_store).sharing(_chat, _id));
   if (_fix) {
     auto text = Translated("{distance} away", "{distance} от вас", "{distance} від вас");
     text.replace(text.find("{distance}"), 10, FormatDistance(DistanceMeters(_fix->lat, _fix->lon, _lat, _lon)));

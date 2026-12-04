@@ -68,12 +68,16 @@ target_link_libraries(tdlib INTERFACE
 
 # Everything but the entry point: the tests link it too.
 add_library(contrail_core STATIC
+  accounts.cpp
   album_layout.cpp
   app.cpp
+  bot_buttons.cpp
+  bot_panel.cpp
   chat_list.cpp
   chat_live_locations.cpp
   chat_view.cpp
   debug.cpp
+  debug_perf.cpp
   device_scale.cpp
   dialogs.cpp
   forward.cpp
@@ -87,6 +91,7 @@ add_library(contrail_core STATIC
   main_window.cpp
   map_view.cpp
   memory_trim.cpp
+  motion.cpp
   message.cpp
   photo_viewer.cpp
   picture_decode.cpp
@@ -101,6 +106,7 @@ add_library(contrail_core STATIC
   td/strings.cpp
   text.cpp
   topic_list.cpp
+  touch_actions.cpp
   userpics.cpp
   zoom_view.cpp)
 # Settings and the app in the background: notifications, the tray icon, memory, the proxy.
@@ -147,6 +153,8 @@ endif()
 
 option(CONTRAIL_TESTS "Build the tests of the scripted transport" OFF)
 if (CONTRAIL_TESTS)
+  add_executable(gesture-velocity-test ${ROOT}/tests/gesture-velocity.cpp)
+  target_include_directories(gesture-velocity-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   add_executable(td-client-test ${ROOT}/tests/td/client-test.cpp)
   target_link_libraries(td-client-test PRIVATE contrail_core)
   add_executable(td-store-test ${ROOT}/tests/td/store-test.cpp)
@@ -188,6 +196,7 @@ if (CONTRAIL_TESTS)
   target_link_libraries(paste-test PRIVATE contrail_core)
   add_executable(attach-test ${ROOT}/tests/td/attach-test.cpp)
   target_link_libraries(attach-test PRIVATE contrail_core)
+  target_compile_definitions(attach-test PRIVATE CONTRAIL_TEST_DATA="${ROOT}/tests/td/data")
 endif()
 
 # Section calls: signaling and the scripted media also build without WebRTC.

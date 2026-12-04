@@ -1,6 +1,8 @@
 #include "topic_list.hpp"
 
 #include "main_window.hpp"
+#include "scroll_helpers.hpp"
+#include "touch_actions.hpp"
 #include "td/chat_row.hpp"
 #include "td/dates.hpp"
 #include "td/strings.hpp"
@@ -198,10 +200,12 @@ TopicList::Row &TopicList::addRow(std::int32_t id) {
   // Long press (touch) or right click: the topic's menu. It hangs on the box: a box lets go of a popover still open
   // when the list goes, a list row doesn't.
   auto *longPress = gtk_gesture_long_press_new();
+  gtk_gesture_long_press_set_delay_factor(GTK_GESTURE_LONG_PRESS(longPress), 0.8);
   gtk_gesture_single_set_touch_only(GTK_GESTURE_SINGLE(longPress), TRUE);
   Connect<void(GtkGestureLongPress *, double, double)>(longPress, "pressed", [this, row](GtkGestureLongPress *gesture, double x, double y) {
+    if (!TapAllowed()) return;
     gtk_gesture_set_state(GTK_GESTURE(gesture), GTK_EVENT_SEQUENCE_CLAIMED);
-    showContextMenu(row->id, gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row->row)), x, y);
+    showContextMenu(row->id, gtk_list_box_row_get_child(GTK_LIST_BOX_ROW(row->row)), x, y, true);
   });
   gtk_widget_add_controller(row->row, GTK_EVENT_CONTROLLER(longPress));
   auto *rightClick = gtk_gesture_click_new();
@@ -359,21 +363,13 @@ void TopicList::openRow(int index) {
   if (const auto id = topicAt(index)) _window.openTopic(_chat, id);
 }
 
-void TopicList::showContextMenu(std::int32_t id, GtkWidget *parent, double x, double y) {
+void TopicList::showContextMenu(std::int32_t id, GtkWidget *parent, double x, double y, bool touch) {
   const auto topic = _store.topic(_chat, id);
   if (!topic) return;
   auto *menu = g_menu_new();
   g_menu_append(menu, Tr(topic->row.muted ? "lng_context_unmute" : "lng_context_mute").c_str(), "row.mute");
   if (Td::ChatIsUnread(topic->row)) g_menu_append(menu, Tr("lng_context_mark_read").c_str(), "row.read");
   // Pinning, archiving and leaving are for the whole group.
-
-  auto *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
-  g_object_unref(menu);
-  gtk_widget_set_parent(popover, parent);
-  GdkRectangle rect = {int(x), int(y), 1, 1};
-  gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
-  gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
-  DestroyPopoverOnClose(popover);
 
   auto *group = g_simple_action_group_new();
   // This list may be gone by the time an action runs.
@@ -386,9 +382,21 @@ void TopicList::showContextMenu(std::int32_t id, GtkWidget *parent, double x, do
     g_action_map_add_action(G_ACTION_MAP(group), G_ACTION(action));
     g_object_unref(action);
   }
-  gtk_widget_insert_action_group(popover, "row", G_ACTION_GROUP(group));
+  if (touch) {
+    auto *dialog = MakeTouchMenu(G_MENU_MODEL(menu), G_ACTION_GROUP(group));
+    adw_dialog_present(dialog, _window.widget());
+  } else {
+    auto *popover = gtk_popover_menu_new_from_model(G_MENU_MODEL(menu));
+    gtk_widget_set_parent(popover, parent);
+    GdkRectangle rect = {int(x), int(y), 1, 1};
+    gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rect);
+    gtk_popover_set_has_arrow(GTK_POPOVER(popover), FALSE);
+    DestroyPopoverOnClose(popover);
+    gtk_widget_insert_action_group(popover, "row", G_ACTION_GROUP(group));
+    gtk_popover_popup(GTK_POPOVER(popover));
+  }
+  g_object_unref(menu);
   g_object_unref(group);
-  gtk_popover_popup(GTK_POPOVER(popover));
 }
 
 void TopicList::rowAction(std::int32_t id, const std::string &action) {

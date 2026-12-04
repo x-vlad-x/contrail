@@ -1,5 +1,6 @@
 #include "notifications.hpp"
 
+#include "accounts.hpp"
 #include "local_state.hpp"
 #include "main_window.hpp"
 #include "td/message_text.hpp"
@@ -30,7 +31,7 @@ const Type *Cast(const api::Object *object) {
 
 }  // namespace
 
-Notifier::Notifier(Td::Store &store, MainWindow &window) : _store(store), _window(window) {
+Notifier::Notifier(Td::Store &store, MainWindow &window, int slot) : _store(store), _window(window), _slot(slot) {
   _bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
   if (_bus) listen();
   auto &client = _store.client();
@@ -162,7 +163,7 @@ void Notifier::adopt(api::updateActiveNotifications &update) {
     takeHandedOver(group);
   }
   // Read or gone in the meantime: TDLib has nothing active for them.
-  for (const auto &[groupId, handed] : std::exchange(HandedOver(), {})) {
+  for (const auto &[groupId, handed] : std::exchange(HandedOver(_slot), {})) {
     if (_bus) {
       g_dbus_connection_call(_bus, kService, kPath, kService, "CloseNotification", g_variant_new("(u)", handed.shown),
                              nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr, nullptr);
@@ -170,13 +171,13 @@ void Notifier::adopt(api::updateActiveNotifications &update) {
   }
 }
 
-std::map<std::int32_t, Notifier::Handed> &Notifier::HandedOver() {
-  static auto result = std::map<std::int32_t, Handed>();
-  return result;
+std::map<std::int32_t, Notifier::Handed> &Notifier::HandedOver(int slot) {
+  static auto accounts = std::map<int, std::map<std::int32_t, Handed>>();
+  return accounts[slot];
 }
 
 void Notifier::takeHandedOver(Group &group) {
-  auto &handed = HandedOver();
+  auto &handed = HandedOver(_slot);
   const auto it = handed.find(group.id);
   if (it == handed.end()) return;
   group.shown = it->second.shown;
@@ -184,18 +185,24 @@ void Notifier::takeHandedOver(Group &group) {
 }
 
 void Notifier::TakeOver(const std::string &list) {
-  auto &handed = HandedOver();
-  handed.clear();
   auto *parts = g_strsplit(list.c_str(), ",", -1);
   for (auto **part = parts; *part; ++part) {
+    auto slot = 1;
     auto group = 0LL;
     auto shown = 0ULL;
     auto chat = 0LL;
     auto topic = 0LL;
     auto message = 0LL;
-    if (std::sscanf(*part, "%lld:%llu:%lld:%lld:%lld", &group, &shown, &chat, &topic, &message) == 5 && shown) {
-      handed[static_cast<std::int32_t>(group)] = Handed{.shown = static_cast<std::uint32_t>(shown), .chat = chat,
-                                                        .topic = static_cast<std::int32_t>(topic), .message = message};
+    auto fields = std::sscanf(*part, "%d:%lld:%llu:%lld:%lld:%lld", &slot, &group, &shown, &chat, &topic, &message);
+    if (fields != 6) {
+      // A restart requested by a build with only one account.
+      slot = 1;
+      fields = std::sscanf(*part, "%lld:%llu:%lld:%lld:%lld", &group, &shown, &chat, &topic, &message) + 1;
+    }
+    if (fields == 6 && shown) {
+      HandedOver(slot)[static_cast<std::int32_t>(group)] =
+          Handed{.shown = static_cast<std::uint32_t>(shown), .chat = chat,
+                 .topic = static_cast<std::int32_t>(topic), .message = message};
     }
   }
   g_strfreev(parts);
@@ -207,7 +214,7 @@ std::string Notifier::handOver() {
     if (!group.shown || group.notes.empty()) continue;
     if (!result.empty()) result += ',';
     const auto &newest = group.notes.back();
-    result += std::to_string(id) + ':' + std::to_string(group.shown) + ':' + std::to_string(group.chat) + ':'
+    result += std::to_string(_slot) + ':' + std::to_string(id) + ':' + std::to_string(group.shown) + ':' + std::to_string(group.chat) + ':'
         + std::to_string(newest.topic) + ':' + std::to_string(newest.message);
   }
   // Forgotten without closing them: the destructor leaves them on the screen.
@@ -218,7 +225,7 @@ std::string Notifier::handOver() {
 // A notification from the process before this one that TDLib hasn't told about (yet): as much of its group as a tap
 // needs.
 std::optional<Notifier::Group> Notifier::handedGroup(std::uint32_t id) const {
-  for (const auto &[groupId, handed] : HandedOver()) {
+  for (const auto &[groupId, handed] : HandedOver(_slot)) {
     if (handed.shown != id) continue;
     auto group = Group{.id = groupId, .chat = handed.chat, .shown = handed.shown, .adopted = true};
     group.notes.push_back(Note{.message = handed.message, .topic = handed.topic});
@@ -233,7 +240,9 @@ bool Notifier::busy() const {
 
 // Nothing while the user reads the chat already, or doesn't want notifications at all.
 bool Notifier::wanted(const Group &group) const {
-  return Settings().notify && !group.adopted && !(_window.isActive() && _window.currentChat() == group.chat);
+  // Not for the chat on the screen: of this account, in front.
+  const auto onScreen = _window.isActive() && _window.store() == &_store && _window.currentChat() == group.chat;
+  return Settings().notify && !group.adopted && !onScreen;
 }
 
 void Notifier::show(Group &group, bool sound) {
@@ -244,7 +253,12 @@ void Notifier::show(Group &group, bool sound) {
     return;
   }
   const auto *chat = _store.chat(group.chat);
-  const auto summary = chat ? chat->title : std::string("Contrail");
+  auto summary = chat ? chat->title : std::string("Contrail");
+  if (const auto accounts = _window.accounts(); accounts && accounts->multipleReady()) {
+    if (const auto account = accounts->bySlot(_slot); account && !account->name().empty()) {
+      summary += " · " + account->name();
+    }
+  }
   auto body = std::string();
   const auto preview = Settings().preview
       && std::ranges::all_of(group.notes, [](const Note &note) { return note.preview; });
@@ -411,8 +425,8 @@ void Notifier::open(const Group &group) {
     gtk_window_set_startup_id(GTK_WINDOW(_window.widget()), _activationToken.c_str());
   }
   _activationToken.clear();
-  if (newest.topic) _window.openTopic(group.chat, newest.topic, newest.message);
-  else _window.openChat(group.chat, newest.message);
+  // Another account's chat: that account first.
+  _window.openAccountChat(_slot, group.chat, newest.topic, newest.message);
   g_message("notify: opened chat=%lld message=%lld", static_cast<long long>(group.chat),
             static_cast<long long>(newest.message));
 }

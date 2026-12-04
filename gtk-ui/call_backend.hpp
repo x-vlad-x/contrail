@@ -1,4 +1,4 @@
-// One application-wide 1:1 call. TDLib negotiates it; Media carries sound and pictures.
+// An account's 1:1 call. TDLib negotiates it; Media carries sound and pictures.
 #pragma once
 
 #include "call_media.hpp"
@@ -43,6 +43,7 @@ class CallBackend final {
   void rate(int rating, const std::string &comment);
   void dismissRating();
   void setChanged(std::function<void()> callback) { _changed = std::move(callback); }
+  void setCanStart(std::function<bool()> callback) { _canStart = std::move(callback); }
   void setFrames(std::function<void(Calls::Frame, bool local)> callback) { _frame = std::move(callback); }
   [[nodiscard]] const Snapshot &snapshot() const { return _call; }
   [[nodiscard]] bool active() const;
@@ -69,6 +70,7 @@ class CallBackend final {
   std::deque<std::string> _earlySignaling;
   std::size_t _earlySignalingBytes = 0;
   std::function<void()> _changed;
+  std::function<bool()> _canStart;
   std::function<void(Calls::Frame, bool)> _frame;
   std::chrono::steady_clock::time_point _establishedAt;
   int _duration = 0;

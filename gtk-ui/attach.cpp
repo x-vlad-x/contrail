@@ -210,6 +210,7 @@ ClipboardReader::~ClipboardReader() {
 struct AttachDialog::Entry {
   std::int64_t id = 0;
   std::string name;
+  std::string path;
   bool ready = false;      // Prepared.
   AttachFile file;
   GtkWidget *child = nullptr;  // In the flow box.
@@ -234,7 +235,10 @@ std::weak_ptr<AttachDialog> AttachDialog::Show(Args &&args) {
 AttachDialog::AttachDialog(Args &&args) : _args(std::move(args)), _cancellable(g_cancellable_new()) {
   _directory = AttachDirectory();
   build();
+  adw_switch_row_set_active(ADW_SWITCH_ROW(_asDocuments), _args.documents);
+  adw_switch_row_set_active(ADW_SWITCH_ROW(_group), _args.group);
   if (_args.image) {
+    _draftImage = std::shared_ptr<GdkTexture>(GDK_TEXTURE(g_object_ref(_args.image)), g_object_unref);
     prepareImage(std::exchange(_args.image, nullptr));
   } else {
     prepare(_args.paths);
@@ -255,6 +259,22 @@ void AttachDialog::close() {
     _closing = true;
     adw_dialog_force_close(ADW_DIALOG(_dialog));
   }
+}
+
+std::optional<AttachDraft> AttachDialog::takeDraft() {
+  if (_sent || _closing || _entries.empty()) return std::nullopt;
+  auto draft = AttachDraft();
+  draft.image = _draftImage;
+  if (!draft.image) {
+    for (const auto &entry : _entries) draft.paths.push_back(entry->path);
+  }
+  draft.caption = caption();
+  draft.textOnCancel = _args.textOnCancel;
+  draft.replyTo = _args.replyTo;
+  draft.documents = adw_switch_row_get_active(ADW_SWITCH_ROW(_asDocuments));
+  draft.group = adw_switch_row_get_active(ADW_SWITCH_ROW(_group));
+  _args.cancelled = {};
+  return draft;
 }
 
 void AttachDialog::debugAction(const std::string &action) {
@@ -294,6 +314,7 @@ void AttachDialog::debugAction(const std::string &action) {
             int(gtk_widget_get_visible(_group)), int(gtk_widget_get_sensitive(_sendButton)),
             gtk_widget_get_visible(_refused) ? gtk_label_get_text(GTK_LABEL(_refused)) : "",
             adw_dialog_get_title(ADW_DIALOG(_dialog)));
+  g_message("attach caption: \"%s\"", caption().c_str());
 }
 
 void AttachDialog::build() {
@@ -445,6 +466,7 @@ void AttachDialog::prepareImage(GdkTexture *image) {
 void AttachDialog::startPreparing(const std::string &path, GdkTexture *image) {
   const auto id = ++_nextId;
   addEntry(id, image ? std::string() : path.substr(path.rfind('/') + 1));
+  _entries.back()->path = path;
   auto *job = new Job{.path = path, .image = image, .directory = _directory};
   struct Context {
     std::weak_ptr<bool> alive;
@@ -483,7 +505,11 @@ void AttachDialog::addEntry(std::int64_t id, const std::string &name) {
   gtk_widget_set_size_request(spinner, 24, 24);
   adw_bin_set_child(ADW_BIN(entry->slot), spinner);
   gtk_overlay_set_child(GTK_OVERLAY(overlay), entry->slot);
-  auto *remove = MakeIconButton("window-close-symbolic", Tr("lng_box_remove").c_str(), "osd");
+  auto *remove = MakeIconButton("window-close-symbolic", Tr("lng_box_remove").c_str(), "flat");
+  auto *removeIcon = gtk_button_get_child(GTK_BUTTON(remove));
+  gtk_widget_add_css_class(removeIcon, "attach-remove-icon");
+  gtk_widget_set_halign(removeIcon, GTK_ALIGN_CENTER);
+  gtk_widget_set_valign(removeIcon, GTK_ALIGN_CENTER);
   gtk_widget_add_css_class(remove, "circular");
   gtk_widget_add_css_class(remove, "attach-remove");
   gtk_widget_set_halign(remove, GTK_ALIGN_END);

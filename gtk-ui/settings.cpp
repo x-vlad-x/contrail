@@ -1,5 +1,6 @@
 #include "settings.hpp"
 
+#include "accounts.hpp"
 #include "local_state.hpp"
 #include "main_window.hpp"
 #include "notifications.hpp"
@@ -33,7 +34,7 @@ SettingsView::SettingsView(Td::Store &store, MainWindow &window) : _store(store)
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(view), adw_header_bar_new());
   auto *prefs = adw_preferences_page_new();
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(view), prefs);
-  buildAccount(prefs);
+  buildAccounts(prefs);
   buildNotifications(prefs);
   buildBackground(prefs);
   buildOther(prefs);
@@ -48,22 +49,44 @@ SettingsView::~SettingsView() {
   g_object_unref(_page);
 }
 
-void SettingsView::buildAccount(GtkWidget *prefs) {
+// Every account signed in on this device, the one shown with a check mark: a tap on another shows it. "Add Account"
+// while there is room, as the phone apps have it.
+void SettingsView::buildAccounts(GtkWidget *prefs) {
   auto *group = adw_preferences_group_new();
-  const auto self = _store.selfId();
-  _account = adw_action_row_new();
-  const auto *user = _store.user(self);
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_account), user ? Escape(Td::DisplayName(*user)).c_str() : "");
-  adw_action_row_set_subtitle(ADW_ACTION_ROW(_account), Escape(AccountSubtitle({}, user ? user->username : "")).c_str());
-  adw_action_row_add_prefix(ADW_ACTION_ROW(_account), MakeUserAvatar(_store, self, 48));
-  adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _account);
-  // The store keeps no phone numbers: only this row shows one.
-  _store.client().request<api::user>(api::make_object<api::getMe>(), _lifetime, [this](api::user &me) {
-    _phone = me.phone_number_;
-    const auto username = me.usernames_ && !me.usernames_->active_usernames_.empty()
-        ? me.usernames_->active_usernames_.front() : std::string();
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(_account), Escape(AccountSubtitle(_phone, username)).c_str());
-  }, [](api::error &) {});
+  const auto accounts = GetApp().accounts;
+  static const auto none = std::vector<std::unique_ptr<Account>>();
+  for (const auto &account : accounts ? accounts->all() : none) {
+    auto &store = account->store();
+    const auto self = store.selfId();
+    const auto *user = store.user(self);
+    const auto &display = account->display();
+    auto *row = adw_action_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Escape(user ? Td::DisplayName(*user) : display.name).c_str());
+    adw_action_row_set_subtitle(ADW_ACTION_ROW(row),
+                                Escape(AccountSubtitle(display.phone, user ? user->username : display.username)).c_str());
+    adw_action_row_add_prefix(ADW_ACTION_ROW(row), MakeUserAvatar(store, self, 48));
+    const auto slot = account->slot();
+    if (&store == &_store) {
+      _account = row;
+      _phone = display.phone;
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row), gtk_image_new_from_icon_name("object-select-symbolic"));
+    } else {
+      gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
+      adw_action_row_add_suffix(ADW_ACTION_ROW(row), gtk_image_new_from_icon_name("go-next-symbolic"));
+      Connect<void(AdwActionRow *)>(row, "activated", [this, slot](AdwActionRow *) { _window.showAccount(slot); });
+    }
+    _accountRows[slot] = row;
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
+  }
+  if (accounts && accounts->canAdd()) {
+    _addAccount = adw_button_row_new();
+    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_addAccount), Tr("lng_menu_add_account").c_str());
+    adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(_addAccount), "list-add-symbolic");
+    Connect<void(AdwButtonRow *)>(_addAccount, "activated", [](AdwButtonRow *) {
+      if (const auto accounts = GetApp().accounts) accounts->add();
+    });
+    adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _addAccount);
+  }
 
   auto *saved = adw_button_row_new();
   adw_preferences_row_set_title(ADW_PREFERENCES_ROW(saved), Tr("lng_saved_messages").c_str());
@@ -141,7 +164,7 @@ void SettingsView::switched(const std::string &key, bool value) {
   SetSettings(settings);
   syncSensitive();
   if (key == "background") _window.backgroundChanged();
-  if (key == "notify" && _window.notifier()) _window.notifier()->settingsChanged();
+  if (key == "notify" && _window.accounts()) _window.accounts()->notificationSettingsChanged();
 }
 
 // Sound and the text of a message mean nothing without notifications.
@@ -154,10 +177,27 @@ void SettingsView::syncSensitive() {
 
 void SettingsView::debugState() const {
   const auto &settings = Settings();
-  g_message("settings: notify=%d sound=%d preview=%d background=%d account=\"%s\" phone=%s", int(settings.notify),
-            int(settings.sound), int(settings.preview), int(settings.background),
+  auto accounts = std::string();
+  for (const auto &[slot, row] : _accountRows) {
+    accounts += (accounts.empty() ? "" : ";") + std::to_string(slot) + ":\"" + adw_preferences_row_get_title(ADW_PREFERENCES_ROW(row))
+        + "\"" + (row == _account ? "*" : "");
+  }
+  g_message("settings: notify=%d sound=%d preview=%d background=%d account=\"%s\" phone=%s accounts=[%s] add=%d",
+            int(settings.notify), int(settings.sound), int(settings.preview), int(settings.background),
             _account ? adw_preferences_row_get_title(ADW_PREFERENCES_ROW(_account)) : "",
-            _phone.empty() ? "-" : _phone.c_str());
+            _phone.empty() ? "-" : _phone.c_str(), accounts.c_str(), int(_addAccount != nullptr));
+}
+
+void SettingsView::debugAccount(const std::string &what) {
+  if (what == "add") {
+    if (_addAccount) g_signal_emit_by_name(_addAccount, "activated");
+    else g_message("settings: no Add Account");
+    return;
+  }
+  const auto it = _accountRows.find(std::atoi(what.c_str()));
+  if (it == _accountRows.end()) g_message("settings: no account %s", what.c_str());
+  else if (it->second == _account) g_message("settings: account %s is the one shown", what.c_str());
+  else g_signal_emit_by_name(it->second, "activated");
 }
 
 void SettingsView::debugSet(const std::string &key, bool value) {
@@ -170,13 +210,21 @@ void SettingsView::debugSet(const std::string &key, bool value) {
 }
 
 void ConfirmLogOut(GtkWidget *parent) {
+  const auto slot = GetApp().accounts ? GetApp().accounts->activeSlot() : 0;
   auto *dialog = adw_alert_dialog_new(Tr("lng_sure_logout").c_str(), nullptr);
+  // A call of this account would end without a word otherwise (UX-088).
+  if (GetApp().accounts && GetApp().accounts->inCall(slot)) {
+    adw_alert_dialog_set_body(ADW_ALERT_DIALOG(dialog),
+        Translated("The call going on in this account will end.", "Текущий звонок этого аккаунта завершится.",
+                   "Поточний дзвінок цього облікового запису завершиться.").c_str());
+  }
   adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", Tr("lng_cancel").c_str(), "logout",
                                  Tr("lng_settings_logout").c_str(), nullptr);
   adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "logout", ADW_RESPONSE_DESTRUCTIVE);
   adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
-  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response", [](AdwAlertDialog *, const char *response) {
-    if (g_strcmp0(response, "logout") == 0 && GetApp().session) GetApp().session->logOut();
+  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response", [slot](AdwAlertDialog *, const char *response) {
+    const auto accounts = GetApp().accounts;
+    if (g_strcmp0(response, "logout") == 0 && accounts) accounts->logOut(slot);
   });
   adw_dialog_present(ADW_DIALOG(dialog), parent);
 }

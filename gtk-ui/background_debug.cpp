@@ -44,6 +44,9 @@ bool RunBackgroundCommand(MainWindow &window, const std::string &name, const std
     if (auto *settings = window.settingsView(); settings && gap != std::string::npos) {
       settings->debugSet(rest.substr(0, gap), std::atoi(rest.c_str() + gap + 1) != 0);
     }
+  } else if (name == "settings-account") {
+    if (auto *settings = window.settingsView()) settings->debugAccount(rest);
+    else g_message("settings: closed");
   } else if (name == "settings-about") {
     window.showAbout();
   } else if (name == "settings-logout") {

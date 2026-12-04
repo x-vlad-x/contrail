@@ -105,6 +105,11 @@ Phosh shows call notification actions on the lock screen. Full-screen controls n
 which FuriOS offers to the native packages. For emoji in messages, install a color emoji font such as Noto Color
 Emoji if your system has none.
 
+FuriOS asks every GTK app to draw with OpenGL. On phones with the Android graphics driver (libhybris), Contrail
+draws with Vulkan instead: on the FLX1s+ it scrolls and opens chats more smoothly and needs less memory. To go back
+to OpenGL, start it with `CONTRAIL_GSK_RENDERER=gl`; for the Flatpak:
+`flatpak override --user --env=CONTRAIL_GSK_RENDERER=gl io.github.x_vlad_x.Contrail`.
+
 ## Checking the download
 
 ```sh

@@ -1,5 +1,7 @@
 #include "live_location.hpp"
 
+#include "accounts.hpp"
+#include "app.hpp"
 #include "location_ui.hpp"
 #include "map_view.hpp"
 #include "td/dates.hpp"
@@ -301,9 +303,11 @@ void LiveLocations::debugUpdate() {
   acquire();
 }
 
-LiveLocations &Live() {
-  static auto instance = LiveLocations();
-  return instance;
+LiveLocations &Live(Td::Store &store) {
+  for (const auto &account : GetApp().accounts->all()) {
+    if (&account->store() == &store) return account->liveLocations();
+  }
+  g_assert_not_reached();
 }
 
 }  // namespace Contrail

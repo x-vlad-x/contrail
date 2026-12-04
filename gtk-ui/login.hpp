@@ -15,6 +15,8 @@ class LoginView final {
   [[nodiscard]] GtkWidget *widget() const { return _root; }
   // A state that needs an answer from the user.
   void show(Td::api::AuthorizationState &state);
+  // Another account is being added: a Cancel under the phone number leads back to the one before.
+  void setCancel(std::function<void()> cancel);
   // Testing: fills a step ("phone", "code", "password", "name First Last") and submits it.
   void debugSubmit(const std::string &step, const std::string &value);
 
@@ -64,6 +66,7 @@ class LoginView final {
   Page _passwordPage;
   Page _signupPage;
   GtkWidget *_phone = nullptr;
+  GtkWidget *_cancel = nullptr;
   GtkWidget *_code = nullptr;
   GtkWidget *_email = nullptr;
   GtkWidget *_emailCode = nullptr;
