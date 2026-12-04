@@ -196,6 +196,7 @@ if (CONTRAIL_TESTS)
   target_link_libraries(paste-test PRIVATE contrail_core)
   add_executable(attach-test ${ROOT}/tests/td/attach-test.cpp)
   target_link_libraries(attach-test PRIVATE contrail_core)
+  target_compile_definitions(attach-test PRIVATE CONTRAIL_TEST_DATA="${ROOT}/tests/td/data")
 endif()
 
 # Section calls: signaling and the scripted media also build without WebRTC.
