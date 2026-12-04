@@ -69,6 +69,13 @@
     <content_attribute id="social-location">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.5.0" date="2026-12-04" type="stable">
+      <description>
+        <p>Up to five Telegram accounts, switched from the menu. Bots' commands and keyboards. A fullscreen viewer
+          for the chat's photos and videos: swipes, zoom, long captions kept short, videos that play at once with
+          their download shown. Swipes to reply and to manage chats, and smoother chats on the phone.</p>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-11-28" type="stable">
       <description>
         <p>Videos, GIFs and files open again on the phone: the Flatpak of 0.4.0 downloaded them and then nothing

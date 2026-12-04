@@ -1,10 +1,11 @@
 <p align="center"><img src="https://raw.githubusercontent.com/x-vlad-x/contrail/main/packaging/io.github.x_vlad_x.Contrail.svg" width="96" alt=""></p>
 
-# Contrail 0.4.1
+# Contrail 0.5.0
 
 **Contrail**, a native GNOME (GTK4 + libadwaita) Telegram client for Linux phones, built on
-[TDLib](https://github.com/tdlib/td), Telegram's library for clients. 0.4.1 fixes videos, GIFs and files that
-didn't open in the Flatpak of 0.4.0, and adds Telegram's buttons to the unread mentions and reactions in a chat.
+[TDLib](https://github.com/tdlib/td), Telegram's library for clients. 0.5.0 adds several accounts, bots'
+commands and keyboards, a fullscreen viewer for photos and videos, and touch gestures, and makes chats smoother on
+the phone.
 Contrail is made for FuriOS on the FuriPhone FLX1s and comes for ARM64 only, as a Flatpak and a DEB. Contrail is
 an unofficial client that uses the Telegram API; it is not affiliated with or endorsed by Telegram.
 
@@ -35,12 +36,12 @@ Updates then come through the app store or `flatpak update`. If you installed a 
 
 | Your system | File (ARM64) |
 | --- | --- |
-| FuriOS, Mobian, PureOS and other Debian-based systems | `contrail_0.4.1-1_arm64.deb` |
-| Any Phosh system with Flatpak | `Contrail-0.4.1-aarch64.flatpak` |
+| FuriOS, Mobian, PureOS and other Debian-based systems | `contrail_0.5.0-1_arm64.deb` |
+| Any Phosh system with Flatpak | `Contrail-0.5.0-aarch64.flatpak` |
 
 ```sh
-sudo apt install ./contrail_0.4.1-1_arm64.deb              # DEB
-flatpak install --user ./Contrail-0.4.1-aarch64.flatpak    # Flatpak
+sudo apt install ./contrail_0.5.0-1_arm64.deb              # DEB
+flatpak install --user ./Contrail-0.5.0-aarch64.flatpak    # Flatpak
 ```
 
 No building and no Telegram API keys are needed. `README.md` below is the installation guide: what each package
@@ -60,7 +61,27 @@ needs, where your account is kept, and the move from the earlier SSH install (`c
 - **x86_64 computers stay on 0.3.1**, as do the RPM and the AppImage: since 0.4.0 Contrail comes for ARM64 only.
   0.3.1's files stay on [its release page](https://github.com/x-vlad-x/contrail/releases/tag/v0.3.1).
 
-## What's new in 0.4.1
+## What's new in 0.5.0
+
+- **Several accounts**: up to five Telegram accounts, switched from the menu, which shows the current one and the
+  unread counts of the others. Each account comes back to its chat and drafts; a call goes on across a switch and
+  names its account; a voice recording isn't lost without a question; links and contacts open in the account
+  they came from.
+- **Bots**: their commands are suggested as you type "/", and their reply and inline keyboards work in the chat.
+- **A fullscreen viewer for photos and videos**: the photos follow the finger, swipe by speed and have their
+  neighbours ready; pinch and double tap zoom, a swipe up or down closes. The chat's photos and videos are one
+  gallery, with an album opened behind a spoiler shown in full. Long captions keep to three lines until a tap.
+  Videos play in the viewer as soon as they open, with play / pause in the middle and how much has downloaded
+  while they come; videos that the phone's hardware decoder refused now play.
+- **Touch gestures**: swipe a message to reply, swipe a chat in the list to archive or manage it, menus at the
+  bottom of the screen, a shorter long press, and back swipes left to the window's navigation.
+- **Smoother on the phone**: chats open, scroll and close without stalls, the history is built and torn down in
+  short slices, the list decodes pictures off the main thread, and on FuriOS GTK draws with Vulkan. A first tap on
+  a chat counts even while its photos load.
+- **Easier to reach**: larger touch targets, clearer selected states, readable times and typing status with any
+  accent color, named controls for screen readers and messages reached by keyboard.
+
+## Earlier, in 0.4.1
 
 - **Files open on the phone again.** In the Flatpak of 0.4.0 a tap on a video, a GIF, a sticker or a file
   downloaded it, and then nothing came: GTK 4.20 and later hand a `file://` address to the desktop portal as it
@@ -251,16 +272,11 @@ recording video messages, folders, multiple accounts. Secret chats aren't planne
 - The Flatpak of this release was installed on the FuriPhone FLX1s (FuriOS 14, Phosh), in a Flatpak installation
   of its own, and started on an offline, made-up account (`tools/smoke-test.sh`): the chats, a chat, the settings
   and About. The DEB was unpacked on the FLX1s and its program started the same way.
-- On the FLX1s with a real account, a build of this code as a Flatpak in an installation of its own: a video from
-  Saved Messages opens in the system's player (Celluloid), where 0.4.0 downloaded it and did nothing. The buttons
-  to the unread mentions and reactions were walked on the phone on the scripted account (a tap to the oldest, read
-  once seen, all read with a long press, the "@" leaving the chat list, the count on the arrow), not on the real
-  one: it had no unread mentions or reactions at the time.
-- 0.4.0's checks on the FLX1s with a real account (signing in and out, messages, notifications, calls with video,
-  a day in the background, the restart without the window, the update from 0.3) hold for this code: 0.4.1 changes
-  only how files are handed to the system, the chat's buttons and the mention badge in the list.
+- On the FLX1s with a real account, builds of this code as the test Flatpak on the same profile: the viewer's long
+  captions, swiping through a channel's photos and an album behind a spoiler, and videos opening in the viewer.
+  Accounts, bots and gestures were walked on the scripted account (below).
 - Every screen and action on the scripted account in a virtual display (`tools/td-ui-test.sh`): the chat list,
-  reading and writing, topics, forwarding, pinned messages, reactions and the new buttons, places and live
+  reading and writing, topics, forwarding, pinned messages, reactions, the buttons to unread mentions, places and live
   locations, the photo viewer, voice messages and music, recording, sending files and pasting, links, settings,
   notifications, the background, proxies and calls.
 - Not checked on the phone with these builds: stickers and GIFs opening (they take the same way as videos),
@@ -271,8 +287,8 @@ recording video messages, folders, multiple accounts. Secret chats aren't planne
 
 GNU General Public License, version 3, with the OpenSSL exception, the same as Telegram Desktop. TDLib is under
 the Boost Software License 1.0, and the packages contain other libraries under their own licenses; see
-`LICENSES.md`. `Contrail-0.4.1-sources.tar.gz` holds Contrail's sources; the
-`Contrail-0.4.1-corresponding-sources.tar.part*` files (see `SOURCES.md`) hold everything else the packages are
+`LICENSES.md`. `Contrail-0.5.0-sources.tar.gz` holds Contrail's sources; the
+`Contrail-0.5.0-corresponding-sources.tar.part*` files (see `SOURCES.md`) hold everything else the packages are
 built from. Checksums: `SHA256SUMS`.
 
 Telegram is a trademark of Telegram FZ-LLC.
