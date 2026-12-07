@@ -231,7 +231,7 @@ class ProxyView::Editor final {
 
 // --- the page -------------------------------------------------------------------
 
-ProxyView::ProxyView(Td::Store &store, MainWindow &window) : _store(store), _window(window) {
+ProxyView::ProxyView(Td::Store &store) : _store(store) {
   auto *view = adw_toolbar_view_new();
   adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(view), adw_header_bar_new());
   auto *prefs = adw_preferences_page_new();
@@ -396,10 +396,11 @@ void ProxyView::useChanged(bool use) {
 }
 
 void ProxyView::edit(const Entry *entry) {
-  if (_editor || !_window.widget()) return;
+  // Over the window the page is in, whichever that is.
+  if (_editor || !gtk_widget_get_root(GTK_WIDGET(_page))) return;
   const auto id = entry ? entry->id : 0;
   _editor = std::make_unique<Editor>(
-      _window.widget(), entry ? entry->proxy.get() : nullptr,
+      GTK_WIDGET(_page), entry ? entry->proxy.get() : nullptr,
       [this, id](api::object_ptr<api::proxy> proxy) {
         const auto failed = [](api::error &error) { ShowToast(error.message_); };
         const auto added = [this](api::addedProxy &) { reload(); };
@@ -452,8 +453,9 @@ void ProxyView::debugRemove(int index) {
   if (index >= 0 && std::size_t(index) < _entries.size()) remove(_entries[std::size_t(index)].id);
 }
 
-void ConfirmAddProxy(MainWindow &window, api::object_ptr<api::proxy> proxy) {
-  if (!proxy || !window.widget() || !window.store()) return;
+void ConfirmAddProxy(GtkWidget *parent, api::object_ptr<api::proxy> proxy,
+                     std::function<void(api::object_ptr<api::proxy>)> add) {
+  if (!proxy || !parent || !add) return;
   const auto body = Address(*proxy) + " (" + ProxyTypeName(proxy->type_.get()) + ")";
   auto *dialog = adw_alert_dialog_new(Tr("lng_proxy_box_title").c_str(), body.c_str());
   adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", Tr("lng_cancel").c_str(), "connect",
@@ -462,11 +464,18 @@ void ConfirmAddProxy(MainWindow &window, api::object_ptr<api::proxy> proxy) {
   adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
   auto shared = std::make_shared<api::object_ptr<api::proxy>>(std::move(proxy));
   Connect<void(AdwAlertDialog *, const char *)>(dialog, "response",
-      [shared, action = window.accountAction()](AdwAlertDialog *, const char *response) {
+      [shared, add = std::move(add)](AdwAlertDialog *, const char *response) {
     if (g_strcmp0(response, "connect") != 0 || !*shared) return;
-    action.send(api::make_object<api::addProxy>(std::move(*shared), true, ""));
+    add(std::move(*shared));
   });
-  adw_dialog_present(ADW_DIALOG(dialog), window.widget());
+  adw_dialog_present(ADW_DIALOG(dialog), parent);
+}
+
+void ConfirmAddProxy(MainWindow &window, api::object_ptr<api::proxy> proxy) {
+  if (!window.store()) return;
+  ConfirmAddProxy(window.widget(), std::move(proxy), [action = window.accountAction()](api::object_ptr<api::proxy> proxy) {
+    action.send(api::make_object<api::addProxy>(std::move(proxy), true, ""));
+  });
 }
 
 }  // namespace Contrail
