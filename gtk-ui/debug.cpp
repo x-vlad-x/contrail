@@ -1,6 +1,7 @@
 // Remote control for testing on the phone without touching it (only with CONTRAIL_DEBUG=1):
 //   tools/phone.sh td-cmd 'tree'
-// Commands: tree (what is on the screen, into the log) | login phone|code|password|name TEXT | chat N | back
+// Commands: tree (what is on the screen, into the log) | login phone|code|password|name TEXT | login type TEXT (the
+//   phone number typed, not sent) | login state (the page shown, the number, the connection) | chat N | back
 //   state (of the open chat) | scroll top|bottom|PIXELS | send TEXT | type TEXT (a draft) | reply | edit TEXT | delete
 //   perf-stats [raw] (frame presentation, UI work, and TDLib dispatch timings)
 //   delay-links MS (scenario only) | current-chat (chat and topic IDs, including the empty page)
@@ -44,7 +45,7 @@
 //   Bots (bot_panel.cpp): bot-state | bot-menu | bot-command N | bot-start | bot-suggest TEXT | keyboard-toggle
 //   keyboard-tap ROW COL (the reply keyboard); the inline keyboard's buttons are the message's taps after its media
 //   mem-guard (its state) | mem-simulate low|critical | notify-state | notify-do CHAT open|read|reply TEXT (as its
-//   buttons) | proxy (opens the list, over the settings) | proxy-state | proxy-add TYPE SERVER PORT [SECRET | USER
+//   buttons) | proxy (opens the list, over the settings or the login) | proxy-state | proxy-add TYPE SERVER PORT [SECRET | USER
 //   PASSWORD] (through the dialog; TYPE socks5, http or mtproto) | proxy-edit N TYPE ... | proxy-use 0|1
 //   proxy-enable N | proxy-remove N | proxy-link URL | link URL (as a tap on it) | net-state | net-simulate none|mobile|wifi (as if the network changed)
 //   viewer-state (the photo viewer: the size shown, its zoom, textures alive) | viewer-save | viewer-close | viewer-pinch SCALE
