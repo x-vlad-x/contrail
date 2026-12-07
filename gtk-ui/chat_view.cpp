@@ -1438,10 +1438,8 @@ void ChatView::showPinnedList() {
             auto color = 0;
             DescribeSender(_store, *message, name, color);
             auto *row = adw_action_row_new();
-            adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row),
-                                          Escape(name + " · " + Td::FormatListDate(message->date_)).c_str());
-            adw_action_row_set_subtitle(ADW_ACTION_ROW(row),
-                                        Escape(Td::OneLine(Td::MessagePreview(*message, _store))).c_str());
+            SetRowTitle(row, name + " · " + Td::FormatListDate(message->date_));
+            SetRowSubtitle(row, Td::OneLine(Td::MessagePreview(*message, _store)));
             adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(row), 2);
             gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
             AttachData(row, "contrail-message", std::make_unique<std::int64_t>(message->id_));

@@ -145,14 +145,21 @@ int Count(std::int64_t chat) {
   return chat == kShowcaseId ? kShowcaseMessages : MessagesInChat();
 }
 
+// CONTRAIL_SCENARIO_MARKUP=1: names, titles and texts end with what Pango markup would read as tags
+// (tools/td-ui-test.sh): they must show as they are, with no warnings.
+std::string Risky(const std::string &text) {
+  static const auto on = g_getenv("CONTRAIL_SCENARIO_MARKUP") != nullptr;
+  return on && !text.empty() ? text + " > ^ \u2022 ^ < & <b>x</b>" : text;
+}
+
 api::object_ptr<api::formattedText> Formatted(const std::string &text) {
-  return api::make_object<api::formattedText>(text, std::vector<api::object_ptr<api::textEntity>>());
+  return api::make_object<api::formattedText>(Risky(text), std::vector<api::object_ptr<api::textEntity>>());
 }
 
 api::object_ptr<api::user> MakeUser(std::int64_t id, const std::string &first, const std::string &last) {
   auto user = api::make_object<api::user>();
   user->id_ = id;
-  user->first_name_ = first;
+  user->first_name_ = Risky(first);
   user->last_name_ = last;
   user->type_ = api::make_object<api::userTypeRegular>();
   user->status_ = api::make_object<api::userStatusOffline>(kNow - 3600);
@@ -763,7 +770,7 @@ class ScenarioTransport final : public Transport {
       auto chat = api::make_object<api::chat>();
       chat->id_ = id;
       chat->type_ = api::make_object<api::chatTypePrivate>(id);
-      chat->title_ = "Friend " + std::to_string(i);
+      chat->title_ = Risky("Friend " + std::to_string(i));
       chat->unread_count_ = i % 4 == 0 ? i : 0;
       chat->last_read_inbox_message_id_ = (MessagesInChat() - chat->unread_count_) * kIdStep;
       chat->notification_settings_ = api::make_object<api::chatNotificationSettings>();
@@ -840,7 +847,7 @@ class ScenarioTransport final : public Transport {
     auto chat = api::make_object<api::chat>();
     chat->id_ = id;
     chat->type_ = std::move(type);
-    chat->title_ = title;
+    chat->title_ = Risky(title);
     chat->notification_settings_ = api::make_object<api::chatNotificationSettings>();
     if (!text.empty()) chat->last_message_ = MakeMessage(id, kIdStep, sender, kNow - 7200, text);
     if (order) {
@@ -893,7 +900,7 @@ class ScenarioTransport final : public Transport {
     auto chat = api::make_object<api::chat>();
     chat->id_ = id;
     chat->type_ = api::make_object<api::chatTypePrivate>(id);
-    chat->title_ = id == kSelfId ? selfTitle() : "Chat " + std::to_string(id);
+    chat->title_ = Risky(id == kSelfId ? selfTitle() : "Chat " + std::to_string(id));
     chat->notification_settings_ = api::make_object<api::chatNotificationSettings>();
     chat->notification_settings_->sound_id_ = 1;
     return chat;
@@ -1880,7 +1887,7 @@ class ScenarioTransport final : public Transport {
         g_message("Scenario: callback \"%s\" on %lld", payload.c_str(), (long long)(request.message_id_ / kIdStep));
         auto result = api::make_object<api::callbackQueryAnswer>();
         if (payload == "hello") {
-          result->text_ = "Hello back!";
+          result->text_ = Risky("Hello back!");
         } else if (payload == "alert") {
           result->text_ = "An alert from the bot";
           result->show_alert_ = true;
@@ -2842,7 +2849,7 @@ class ScenarioTransport final : public Transport {
 
   api::object_ptr<api::forumTopic> forumTopic(const Topic &topic) {
     auto info = api::make_object<api::forumTopicInfo>(
-        kForumId, topic.id, topic.name, api::make_object<api::forumTopicIcon>(0x6FB9F0, 0), kNow - 86400 * 30,
+        kForumId, topic.id, Risky(topic.name), api::make_object<api::forumTopicIcon>(0x6FB9F0, 0), kNow - 86400 * 30,
         api::make_object<api::messageSenderUser>(kForumUsers), topic.id == 1, false, topic.closed, false, false);
     auto result = api::make_object<api::forumTopic>();
     result->info_ = std::move(info);
@@ -2903,7 +2910,7 @@ class ScenarioTransport final : public Transport {
     auto chat = api::make_object<api::chat>();
     chat->id_ = kForumId;
     chat->type_ = api::make_object<api::chatTypeSupergroup>(kForumGroupId, false);
-    chat->title_ = "Contrail Club";
+    chat->title_ = Risky("Contrail Club");
     // Its members write, but send no media: the attach dialog doesn't open there.
     chat->permissions_ = api::make_object<api::chatPermissions>();
     chat->permissions_->can_send_basic_messages_ = true;

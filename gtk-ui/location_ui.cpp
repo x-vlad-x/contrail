@@ -595,24 +595,20 @@ void LocationPicker::refreshRows() {
                           : Translated("Locating…", "Определение местоположения…", "Визначення місцезнаходження…");
     }
   }
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_sendRow), Escape(title).c_str());
-  adw_action_row_set_subtitle(ADW_ACTION_ROW(_sendRow), Escape(subtitle).c_str());
+  SetRowTitle(_sendRow, title);
+  SetRowSubtitle(_sendRow, subtitle);
   gtk_widget_set_sensitive(_sendRow, point.has_value() && (chooseOnMap || _fix));
   if (_liveRow) {
     const auto sharing = Live(_store).sharingIn(_target.chat) != 0;
     if (sharing) {
-      adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_liveRow), Escape(Tr("lng_group_call_screen_share_stop")).c_str());
-      adw_action_row_set_subtitle(ADW_ACTION_ROW(_liveRow), Escape(Tr("lng_live_location")).c_str());
+      SetRowTitle(_liveRow, Tr("lng_group_call_screen_share_stop"));
+      SetRowSubtitle(_liveRow, Tr("lng_live_location"));
       gtk_widget_add_css_class(_liveRow, "error");
     } else {
-      adw_preferences_row_set_title(
-          ADW_PREFERENCES_ROW(_liveRow),
-          Escape(Translated("Share My Live Location", "Транслировать геопозицию", "Транслювати геопозицію")).c_str());
-      adw_action_row_set_subtitle(ADW_ACTION_ROW(_liveRow),
-                                  Escape(Translated("Updated in real time as you move",
-                                                    "Обновляется в реальном времени, пока вы перемещаетесь",
-                                                    "Оновлюється в реальному часі, поки ви рухаєтеся"))
-                                      .c_str());
+      SetRowTitle(_liveRow, Translated("Share My Live Location", "Транслировать геопозицию", "Транслювати геопозицію"));
+      SetRowSubtitle(_liveRow, Translated("Updated in real time as you move",
+                                          "Обновляется в реальном времени, пока вы перемещаетесь",
+                                          "Оновлюється в реальному часі, поки ви рухаєтеся"));
       gtk_widget_remove_css_class(_liveRow, "error");
     }
     gtk_widget_set_sensitive(_liveRow, sharing || _fix.has_value());
@@ -706,8 +702,8 @@ void LocationPicker::showVenues(std::vector<Venue> venues, bool failed) {
   gtk_list_box_remove_all(GTK_LIST_BOX(_venues));
   for (const auto &venue : venues) {
     auto *row = adw_action_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Escape(venue.title).c_str());
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), Escape(venue.address).c_str());
+    SetRowTitle(row, venue.title);
+    SetRowSubtitle(row, venue.address);
     adw_action_row_set_subtitle_lines(ADW_ACTION_ROW(row), 1);
     adw_action_row_add_prefix(ADW_ACTION_ROW(row), RowIcon("contrail-map-pin-symbolic", "venue"));
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);

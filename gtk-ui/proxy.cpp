@@ -46,7 +46,7 @@ enum TypeIndex : guint { kSocks5 = 0, kHttp = 1, kMtproto = 2 };
 
 [[nodiscard]] GtkWidget *EntryRow(GtkWidget *group, const std::string &title) {
   auto *row = adw_entry_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title.c_str());
+  SetRowTitle(row, title);
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), row);
   return row;
 }
@@ -100,7 +100,7 @@ class ProxyView::Editor final {
     auto *page = adw_preferences_page_new();
     auto *group = adw_preferences_group_new();
     _type = adw_combo_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_type), Translated("Type", "Тип", "Тип").c_str());
+    SetRowTitle(_type, Translated("Type", "Тип", "Тип"));
     const char *types[] = {"SOCKS5", "HTTP", "MTProto", nullptr};
     auto *model = gtk_string_list_new(types);
     adw_combo_row_set_model(ADW_COMBO_ROW(_type), G_LIST_MODEL(model));
@@ -112,7 +112,7 @@ class ProxyView::Editor final {
     adw_entry_row_set_input_purpose(ADW_ENTRY_ROW(_port), GTK_INPUT_PURPOSE_DIGITS);
     _username = EntryRow(group, Tr("lng_proxy_box_username"));
     _password = adw_password_entry_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_password), Tr("lng_proxy_box_password").c_str());
+    SetRowTitle(_password, Tr("lng_proxy_box_password"));
     adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _password);
     _secret = EntryRow(group, Tr("lng_proxy_box_secret"));
     adw_preferences_page_add(ADW_PREFERENCES_PAGE(page), ADW_PREFERENCES_GROUP(group));
@@ -240,7 +240,7 @@ ProxyView::ProxyView(Td::Store &store, MainWindow &window) : _store(store), _win
   auto *top = adw_preferences_group_new();
   adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(top), Tr("lng_proxy_about").c_str());
   _use = adw_switch_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_use), Tr("lng_proxy_use_custom").c_str());
+  SetRowTitle(_use, Tr("lng_proxy_use_custom"));
   Connect<void(GObject *, GParamSpec *)>(_use, "notify::active", [this](GObject *row, GParamSpec *) {
     if (!_syncing) useChanged(adw_switch_row_get_active(ADW_SWITCH_ROW(row)));
   });
@@ -250,7 +250,7 @@ ProxyView::ProxyView(Td::Store &store, MainWindow &window) : _store(store), _win
   _group = adw_preferences_group_new();
   adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(_group), Tr("lng_proxy_box_table_title").c_str());
   auto *add = adw_button_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(add), Tr("lng_proxy_add").c_str());
+  SetRowTitle(add, Tr("lng_proxy_add"));
   adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(add), "list-add-symbolic");
   Connect<void(AdwButtonRow *)>(add, "activated", [this](AdwButtonRow *) { edit(nullptr); });
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(_group), add);
@@ -297,8 +297,7 @@ void ProxyView::rebuild() {
   GtkCheckButton *radios = nullptr;
   for (const auto &entry : _entries) {
     auto *row = adw_action_row_new();
-    adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Address(*entry.proxy).c_str());
+    SetRowTitle(row, Address(*entry.proxy));
     // Which one is used, as a choice among them: a tap on a row uses it.
     auto *radio = gtk_check_button_new();
     gtk_check_button_set_active(GTK_CHECK_BUTTON(radio), entry.enabled);
@@ -344,8 +343,7 @@ void ProxyView::refreshStatus() {
   for (std::size_t i = 0; i != _entries.size() && i != _rows.size(); ++i) {
     const auto &entry = _entries[i];
     any = any || entry.enabled;
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(_rows[i]),
-                                (ProxyTypeName(entry.proxy->type_.get()) + " · " + status(entry)).c_str());
+    SetRowSubtitle(_rows[i], ProxyTypeName(entry.proxy->type_.get()) + " · " + status(entry));
   }
   _syncing = true;
   adw_switch_row_set_active(ADW_SWITCH_ROW(_use), any);

@@ -47,6 +47,17 @@ std::string Escape(const std::string &s) {
   return result;
 }
 
+void SetRowTitle(GtkWidget *row, const std::string &title) {
+  adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title.c_str());
+}
+
+void SetRowSubtitle(GtkWidget *row, const std::string &subtitle) {
+  // The row's use-markup covers its subtitle too.
+  adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
+  adw_action_row_set_subtitle(ADW_ACTION_ROW(row), subtitle.c_str());
+}
+
 GtkWidget *MakeIconButton(const char *iconName, const char *tooltip, const char *cssClass) {
   auto *button = gtk_button_new_from_icon_name(iconName);
   if (tooltip) {

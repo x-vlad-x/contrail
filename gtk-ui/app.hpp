@@ -32,6 +32,10 @@ struct App {
 App &GetApp();
 
 std::string Escape(const std::string &s);  // For Pango markup.
+// Rows read their title and subtitle as Pango markup unless told not to: names, messages and the server's
+// texts can hold "<" or "&", which would show nothing and warn. These show the text as it is.
+void SetRowTitle(GtkWidget *row, const std::string &title);        // Any AdwPreferencesRow.
+void SetRowSubtitle(GtkWidget *row, const std::string &subtitle);  // An AdwActionRow.
 
 // Small helpers around the plain GTK C API.
 GtkWidget *MakeIconButton(const char *iconName, const char *tooltip, const char *cssClass = nullptr);

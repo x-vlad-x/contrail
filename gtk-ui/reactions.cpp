@@ -759,7 +759,7 @@ void ShowWhoReacted(ChatView &chat, const api::message &message, const std::stri
             open = [&window, id = from->chat_id_] { window.openChat(id); };
           }
           auto *row = adw_action_row_new();
-          adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Escape(name).c_str());
+          SetRowTitle(row, name);
           adw_action_row_add_prefix(ADW_ACTION_ROW(row), SenderAvatar(store, sender, 36));
           adw_action_row_add_suffix(ADW_ACTION_ROW(row),
                                     ReactionView(store, ReactionKey(reaction->type_.get()), "reaction-row-emoji"));

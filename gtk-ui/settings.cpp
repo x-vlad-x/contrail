@@ -61,9 +61,8 @@ void SettingsView::buildAccounts(GtkWidget *prefs) {
     const auto *user = store.user(self);
     const auto &display = account->display();
     auto *row = adw_action_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Escape(user ? Td::DisplayName(*user) : display.name).c_str());
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(row),
-                                Escape(AccountSubtitle(display.phone, user ? user->username : display.username)).c_str());
+    SetRowTitle(row, user ? Td::DisplayName(*user) : display.name);
+    SetRowSubtitle(row, AccountSubtitle(display.phone, user ? user->username : display.username));
     adw_action_row_add_prefix(ADW_ACTION_ROW(row), MakeUserAvatar(store, self, 48));
     const auto slot = account->slot();
     if (&store == &_store) {
@@ -80,7 +79,7 @@ void SettingsView::buildAccounts(GtkWidget *prefs) {
   }
   if (accounts && accounts->canAdd()) {
     _addAccount = adw_button_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_addAccount), Tr("lng_menu_add_account").c_str());
+    SetRowTitle(_addAccount, Tr("lng_menu_add_account"));
     adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(_addAccount), "list-add-symbolic");
     Connect<void(AdwButtonRow *)>(_addAccount, "activated", [](AdwButtonRow *) {
       if (const auto accounts = GetApp().accounts) accounts->add();
@@ -89,7 +88,7 @@ void SettingsView::buildAccounts(GtkWidget *prefs) {
   }
 
   auto *saved = adw_button_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(saved), Tr("lng_saved_messages").c_str());
+  SetRowTitle(saved, Tr("lng_saved_messages"));
   adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(saved), "user-bookmarks-symbolic");
   Connect<void(AdwButtonRow *)>(saved, "activated", [this](AdwButtonRow *) {
     _store.client().request<api::chat>(api::make_object<api::createPrivateChat>(_store.selfId(), false), _lifetime,
@@ -121,7 +120,7 @@ void SettingsView::buildBackground(GtkWidget *prefs) {
 
   auto *network = adw_preferences_group_new();
   auto *proxy = adw_button_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(proxy), Tr("lng_proxy_settings").c_str());
+  SetRowTitle(proxy, Tr("lng_proxy_settings"));
   adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(proxy), "network-server-symbolic");
   Connect<void(AdwButtonRow *)>(proxy, "activated", [this](AdwButtonRow *) { _window.openProxy(); });
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(network), proxy);
@@ -131,12 +130,12 @@ void SettingsView::buildBackground(GtkWidget *prefs) {
 void SettingsView::buildOther(GtkWidget *prefs) {
   auto *group = adw_preferences_group_new();
   auto *about = adw_button_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(about), (Tr("lng_menu_about") + " Contrail").c_str());
+  SetRowTitle(about, Tr("lng_menu_about") + " Contrail");
   adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(about), "help-about-symbolic");
   Connect<void(AdwButtonRow *)>(about, "activated", [this](AdwButtonRow *) { _window.showAbout(); });
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), about);
   auto *logout = adw_button_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(logout), Tr("lng_settings_logout").c_str());
+  SetRowTitle(logout, Tr("lng_settings_logout"));
   adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(logout), "system-log-out-symbolic");
   gtk_widget_add_css_class(logout, "destructive-action");
   Connect<void(AdwButtonRow *)>(logout, "activated", [this](AdwButtonRow *) { ConfirmLogOut(_window.widget()); });
@@ -146,7 +145,7 @@ void SettingsView::buildOther(GtkWidget *prefs) {
 
 GtkWidget *SettingsView::addSwitch(GtkWidget *group, const char *key, const std::string &title, bool value) {
   auto *row = adw_switch_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), title.c_str());
+  SetRowTitle(row, title);
   adw_switch_row_set_active(ADW_SWITCH_ROW(row), value);
   Connect<void(GObject *, GParamSpec *)>(row, "notify::active", [this, key = std::string(key)](GObject *row, GParamSpec *) {
     switched(key, adw_switch_row_get_active(ADW_SWITCH_ROW(row)));

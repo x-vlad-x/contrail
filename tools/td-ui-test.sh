@@ -51,6 +51,8 @@
 #      newest message, its menu with the Menu key, Reply from it, Escape; a tap leaves the focus off the message;
 #      new messages in the open chat announced, several at once as their number. Names: tools/a11y-test.sh.
 #   21. a language pack that never comes (TDLib offline, nothing cached): switching accounts doesn't wait for it.
+#   22. names, titles, messages and a bot's answer with "<", ">", "&" and "<b>" in them: shown as they are, no
+#      markup warnings, nothing escaped twice.
 #   tools/td-ui-test.sh [binary]        default build-td/agent-chat/contrail
 set -euo pipefail
 BIN=$(realpath "${1:-build-td/agent-chat/contrail}")
@@ -1719,4 +1721,52 @@ section_strings() {
   echo "   ok: the list in $(( $(date +%s%3N) - t0 )) ms"
 }
 section_strings
+
+# Section markup: names, titles and texts holding "<", ">", "&" and "<b>" (issue #24). Labels and rows that read
+# Pango markup showed nothing for them and warned; they show them as they are now, and the bold parts the app
+# adds itself stay.
+section_markup() {
+  echo "22. Names and texts with < > & shown as they are"
+  local risky='> ^ • ^ < & <b>x</b>' line
+  export CONTRAIL_SCENARIO_MARKUP=1
+  start 120
+  unset CONTRAIL_SCENARIO_MARKUP
+  # A screen's labels as the user sees them, from the tree of widgets.
+  shown() {
+    c tree 1
+    awk '/^\*\* Message: .*: tree$/ { n = NR } { line[NR] = $0 } END { for (i = n; i <= NR; ++i) print line[i] }' \
+      "$WORK/log.txt" | grep -qF "GtkLabel \"$1\"" || fail "not shown as it is: $1"
+  }
+  shown "Friend 1 $risky"
+  shown "You: Message 120 $risky"
+  c 'chat 0' 2
+  c profile 1.5
+  shown "Friend $risky 1"
+  c back 0.5
+  c 'chat 0' 2
+  c pinned-list 1.5
+  shown "Friend $risky 1 · 01.11.2026"
+  shown "Message 100 $risky"
+  c back 0.5
+  c back 0.5
+  c contacts 1.5
+  shown "Anna $risky Places"
+  c back 0.5
+  c settings 1.5
+  shown "Vlad $risky"
+  c back 0.5
+  c 'chat 40' 2
+  shown "Contrail Club $risky"
+  c back 0.5
+  # A bot's answer comes as a toast.
+  c 'chat 45' 3
+  c 'tap 1 1' 1
+  grep -q "toast: Hello back! $risky" "$WORK/log.txt" || fail "the bot's answer: $(grep 'toast:' "$WORK/log.txt" | tail -1)"
+  c back 0.5
+  ! grep 'from markup' "$WORK/log.txt" | head -3 | grep . || fail "text read as markup"
+  ! grep -E '&(amp|lt|gt);' "$WORK/log.txt" | head -3 | grep . || fail "text escaped twice"
+  stop
+  echo "   ok"
+}
+section_markup
 echo "PASS"

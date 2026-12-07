@@ -343,6 +343,8 @@ void MainWindow::showToast(const std::string &text, const std::string &button, s
   if (g_getenv("CONTRAIL_DEBUG")) g_message("toast: %s", text.c_str());
   if (!_toasts) return;
   auto *toast = adw_toast_new(text.c_str());
+  // Errors from the server and bots' answers are plain text.
+  adw_toast_set_use_markup(toast, FALSE);
   if (clicked) {
     adw_toast_set_button_label(toast, button.c_str());
     Connect<void(AdwToast *)>(toast, "button-clicked", [clicked = std::move(clicked)](AdwToast *) { clicked(); });
