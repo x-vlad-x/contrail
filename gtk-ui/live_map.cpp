@@ -263,8 +263,7 @@ void LiveMap::refreshRows() {
     if (!MessageLocation(*message, &info)) continue;
     const auto mine = _locations->isMine(*message);
     auto *row = adw_action_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row),
-                                  Escape(mine ? Tr("lng_from_you") : SenderName(_store, *message)).c_str());
+    SetRowTitle(row, mine ? Tr("lng_from_you") : SenderName(_store, *message));
     auto subtitle = LiveLocationUpdated(*message);
     if (me && !mine) {
       auto away = Translated("{distance} away", "{distance} от вас", "{distance} від вас");
@@ -272,7 +271,7 @@ void LiveMap::refreshRows() {
                    FormatDistance(DistanceMeters(me->first, me->second, info.lat, info.lon)));
       subtitle += " · " + away;
     }
-    adw_action_row_set_subtitle(ADW_ACTION_ROW(row), Escape(subtitle).c_str());
+    SetRowSubtitle(row, subtitle);
     adw_action_row_add_prefix(ADW_ACTION_ROW(row), MakeSenderAvatar(_store, *message, 36));
     auto *remaining = gtk_label_new(LiveLocationRemaining(*message).c_str());
     gtk_widget_add_css_class(remaining, "dim-label");

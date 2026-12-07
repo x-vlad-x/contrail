@@ -232,7 +232,7 @@ void LoginView::show(api::AuthorizationState &state) {
 void LoginView::buildPhonePage() {
   auto *group = adw_preferences_group_new();
   _phone = adw_entry_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_phone), Tr("lng_phone_title").c_str());
+  SetRowTitle(_phone, Tr("lng_phone_title"));
   adw_entry_row_set_input_purpose(ADW_ENTRY_ROW(_phone), GTK_INPUT_PURPOSE_PHONE);
   gtk_editable_set_text(GTK_EDITABLE(_phone), "+");
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _phone);
@@ -298,7 +298,7 @@ void LoginView::buildCodePage() {
   if (_codePage.page) return;
   auto *group = adw_preferences_group_new();
   _code = adw_entry_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_code), Tr("lng_code_ph").c_str());
+  SetRowTitle(_code, Tr("lng_code_ph"));
   adw_entry_row_set_input_purpose(ADW_ENTRY_ROW(_code), GTK_INPUT_PURPOSE_DIGITS);
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _code);
   _codePage = makePage("+", Tr("lng_code_desc"), group, [this] { submitCode(); });
@@ -322,7 +322,7 @@ void LoginView::buildEmailPage() {
   if (_emailPage.page) return;
   auto *group = adw_preferences_group_new();
   _email = adw_entry_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_email), Tr("lng_intro_email_setup_title").c_str());
+  SetRowTitle(_email, Tr("lng_intro_email_setup_title"));
   adw_entry_row_set_input_purpose(ADW_ENTRY_ROW(_email), GTK_INPUT_PURPOSE_EMAIL);
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _email);
   _emailPage = makePage(Tr("lng_intro_email_setup_title"), "", group, [this] { submitEmail(); });
@@ -341,7 +341,7 @@ void LoginView::buildEmailCodePage() {
   if (_emailCodePage.page) return;
   auto *group = adw_preferences_group_new();
   _emailCode = adw_entry_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_emailCode), Tr("lng_code_ph").c_str());
+  SetRowTitle(_emailCode, Tr("lng_code_ph"));
   adw_entry_row_set_input_purpose(ADW_ENTRY_ROW(_emailCode), GTK_INPUT_PURPOSE_DIGITS);
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _emailCode);
   _emailCodePage = makePage(Tr("lng_intro_email_setup_title"), "", group, [this] { submitEmailCode(); });
@@ -366,7 +366,7 @@ void LoginView::buildPasswordPage() {
   if (_passwordPage.page) return;
   auto *group = adw_preferences_group_new();
   _password = adw_password_entry_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_password), Tr("lng_signin_password").c_str());
+  SetRowTitle(_password, Tr("lng_signin_password"));
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _password);
   _passwordPage = makePage(Tr("lng_signin_title"), Tr("lng_signin_desc"), group, [this] { submitPassword(); });
   g_object_ref_sink(_passwordPage.page);
@@ -390,10 +390,10 @@ void LoginView::buildSignupPage() {
   if (_signupPage.page) return;
   auto *group = adw_preferences_group_new();
   _firstName = adw_entry_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_firstName), Tr("lng_signup_firstname").c_str());
+  SetRowTitle(_firstName, Tr("lng_signup_firstname"));
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _firstName);
   _lastName = adw_entry_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_lastName), Tr("lng_signup_lastname").c_str());
+  SetRowTitle(_lastName, Tr("lng_signup_lastname"));
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), _lastName);
   _signupPage = makePage(Tr("lng_signup_title"), Tr("lng_signup_desc"), group, [this] { submitSignup(); });
   g_object_ref_sink(_signupPage.page);
