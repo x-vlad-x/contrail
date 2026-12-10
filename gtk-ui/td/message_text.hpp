@@ -26,6 +26,10 @@ enum class ContentKind { Unknown, Shown, Service, Fallback };
 [[nodiscard]] std::string ServiceText(const api::message &message, const Store &store,
                                       const api::message *related = nullptr);
 
+// A rich message (blocks like an Instant View page) as one formatted text, for a bubble: paragraphs, headings,
+// lists, table rows, captions, with media named in italics and buttons as links. Never null.
+[[nodiscard]] api::object_ptr<api::formattedText> RichMessageText(const api::richMessage &message);
+
 // Who to name before a preview, without the colon: "You", "Anna". Empty where Telegram Desktop names nobody: private
 // chats, channels, service messages. In Saved Messages it is the author of what was forwarded.
 [[nodiscard]] std::string SenderPrefix(const api::message &message, const Store &store);

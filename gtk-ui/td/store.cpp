@@ -42,6 +42,7 @@ bool IsServiceContent(const api::MessageContent *content) {
   if (!content) return false;
   switch (content->get_id()) {
     case api::messageText::ID:
+    case api::messageRichMessage::ID:
     case api::messageAnimation::ID:
     case api::messageAudio::ID:
     case api::messageDocument::ID:

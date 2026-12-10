@@ -984,6 +984,9 @@ void MessageWidget::build() {
     }
     if (const auto text = TextOf(first)) {
       gtk_box_append(GTK_BOX(bubble), MakeTextLabel(*text));
+    } else if (const auto rich = Cast<api::messageRichMessage>(ContentOf(first)); rich && rich->message_) {
+      // Its blocks as one text, until they have widgets of their own.
+      gtk_box_append(GTK_BOX(bubble), MakeTextLabel(*Td::RichMessageText(*rich->message_)));
     } else if (!media) {
       // Something this interface can't show: a short description.
       auto *label = MakeTextLabel(Td::MessagePreview(*first->data, store));
