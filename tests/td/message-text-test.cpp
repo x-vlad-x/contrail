@@ -4,6 +4,7 @@
 
 #include <glib.h>
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <regex>
@@ -311,6 +312,72 @@ void SpoilersStayHidden() {
   CHECK_TEXT(preview, "\xF0\x9F\x98\x80 the \xE2\x96\x92 end");
 }
 
+[[nodiscard]] api::object_ptr<api::RichText> Rich(const char *text) {
+  return api::make_object<api::richTextPlain>(text);
+}
+
+// Shaped like the two posts seen as "Unsupported Message": a GIF with a paragraph, and a table with a button.
+[[nodiscard]] api::object_ptr<api::richMessage> RichSample() {
+  auto blocks = std::vector<api::object_ptr<api::PageBlock>>();
+  blocks.push_back(api::make_object<api::pageBlockAnimation>(nullptr, nullptr, true, false));
+  auto parts = std::vector<api::object_ptr<api::RichText>>();
+  parts.push_back(api::make_object<api::richTextBold>(Rich("Hi")));
+  parts.push_back(Rich(" there "));
+  parts.push_back(api::make_object<api::richTextSpoiler>(Rich("secret")));
+  parts.push_back(api::make_object<api::richTextCustomEmoji>(1, "\xF0\x9F\x8E\x89"));
+  blocks.push_back(api::make_object<api::pageBlockParagraph>(api::make_object<api::richTexts>(std::move(parts))));
+  blocks.push_back(api::make_object<api::pageBlockDivider>());
+  auto cells = std::vector<std::vector<api::object_ptr<api::pageBlockTableCell>>>(2);
+  const auto cell = [](const char *text, bool header) {
+    return api::make_object<api::pageBlockTableCell>(Rich(text), header, 1, 1, nullptr, nullptr);
+  };
+  cells[0].push_back(cell("Name", true));
+  cells[0].push_back(cell("Prize", true));
+  cells[1].push_back(cell("Anna", false));
+  cells[1].push_back(cell("A box", false));
+  blocks.push_back(api::make_object<api::pageBlockTable>(nullptr, std::move(cells), false, false, false));
+  auto buttons = std::vector<api::object_ptr<api::inlineButton>>();
+  buttons.push_back(api::make_object<api::inlineButton>(
+      Rich("Open"), nullptr, api::make_object<api::inlineKeyboardButtonTypeUrl>("https://example.org/")));
+  blocks.push_back(api::make_object<api::pageBlockButtonRow>(std::move(buttons), nullptr));
+  return api::make_object<api::richMessage>(std::move(blocks), false, true);
+}
+
+[[nodiscard]] bool HasEntity(const api::formattedText &text, std::int32_t type, const char *part) {
+  // Entities count UTF-16 units.
+  auto count = glong(0);
+  auto *units = g_utf8_to_utf16(text.text_.c_str(), -1, nullptr, &count, nullptr);
+  const auto found = std::any_of(text.entities_.begin(), text.entities_.end(), [&](const auto &entity) {
+    if (entity->type_->get_id() != type || entity->offset_ + entity->length_ > count) return false;
+    auto *covered = g_utf16_to_utf8(units + entity->offset_, entity->length_, nullptr, nullptr, nullptr);
+    const auto same = (g_strcmp0(covered, part) == 0);
+    g_free(covered);
+    return same;
+  });
+  g_free(units);
+  return found;
+}
+
+void RichMessagesAreText() {
+  auto f = Fixture();
+  auto message = Message(api::make_object<api::messageRichMessage>(RichSample()), kPrivate, kAnna);
+  // One line, the spoiler hidden, no buttons; the GIF named first, as a caption would follow it.
+  CHECK_TEXT(Td::MessagePreview(*message, f.store),
+             "GIF, Hi there \xE2\x96\x92\xF0\x9F\x8E\x89 Name | Prize Anna | A box");
+  g_assert_false(Td::IsServiceMessage(*message->content_));
+
+  const auto text = Td::RichMessageText(*RichSample());
+  CHECK_TEXT(text->text_,
+             "GIF\n\nHi there secret\xF0\x9F\x8E\x89\n\nName | Prize\nAnna | A box\n\n[ Open ]");
+  // The offsets are ASCII here, so bytes and UTF-16 units agree.
+  g_assert_true(HasEntity(*text, api::textEntityTypeItalic::ID, "GIF"));
+  g_assert_true(HasEntity(*text, api::textEntityTypeBold::ID, "Hi"));
+  g_assert_true(HasEntity(*text, api::textEntityTypeSpoiler::ID, "secret"));
+  g_assert_true(HasEntity(*text, api::textEntityTypeBold::ID, "Prize"));
+  g_assert_true(HasEntity(*text, api::textEntityTypeTextUrl::ID, "Open"));
+  g_assert_false(HasEntity(*text, api::textEntityTypeBold::ID, "Anna"));
+}
+
 void MediaGoWithTheirCaption() {
   auto f = Fixture();
   const auto preview = [&](api::object_ptr<api::MessageContent> content) {
@@ -456,6 +523,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/message-text/one-line", TextIsOneLine);
   g_test_add_func("/message-text/spoilers", SpoilersStayHidden);
   g_test_add_func("/message-text/media", MediaGoWithTheirCaption);
+  g_test_add_func("/message-text/rich", RichMessagesAreText);
   g_test_add_func("/message-text/service", ServiceLinesNameThePeople);
   g_test_add_func("/message-text/money", MoneyHasItsUnits);
   g_test_add_func("/message-text/pin", APinQuotesWhatItPinned);
