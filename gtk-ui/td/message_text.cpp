@@ -815,6 +815,56 @@ struct Item {
              : Tr("lng_action_gift_offer_declined", {{"user", item.from()}, {"name", name}, {"cost", cost}});
 }
 
+// An offer paid on the TON blockchain: what was offered, then what became of it. Answering it is left to the official
+// apps, as are the offers of the store.
+[[nodiscard]] std::string OnChainOfferText(const api::messageUpgradedGiftOnChainPurchaseOffer &offer) {
+  const auto name = UpgradedGiftName(offer.gift_.get());
+  const auto amount = Grams(offer.gram_amount_);
+  const auto buyer = offer.is_buyer_;
+  const auto offered = buyer ? Tr("lng_action_gift_offer_you", {{"cost", amount}, {"name", name}})
+                             : Tr("lng_action_gift_onchain_offer_incoming", {{"amount", amount}, {"name", name}});
+  // Grams come back only to the buyer, and the fine is the buyer's for withdrawing; -1 is an amount TDLib doesn't know,
+  // and Telegram Desktop says nothing then, but for an expired offer.
+  const auto refund = [&](std::int64_t nano) {
+    return (buyer && nano > 0) ? ' ' + Tr("lng_action_gift_onchain_offer_refund", {{"amount", Grams(nano)}})
+                               : std::string();
+  };
+  const auto fine = [&](std::int64_t nano) {
+    return (buyer && nano > 0) ? ' ' + Tr("lng_action_gift_onchain_offer_fine", {{"amount", Grams(nano)}})
+                               : std::string();
+  };
+  const auto state = offer.state_.get();
+  if (!state) return offered;
+  switch (state->get_id()) {
+    case api::giftOnChainPurchaseOfferStateSettled::ID:
+      return offered + ' '
+             + Tr(buyer ? "lng_action_gift_onchain_offer_buying" : "lng_action_gift_onchain_offer_selling");
+    case api::giftOnChainPurchaseOfferStateAccepted::ID:
+      return Tr(buyer ? "lng_action_gift_onchain_offer_bought" : "lng_action_gift_onchain_offer_sold",
+                {{"name", name}, {"amount", amount}});
+    case api::giftOnChainPurchaseOfferStateCanceling::ID:
+      return offered + ' ' + Tr("lng_action_gift_onchain_offer_cancelling");
+    case api::giftOnChainPurchaseOfferStateDeclined::ID: {
+      const auto &declined = static_cast<const api::giftOnChainPurchaseOfferStateDeclined &>(*state);
+      return offered + ' '
+             + Tr(buyer ? "lng_action_gift_onchain_offer_declined" : "lng_action_gift_onchain_offer_declined_you")
+             + refund(declined.refund_amount_);
+    }
+    case api::giftOnChainPurchaseOfferStateCanceled::ID: {
+      const auto &canceled = static_cast<const api::giftOnChainPurchaseOfferStateCanceled &>(*state);
+      return offered + ' ' + Tr("lng_action_gift_onchain_offer_withdrawn") + refund(canceled.refund_amount_)
+             + fine(canceled.fine_amount_);
+    }
+    case api::giftOnChainPurchaseOfferStateExpired::ID: {
+      const auto back = static_cast<const api::giftOnChainPurchaseOfferStateExpired &>(*state).refund_amount_;
+      if (buyer && back < 0) return offered + ' ' + Tr("lng_action_gift_onchain_offer_expired_refunding");
+      return offered + ' ' + Tr("lng_action_gift_onchain_offer_expired") + refund(back);
+    }
+    default:  // Pending, and states TDLib adds later.
+      return offered;
+  }
+}
+
 [[nodiscard]] std::string ChecklistTaskTitle(const api::checklist *list, std::int32_t id) {
   if (list) {
     for (const auto &task : list->tasks_) {
@@ -1412,6 +1462,9 @@ struct Line {
       });
     case api::messageInvoice::ID:
       return shown([&] { return InvoiceText(To<api::messageInvoice>(content)); });
+    // A bot's page in HTML. The bubble shows only its caption (no web engine on a phone), the list the same.
+    case api::messageWidget::ID:
+      return shown([&] { return WithCaption(Tr("lng_in_dlg_widget"), Plain(To<api::messageWidget>(content).caption_)); });
     case api::messageCall::ID:
       return shown([&] { return CallText(item, To<api::messageCall>(content)); });
     case api::messageGroupCall::ID:
@@ -1619,6 +1672,10 @@ struct Line {
         const auto bot = To<api::messageManagedBotCreated>(content).bot_user_id_;
         return Tr("lng_action_managed_bot_created", {{"from", item.from()}, {"bot", item.user(bot)}});
       });
+    case api::messageBotInvite::ID:
+      return service([&] {
+        return Tr("lng_action_bot_invited_you", {{"user", item.user(To<api::messageBotInvite>(content).inviter_user_id_)}});
+      });
     case api::messagePaymentSuccessful::ID:
       return service([&] { return PaymentText(item, To<api::messagePaymentSuccessful>(content)); });
     case api::messagePaymentSuccessfulBot::ID:
@@ -1680,6 +1737,8 @@ struct Line {
       return service([&] { return OfferText(item, To<api::messageUpgradedGiftPurchaseOffer>(content)); });
     case api::messageUpgradedGiftPurchaseOfferRejected::ID:
       return service([&] { return OfferRejectedText(item, To<api::messageUpgradedGiftPurchaseOfferRejected>(content)); });
+    case api::messageUpgradedGiftOnChainPurchaseOffer::ID:
+      return service([&] { return OnChainOfferText(To<api::messageUpgradedGiftOnChainPurchaseOffer>(content)); });
     case api::messagePaidMessagesRefunded::ID:
       return service([&] {
         const auto stars = To<api::messagePaidMessagesRefunded>(content).star_count_;
@@ -1756,10 +1815,6 @@ struct Line {
         return rich ? RichPreview(*rich) : Tr("lng_unsupported_message_title");
       });
 
-    // New in TDLib 1.8.72; until they have texts of their own they look as before, when TDLib didn't know them.
-    case api::messageBotInvite::ID:
-    case api::messageUpgradedGiftOnChainPurchaseOffer::ID:
-    case api::messageWidget::ID:
     // Nothing to show of these: they reach bots only.
     case api::messagePassportDataReceived::ID:
     case api::messageWebAppDataReceived::ID:
