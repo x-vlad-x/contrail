@@ -410,6 +410,12 @@ void MediaGoWithTheirCaption() {
   auto missed = api::make_object<api::messageCall>();
   missed->discard_reason_ = api::make_object<api::callDiscardReasonMissed>();
   CHECK_TEXT(preview(std::move(missed)), "Missed call");
+  auto widget = api::make_object<api::messageWidget>();
+  CHECK_TEXT(preview(std::move(widget)), "Widget");
+  widget = api::make_object<api::messageWidget>();
+  widget->caption_ = Formatted("Weather");
+  CHECK_TEXT(preview(std::move(widget)), "Widget, Weather");
+  CHECK_TEXT(Td::ServiceText(*Message(api::make_object<api::messageWidget>(), kPrivate, kAnna), f.store), "");
 }
 
 void ServiceLinesNameThePeople() {
@@ -431,6 +437,50 @@ void ServiceLinesNameThePeople() {
   CHECK_TEXT(text(api::make_object<api::messageChatChangeTitle>("Crew"), kAnna), "Anna Smith changed group name to \xC2\xAB" "Crew\xC2\xBB");
   CHECK_TEXT(text(api::make_object<api::messageContactRegistered>(), kAnna, kPrivate), "Anna Smith joined Telegram");
   CHECK_TEXT(text(api::make_object<api::messageChatUpgradeFrom>("Old", 5), kAnna), "");
+  CHECK_TEXT(text(api::make_object<api::messageBotInvite>(kBoris), kAnna, kPrivate), "Boris invited you to this bot.");
+}
+
+void OnChainOffersSayWhatBecameOfThem() {
+  auto f = Fixture();
+  const auto text = [&](bool buyer, api::object_ptr<api::GiftOnChainPurchaseOfferState> state) {
+    auto offer = api::make_object<api::messageUpgradedGiftOnChainPurchaseOffer>();
+    offer->gift_ = api::make_object<api::upgradedGift>();
+    offer->gift_->title_ = "Plush Pepe";
+    offer->gift_->number_ = 7;
+    offer->is_buyer_ = buyer;
+    offer->state_ = std::move(state);
+    offer->gram_amount_ = 1'500'000'000;
+    return Td::ServiceText(*Message(std::move(offer), kPrivate, buyer ? kSelf : kAnna, buyer), f.store);
+  };
+  using namespace api;
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStatePending>()),
+             "You were offered 1.5 Grams for Plush Pepe #7.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStatePending>()), "You offered 1.5 Grams for Plush Pepe #7.");
+  CHECK_TEXT(text(true, nullptr), "You offered 1.5 Grams for Plush Pepe #7.");
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStateSettled>()),
+             "You were offered 1.5 Grams for Plush Pepe #7. The sale is being completed.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStateAccepted>()), "You bought Plush Pepe #7 for 1.5 Grams.");
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStateAccepted>()), "You sold Plush Pepe #7 for 1.5 Grams.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStateDeclined>(1'500'000'000)),
+             "You offered 1.5 Grams for Plush Pepe #7. The offer was declined. You were refunded 1.5 Grams.");
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStateDeclined>(1'500'000'000)),
+             "You were offered 1.5 Grams for Plush Pepe #7. You declined the offer.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStateCanceled>(1'000'000'000, 500'000'000)),
+             "You offered 1.5 Grams for Plush Pepe #7. The offer was withdrawn. You were refunded 1 Gram. "
+             "A fine of 0.5 Grams was withheld.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStateExpired>(-1)),
+             "You offered 1.5 Grams for Plush Pepe #7. The offer has expired. Your refund is on its way.");
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStateExpired>(-1)),
+             "You were offered 1.5 Grams for Plush Pepe #7. The offer has expired.");
+  // The chat list says the same in one line.
+  auto offer = make_object<messageUpgradedGiftOnChainPurchaseOffer>();
+  offer->gift_ = make_object<upgradedGift>();
+  offer->gift_->title_ = "Plush Pepe";
+  offer->gift_->number_ = 7;
+  offer->gram_amount_ = 2'000'000'000;
+  offer->state_ = make_object<giftOnChainPurchaseOfferStateExpired>(-1);
+  CHECK_TEXT(Td::MessagePreview(*Message(std::move(offer), kPrivate, kAnna), f.store),
+             "You were offered 2 Grams for Plush Pepe #7. The offer has expired.");
 }
 
 void MoneyHasItsUnits() {
@@ -529,6 +579,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/message-text/rich", RichMessagesAreText);
   g_test_add_func("/message-text/service", ServiceLinesNameThePeople);
   g_test_add_func("/message-text/money", MoneyHasItsUnits);
+  g_test_add_func("/message-text/onchain-offer", OnChainOffersSayWhatBecameOfThem);
   g_test_add_func("/message-text/pin", APinQuotesWhatItPinned);
   g_test_add_func("/message-text/story-mention", AStoryMentionIsAServiceLine);
   g_test_add_func("/message-text/prefix", PrefixFollowsTheChat);

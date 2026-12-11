@@ -987,6 +987,17 @@ void MessageWidget::build() {
     } else if (const auto rich = Cast<api::messageRichMessage>(ContentOf(first)); rich && rich->message_) {
       // Its blocks as one text, until they have widgets of their own.
       gtk_box_append(GTK_BOX(bubble), MakeTextLabel(*Td::RichMessageText(*rich->message_)));
+    } else if (const auto widget = Cast<api::messageWidget>(ContentOf(first))) {
+      // A bot's HTML page needs a web engine, tens of MiB on a phone: only its caption and where to see it.
+      auto *note = MakeTextLabel(Translated("Bot widget: open it in Telegram on another device",
+                                            "Виджет бота: откройте его в Telegram на другом устройстве",
+                                            "Віджет бота: відкрийте його в Telegram на іншому пристрої"));
+      gtk_widget_add_css_class(note, "dim-label");
+      const auto &caption = widget->caption_;
+      auto *text = (caption && !caption->text_.empty()) ? MakeTextLabel(*caption) : nullptr;
+      if (text && widget->show_caption_above_media_) gtk_box_append(GTK_BOX(bubble), text);
+      gtk_box_append(GTK_BOX(bubble), note);
+      if (text && !widget->show_caption_above_media_) gtk_box_append(GTK_BOX(bubble), text);
     } else if (!media) {
       // Something this interface can't show: a short description.
       auto *label = MakeTextLabel(Td::MessagePreview(*first->data, store));

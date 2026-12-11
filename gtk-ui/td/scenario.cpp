@@ -107,6 +107,11 @@ constexpr auto kBotId = std::int64_t(3301);
 constexpr auto kFreshBotId = std::int64_t(3302);
 constexpr auto kBotOrder = kMediaOrder - 1;
 constexpr auto kFreshBotOrder = kMediaOrder - 2;
+// A bot's chat with the kinds of messages TDLib 1.8.72 brought: an invitation, a widget, an on-chain gift offer. The
+// last of the list, so the places of the others stay.
+constexpr auto kWidgetBotId = std::int64_t(3303);
+constexpr auto kWidgetBotOrder = kMediaOrder - 3;
+constexpr auto kWidgetBotMessages = 3;
 constexpr auto kBotMessages = 3;
 constexpr auto kBotReplyMs = 200u;
 constexpr auto kMediaMessages = 6;
@@ -142,6 +147,7 @@ int Count(std::int64_t chat) {
   if (chat == kMediaId) return kMediaMessages;
   if (chat == kBotId) return kBotMessages;
   if (chat == kFreshBotId) return 0;
+  if (chat == kWidgetBotId) return kWidgetBotMessages;
   return chat == kShowcaseId ? kShowcaseMessages : MessagesInChat();
 }
 
@@ -959,6 +965,7 @@ class ScenarioTransport final : public Transport {
     if (chatId == kShowcaseId) return showcaseMessage(index);
     if (chatId == kMediaId) return mediaMessage(index);
     if (IsBotChat(chatId)) return botMessage(chatId, index);
+    if (chatId == kWidgetBotId) return widgetBotMessage(index);
     const auto sender = index % 3 == 0 ? kSelfId : chatId;
     auto message = MakeMessage(chatId, index * kIdStep, sender, kNow - (MessagesInChat() - index) * 600, MessageText(index));
     if (chatId == kReactionsChannelId) {
@@ -1702,11 +1709,14 @@ class ScenarioTransport final : public Transport {
     return bot;
   }
 
-  static std::string BotName(std::int64_t id) { return id == kBotId ? "Helper Bot" : "Fresh Bot"; }
+  static std::string BotName(std::int64_t id) {
+    return id == kBotId ? "Helper Bot" : id == kWidgetBotId ? "Widget Bot" : "Fresh Bot";
+  }
 
   void addBots() {
     update(api::make_object<api::updateUser>(MakeBot(kBotId, "Helper", "helperbot")));
     update(api::make_object<api::updateUser>(MakeBot(kFreshBotId, "Fresh", "freshbot")));
+    update(api::make_object<api::updateUser>(MakeBot(kWidgetBotId, "Widget", "widgetbot")));
     const auto add = [&](std::int64_t id, std::int64_t order) {
       auto chat = api::make_object<api::chat>();
       chat->id_ = id;
@@ -1716,7 +1726,7 @@ class ScenarioTransport final : public Transport {
       if (const auto count = Count(id)) {
         chat->last_message_ = messageAt(id, count);
         chat->last_read_inbox_message_id_ = count * kIdStep;
-        chat->reply_markup_message_id_ = count * kIdStep;
+        if (IsBotChat(id)) chat->reply_markup_message_id_ = count * kIdStep;
       }
       chat->positions_.push_back(api::make_object<api::chatPosition>(ListObject(false), order, false, nullptr));
       _orders[id] = {order, false};
@@ -1724,6 +1734,42 @@ class ScenarioTransport final : public Transport {
     };
     add(kBotId, kBotOrder);
     add(kFreshBotId, kFreshBotOrder);
+    add(kWidgetBotId, kWidgetBotOrder);
+  }
+
+  // Friend 2 invited this account; the bot sent a widget; someone offered Grams for a gift (here, for the test).
+  api::object_ptr<api::message> widgetBotMessage(int index) {
+    const auto chatId = kWidgetBotId;
+    if (index > kWidgetBotMessages) {
+      // Sent here.
+      auto message = MakeMessage(chatId, index * kIdStep, kSelfId, kNow, "");
+      applyEntry(*message);
+      return message;
+    }
+    auto message = MakeMessage(chatId, index * kIdStep, chatId, kNow - (kWidgetBotMessages - index) * 600, "");
+    switch (index) {
+      case 1: message->content_ = api::make_object<api::messageBotInvite>(2); break;
+      case 2: {
+        auto widget = api::make_object<api::messageWidget>();
+        widget->width_ = 320;
+        widget->height_ = 200;
+        widget->html_ = "<p>Sunny</p>";
+        widget->caption_ = Formatted("Weather in Berlin");
+        message->content_ = std::move(widget);
+        break;
+      }
+      default: {
+        auto offer = api::make_object<api::messageUpgradedGiftOnChainPurchaseOffer>();
+        offer->gift_ = api::make_object<api::upgradedGift>();
+        offer->gift_->title_ = "Plush Pepe";
+        offer->gift_->number_ = 7;
+        offer->state_ = api::make_object<api::giftOnChainPurchaseOfferStatePending>();
+        offer->gram_amount_ = 1'500'000'000;
+        message->content_ = std::move(offer);
+        break;
+      }
+    }
+    return message;
   }
 
   static api::object_ptr<api::ReplyMarkup> botKeyboard(int kind) {
@@ -1833,7 +1879,7 @@ class ScenarioTransport final : public Transport {
     switch (function.get_id()) {
       case api::getUserFullInfo::ID: {
         const auto user = static_cast<api::getUserFullInfo &>(function).user_id_;
-        if (!IsBotChat(user)) return false;
+        if (!IsBotChat(user) && user != kWidgetBotId) return false;
         answer(id, botFullInfo(user));
         return true;
       }
