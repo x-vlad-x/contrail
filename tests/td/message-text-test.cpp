@@ -372,13 +372,31 @@ void RichMessagesAreText() {
   const auto text = Td::RichMessageText(*RichSample());
   CHECK_TEXT(text->text_,
              "GIF\n\nHi there secret\xF0\x9F\x8E\x89\n\nName | Prize\nAnna | A box\n\n[ Open ]");
-  // The offsets are ASCII here, so bytes and UTF-16 units agree.
+  // HasEntity() counts UTF-16 units: the emoji before "Prize" takes two.
   g_assert_true(HasEntity(*text, api::textEntityTypeItalic::ID, "GIF"));
   g_assert_true(HasEntity(*text, api::textEntityTypeBold::ID, "Hi"));
   g_assert_true(HasEntity(*text, api::textEntityTypeSpoiler::ID, "secret"));
   g_assert_true(HasEntity(*text, api::textEntityTypeBold::ID, "Prize"));
   g_assert_true(HasEntity(*text, api::textEntityTypeTextUrl::ID, "Open"));
   g_assert_false(HasEntity(*text, api::textEntityTypeBold::ID, "Anna"));
+
+  // A quote as a list item's first block stays on the mark's line, the line break outside the quote; an empty
+  // table cell keeps its column.
+  auto quoted = std::vector<api::object_ptr<api::PageBlock>>();
+  quoted.push_back(api::make_object<api::pageBlockParagraph>(Rich("quoted")));
+  auto inner = std::vector<api::object_ptr<api::PageBlock>>();
+  inner.push_back(api::make_object<api::pageBlockBlockQuote>(std::move(quoted), nullptr));
+  auto items = std::vector<api::object_ptr<api::pageBlockListItem>>();
+  items.push_back(api::make_object<api::pageBlockListItem>(std::string(), std::move(inner), false, false, 0, std::string()));
+  auto blocks = std::vector<api::object_ptr<api::PageBlock>>();
+  blocks.push_back(api::make_object<api::pageBlockList>(std::move(items)));
+  auto cells = std::vector<std::vector<api::object_ptr<api::pageBlockTableCell>>>(1);
+  cells[0].push_back(api::make_object<api::pageBlockTableCell>(nullptr, false, 1, 1, nullptr, nullptr));
+  cells[0].push_back(api::make_object<api::pageBlockTableCell>(Rich("B"), false, 1, 1, nullptr, nullptr));
+  blocks.push_back(api::make_object<api::pageBlockTable>(nullptr, std::move(cells), false, false, false));
+  const auto list = Td::RichMessageText(*api::make_object<api::richMessage>(std::move(blocks), false, true));
+  CHECK_TEXT(list->text_, "\xE2\x80\xA2 quoted\n\n | B");
+  g_assert_true(HasEntity(*list, api::textEntityTypeBlockQuote::ID, "quoted"));
 }
 
 void MediaGoWithTheirCaption() {
