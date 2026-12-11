@@ -1034,14 +1034,22 @@ class RichTextBuilder {
  public:
   explicit RichTextBuilder(bool full) : _full(full) {}
 
+  // Apart from each other only: what comes before the first one is the caller's (a list item's mark stays on its
+  // line).
   void blocks(const std::vector<api::object_ptr<api::PageBlock>> &list, const char *separator) {
+    auto first = true;
     for (const auto &block : list) {
-      separate(separator);
+      if (!first) separate(separator);
+      first = false;
       this->block(block.get());
     }
   }
 
   [[nodiscard]] api::object_ptr<api::formattedText> take() {
+    // Outer entities first, as TDLib orders them: the label's markup and its links take the outermost.
+    std::stable_sort(_entities.begin(), _entities.end(), [](const auto &a, const auto &b) {
+      return a->offset_ != b->offset_ ? a->offset_ < b->offset_ : a->length_ > b->length_;
+    });
     return api::make_object<api::formattedText>(std::move(_text), std::move(_entities));
   }
 
@@ -1057,17 +1065,24 @@ class RichTextBuilder {
       _units += Utf16Length(_pending);
       _pending.clear();
     }
+    for (auto &start : _starts) {
+      if (start < 0) start = _units;
+    }
     _text += text;
     _units += Utf16Length(text);
   }
 
-  // Whatever `fill` appends gets the entity; nothing appended, no entity. A separator still waiting goes before
-  // the first letter, so it never falls inside.
+  // Whatever `fill` appends gets the entity; nothing appended, no entity. It starts at the first letter `fill`
+  // appends, so a separator, waiting before or asked for inside (a quote as a list item's first block), stays out.
   template <typename Fill>
   void wrap(api::object_ptr<api::TextEntityType> type, Fill fill) {
-    const auto start = _units + (_text.empty() ? 0 : Utf16Length(_pending));
+    _starts.push_back(-1);
     fill();
-    if (_units > start) _entities.push_back(api::make_object<api::textEntity>(start, _units - start, std::move(type)));
+    const auto start = _starts.back();
+    _starts.pop_back();
+    if (start >= 0 && _units > start) {
+      _entities.push_back(api::make_object<api::textEntity>(start, _units - start, std::move(type)));
+    }
   }
 
   void link(const std::string &url, const api::RichText *text) {
@@ -1300,9 +1315,11 @@ class RichTextBuilder {
           separate("\n");
           auto first = true;
           for (const auto &cell : row) {
-            if (!cell || !cell->text_) continue;
+            if (!cell) continue;
+            // An empty cell keeps its place, so the next ones stay in their columns.
             if (!first) append(" | ");
             first = false;
+            if (!cell->text_) continue;
             if (cell->is_header_) {
               bold(cell->text_.get());
             } else {
@@ -1348,6 +1365,7 @@ class RichTextBuilder {
   std::string _pending;
   std::int32_t _units = 0;
   std::vector<api::object_ptr<api::textEntity>> _entities;
+  std::vector<std::int32_t> _starts;  // Of the entities being filled; -1 until their first letter.
 };
 
 [[nodiscard]] std::string RichPreview(const api::richMessage &message) {
