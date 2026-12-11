@@ -14,6 +14,7 @@
 #define CONTENT_TYPES(X) \
   X(messageText) \
   X(messageRichMessage) \
+  X(messageWidget) \
   X(messageAnimation) \
   X(messageAudio) \
   X(messageDocument) \
@@ -80,6 +81,7 @@
   X(messageCustomServiceAction) \
   X(messageGameScore) \
   X(messageManagedBotCreated) \
+  X(messageBotInvite) \
   X(messagePaymentSuccessful) \
   X(messagePaymentSuccessfulBot) \
   X(messagePaymentRefunded) \
@@ -99,6 +101,7 @@
   X(messageRefundedUpgradedGift) \
   X(messageUpgradedGiftPurchaseOffer) \
   X(messageUpgradedGiftPurchaseOfferRejected) \
+  X(messageUpgradedGiftOnChainPurchaseOffer) \
   X(messagePaidMessagesRefunded) \
   X(messagePaidMessagePriceChanged) \
   X(messageDirectMessagePriceChanged) \

@@ -7,7 +7,7 @@
 set -euo pipefail
 cd /src
 ARCH=${1:?usage: $0 aarch64|x86_64}
-COMMIT=4c6377a  # TDLib 1.8.69. Updating it is a step of its own: td_api changes between commits.
+COMMIT=13dc0eb  # TDLib 1.8.72. Updating it is a step of its own: td_api changes between commits.
 JOBS=${JOBS:-$(nproc)}
 ROOT=/src/deps-td
 SRC=$ROOT/src

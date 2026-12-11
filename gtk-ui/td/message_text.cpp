@@ -1135,6 +1135,16 @@ class RichTextBuilder {
     });
   }
 
+  // A quote of blocks: pageBlockBlockQuote and pageBlockExpandableBlockQuote.
+  template <typename Quote>
+  void blockQuote(const Quote &quote) {
+    wrap(api::make_object<api::textEntityTypeBlockQuote>(), [&] {
+      blocks(quote.blocks_, "\n");
+      separate("\n");
+      rich(quote.credit_.get());
+    });
+  }
+
   void button(const api::inlineButton *button) {
     if (!_full || !button) return;
     const auto url = Cast<api::inlineKeyboardButtonTypeUrl>(button->type_.get());
@@ -1183,18 +1193,11 @@ class RichTextBuilder {
           }
         }
         return;
-      case api::pageBlockBlockQuote::ID: {
-        const auto &quote = *static_cast<const api::pageBlockBlockQuote *>(block);
-        return wrap(api::make_object<api::textEntityTypeBlockQuote>(), [&] {
-          blocks(quote.blocks_, "\n");
-          separate("\n");
-          rich(quote.credit_.get());
-        });
-      }
-      case api::pageBlockExpandableBlockQuote::ID: {
-        const auto &quote = *static_cast<const api::pageBlockExpandableBlockQuote *>(block);
-        return this->quote(quote.text_.get(), quote.credit_.get());
-      }
+      case api::pageBlockBlockQuote::ID:
+        return blockQuote(*static_cast<const api::pageBlockBlockQuote *>(block));
+      case api::pageBlockExpandableBlockQuote::ID:
+        // Shown open: a bubble has no room to fold it.
+        return blockQuote(*static_cast<const api::pageBlockExpandableBlockQuote *>(block));
       case api::pageBlockPullQuote::ID: {
         const auto &quote = *static_cast<const api::pageBlockPullQuote *>(block);
         return this->quote(quote.text_.get(), quote.credit_.get());
@@ -1753,6 +1756,10 @@ struct Line {
         return rich ? RichPreview(*rich) : Tr("lng_unsupported_message_title");
       });
 
+    // New in TDLib 1.8.72; until they have texts of their own they look as before, when TDLib didn't know them.
+    case api::messageBotInvite::ID:
+    case api::messageUpgradedGiftOnChainPurchaseOffer::ID:
+    case api::messageWidget::ID:
     // Nothing to show of these: they reach bots only.
     case api::messagePassportDataReceived::ID:
     case api::messageWebAppDataReceived::ID:
