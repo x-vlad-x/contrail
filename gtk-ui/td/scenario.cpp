@@ -3340,10 +3340,6 @@ class ScenarioTransport final : public Transport {
         answer(id, std::move(file));
         return true;
       }
-      case api::getOption::ID:
-        if (static_cast<api::getOption &>(function).name_ != "venue_search_bot_username") return false;
-        answer(id, api::make_object<api::optionValueString>("foursquare"));
-        return true;
       case api::searchPublicChat::ID: {
         if (static_cast<api::searchPublicChat &>(function).username_ != "foursquare") return false;
         auto chat = api::make_object<api::chat>();

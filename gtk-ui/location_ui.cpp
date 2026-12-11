@@ -70,6 +70,10 @@ class Timer final {
   guint _source = 0;
 };
 
+// The bot the phone apps ask about places. Since 1.8.72 TDLib keeps the server's choice to itself (it was an option
+// and is not in the app's configuration either): Foursquare's, as it always was.
+constexpr auto kVenueBot = "foursquare";
+
 struct Venue {
   double lat = 0.;
   double lon = 0.;
@@ -646,29 +650,19 @@ void LocationPicker::requestVenues() {
   } else if (_venuesBotAsked) {
     return;
   }
-  // The bot the phone apps ask about places (Foursquare's, by the server's configuration).
   _venuesBotAsked = true;
-  auto &client = _store.client();
-  client.request<api::optionValueString>(
-      api::make_object<api::getOption>("venue_search_bot_username"), _lifetime,
-      [this, &client](api::optionValueString &name) {
-        client.request<api::chat>(
-            api::make_object<api::searchPublicChat>(name.value_), _lifetime,
-            [this](api::chat &chat) {
-              _venuesBotAsked = false;
-              const auto user = Cast<api::chatTypePrivate>(chat.type_.get());
-              if (!user) {
-                showVenues({}, true);
-                return;
-              }
-              _venuesBot = user->user_id_;
-              _venuesBotChat = chat.id_;
-              sendVenuesRequest();
-            },
-            [this](api::error &) {
-              _venuesBotAsked = false;
-              showVenues({}, true);
-            });
+  _store.client().request<api::chat>(
+      api::make_object<api::searchPublicChat>(kVenueBot), _lifetime,
+      [this](api::chat &chat) {
+        _venuesBotAsked = false;
+        const auto user = Cast<api::chatTypePrivate>(chat.type_.get());
+        if (!user) {
+          showVenues({}, true);
+          return;
+        }
+        _venuesBot = user->user_id_;
+        _venuesBotChat = chat.id_;
+        sendVenuesRequest();
       },
       [this](api::error &) {
         _venuesBotAsked = false;
