@@ -59,5 +59,8 @@ install(FILES ${CONTRAIL_INSTALL_FILES}/${CONTRAIL_APP_ID}.svg DESTINATION share
   COMPONENT ${CONTRAIL_COMPONENT})
 install(FILES ${CONTRAIL_ROOT}/LICENSE ${CONTRAIL_ROOT}/NOTICE ${CONTRAIL_ROOT}/packaging/LICENSES.md
   DESTINATION share/doc/contrail COMPONENT ${CONTRAIL_COMPONENT})
-# TDLib is compiled in (Boost Software License 1.0), with its copy of SQLite (public domain).
+# TDLib is compiled in (Boost Software License 1.0), with its copy of SQLite, which is SQLCipher (BSD-style: its
+# notice goes with the binaries; tools/package.py checks both are there).
 install(FILES ${CONTRAIL_TD_DIR}/src/LICENSE_1_0.txt DESTINATION share/doc/contrail/tdlib COMPONENT ${CONTRAIL_COMPONENT})
+install(FILES ${CONTRAIL_TD_DIR}/src/sqlite/sqlite/LICENSE DESTINATION share/doc/contrail/tdlib/sqlcipher
+  COMPONENT ${CONTRAIL_COMPONENT})

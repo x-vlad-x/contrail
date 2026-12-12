@@ -376,6 +376,17 @@ def system_tree(bundle, root):
             path.chmod(0o755 if os.access(path, os.X_OK) else 0o644)
 
 
+# What is compiled in with TDLib and must carry its notice (packaging/install.cmake installs them).
+TDLIB_NOTICES = {"tdlib/LICENSE_1_0.txt": "TDLib's license", "tdlib/sqlcipher/LICENSE": "SQLCipher's license"}
+
+
+def check_tdlib_notices(doc):
+    """The license texts of TDLib and its SQLCipher are in the package's documentation."""
+    for path, what in TDLIB_NOTICES.items():
+        if not (doc / path).is_file():
+            raise RuntimeError(f"{what} is missing from the package")
+
+
 # --- Debian package -----------------------------------------------------------------------------------------
 
 def write_copyright(doc):
@@ -405,9 +416,13 @@ Files: tdlib/*
 Copyright: 2014-2026 Aliaksei Levin, Arseny Smirnov
 License: BSL-1.0
  See /usr/share/doc/{NAME}/tdlib/LICENSE_1_0.txt.
+
+Files: tdlib/sqlcipher/*
+Copyright: 2008-2023 Zetetic LLC
+License: BSD-3-clause
+ TDLib's copy of SQLite is SQLCipher. See /usr/share/doc/{NAME}/tdlib/sqlcipher/LICENSE.
 """
-    if not (doc / "tdlib/LICENSE_1_0.txt").exists():
-        raise RuntimeError("TDLib's license is missing from the package")
+    check_tdlib_notices(doc)
     (doc / "copyright").write_text(text)
 
 
@@ -552,6 +567,7 @@ def build_flatpak(args, stage, version, info):
     bundle_step(args, "licenses", files)
     check_ffmpeg(args, files)
     doc = files / "share/doc/contrail"
+    check_tdlib_notices(doc)
     (doc / "flatpak-runtime.txt").write_text(f"{ref} {commit}\n{FLATPAK_REMOTE}\n")
     sdk = ref.replace("Platform", "Sdk")
     (build / "metadata").write_text(f"[Application]\nname={APP_ID}\nruntime={ref}\nsdk={sdk}\ncommand=contrail\n")
