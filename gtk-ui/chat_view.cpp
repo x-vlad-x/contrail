@@ -120,6 +120,7 @@ bool SameSentContent(const api::message &before, const api::message &after) {
   if (const auto audio = Cast<api::messageAudio>(content)) return audio->caption_.get();
   if (const auto animation = Cast<api::messageAnimation>(content)) return animation->caption_.get();
   if (const auto voice = Cast<api::messageVoiceNote>(content)) return voice->caption_.get();
+  if (const auto widget = Cast<api::messageWidget>(content)) return widget->caption_.get();
   return nullptr;
 }
 

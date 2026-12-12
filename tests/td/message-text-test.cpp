@@ -4,6 +4,7 @@
 
 #include <glib.h>
 
+#include <algorithm>
 #include <fstream>
 #include <map>
 #include <regex>
@@ -13,6 +14,7 @@
 #define CONTENT_TYPES(X) \
   X(messageText) \
   X(messageRichMessage) \
+  X(messageWidget) \
   X(messageAnimation) \
   X(messageAudio) \
   X(messageDocument) \
@@ -79,6 +81,7 @@
   X(messageCustomServiceAction) \
   X(messageGameScore) \
   X(messageManagedBotCreated) \
+  X(messageBotInvite) \
   X(messagePaymentSuccessful) \
   X(messagePaymentSuccessfulBot) \
   X(messagePaymentRefunded) \
@@ -98,6 +101,7 @@
   X(messageRefundedUpgradedGift) \
   X(messageUpgradedGiftPurchaseOffer) \
   X(messageUpgradedGiftPurchaseOfferRejected) \
+  X(messageUpgradedGiftOnChainPurchaseOffer) \
   X(messagePaidMessagesRefunded) \
   X(messagePaidMessagePriceChanged) \
   X(messageDirectMessagePriceChanged) \
@@ -311,6 +315,90 @@ void SpoilersStayHidden() {
   CHECK_TEXT(preview, "\xF0\x9F\x98\x80 the \xE2\x96\x92 end");
 }
 
+[[nodiscard]] api::object_ptr<api::RichText> Rich(const char *text) {
+  return api::make_object<api::richTextPlain>(text);
+}
+
+// Shaped like the two posts seen as "Unsupported Message": a GIF with a paragraph, and a table with a button.
+[[nodiscard]] api::object_ptr<api::richMessage> RichSample() {
+  auto blocks = std::vector<api::object_ptr<api::PageBlock>>();
+  blocks.push_back(api::make_object<api::pageBlockAnimation>(nullptr, nullptr, true, false));
+  auto parts = std::vector<api::object_ptr<api::RichText>>();
+  parts.push_back(api::make_object<api::richTextBold>(Rich("Hi")));
+  parts.push_back(Rich(" there "));
+  parts.push_back(api::make_object<api::richTextSpoiler>(Rich("secret")));
+  parts.push_back(api::make_object<api::richTextCustomEmoji>(1, "\xF0\x9F\x8E\x89"));
+  blocks.push_back(api::make_object<api::pageBlockParagraph>(api::make_object<api::richTexts>(std::move(parts))));
+  blocks.push_back(api::make_object<api::pageBlockDivider>());
+  auto cells = std::vector<std::vector<api::object_ptr<api::pageBlockTableCell>>>(2);
+  const auto cell = [](const char *text, bool header) {
+    return api::make_object<api::pageBlockTableCell>(Rich(text), header, 1, 1, nullptr, nullptr);
+  };
+  cells[0].push_back(cell("Name", true));
+  cells[0].push_back(cell("Prize", true));
+  cells[1].push_back(cell("Anna", false));
+  cells[1].push_back(cell("A box", false));
+  blocks.push_back(api::make_object<api::pageBlockTable>(nullptr, std::move(cells), false, false, false));
+  auto buttons = std::vector<api::object_ptr<api::inlineButton>>();
+  buttons.push_back(api::make_object<api::inlineButton>(
+      Rich("Open"), nullptr, api::make_object<api::inlineKeyboardButtonTypeUrl>("https://example.org/")));
+  blocks.push_back(api::make_object<api::pageBlockButtonRow>(std::move(buttons), nullptr));
+  return api::make_object<api::richMessage>(std::move(blocks), false, true);
+}
+
+[[nodiscard]] bool HasEntity(const api::formattedText &text, std::int32_t type, const char *part) {
+  // Entities count UTF-16 units.
+  auto count = glong(0);
+  auto *units = g_utf8_to_utf16(text.text_.c_str(), -1, nullptr, &count, nullptr);
+  const auto found = std::any_of(text.entities_.begin(), text.entities_.end(), [&](const auto &entity) {
+    if (entity->type_->get_id() != type || entity->offset_ + entity->length_ > count) return false;
+    auto *covered = g_utf16_to_utf8(units + entity->offset_, entity->length_, nullptr, nullptr, nullptr);
+    const auto same = (g_strcmp0(covered, part) == 0);
+    g_free(covered);
+    return same;
+  });
+  g_free(units);
+  return found;
+}
+
+void RichMessagesAreText() {
+  auto f = Fixture();
+  auto message = Message(api::make_object<api::messageRichMessage>(RichSample()), kPrivate, kAnna);
+  // One line, the spoiler hidden, no buttons; the GIF named first, as a caption would follow it.
+  CHECK_TEXT(Td::MessagePreview(*message, f.store),
+             "GIF, Hi there \xE2\x96\x92\xF0\x9F\x8E\x89 Name | Prize Anna | A box");
+  g_assert_false(Td::IsServiceMessage(*message->content_));
+
+  const auto text = Td::RichMessageText(*RichSample());
+  CHECK_TEXT(text->text_,
+             "GIF\n\nHi there secret\xF0\x9F\x8E\x89\n\nName | Prize\nAnna | A box\n\n[ Open ]");
+  // HasEntity() counts UTF-16 units: the emoji before "Prize" takes two.
+  g_assert_true(HasEntity(*text, api::textEntityTypeItalic::ID, "GIF"));
+  g_assert_true(HasEntity(*text, api::textEntityTypeBold::ID, "Hi"));
+  g_assert_true(HasEntity(*text, api::textEntityTypeSpoiler::ID, "secret"));
+  g_assert_true(HasEntity(*text, api::textEntityTypeBold::ID, "Prize"));
+  g_assert_true(HasEntity(*text, api::textEntityTypeTextUrl::ID, "Open"));
+  g_assert_false(HasEntity(*text, api::textEntityTypeBold::ID, "Anna"));
+
+  // A quote as a list item's first block stays on the mark's line, the line break outside the quote; an empty
+  // table cell keeps its column.
+  auto quoted = std::vector<api::object_ptr<api::PageBlock>>();
+  quoted.push_back(api::make_object<api::pageBlockParagraph>(Rich("quoted")));
+  auto inner = std::vector<api::object_ptr<api::PageBlock>>();
+  inner.push_back(api::make_object<api::pageBlockBlockQuote>(std::move(quoted), nullptr));
+  auto items = std::vector<api::object_ptr<api::pageBlockListItem>>();
+  items.push_back(api::make_object<api::pageBlockListItem>(std::string(), std::move(inner), false, false, 0, std::string()));
+  auto blocks = std::vector<api::object_ptr<api::PageBlock>>();
+  blocks.push_back(api::make_object<api::pageBlockList>(std::move(items)));
+  auto cells = std::vector<std::vector<api::object_ptr<api::pageBlockTableCell>>>(1);
+  cells[0].push_back(api::make_object<api::pageBlockTableCell>(nullptr, false, 1, 1, nullptr, nullptr));
+  cells[0].push_back(api::make_object<api::pageBlockTableCell>(Rich("B"), false, 1, 1, nullptr, nullptr));
+  blocks.push_back(api::make_object<api::pageBlockTable>(nullptr, std::move(cells), false, false, false));
+  const auto list = Td::RichMessageText(*api::make_object<api::richMessage>(std::move(blocks), false, true));
+  CHECK_TEXT(list->text_, "\xE2\x80\xA2 quoted\n\n | B");
+  g_assert_true(HasEntity(*list, api::textEntityTypeBlockQuote::ID, "quoted"));
+}
+
 void MediaGoWithTheirCaption() {
   auto f = Fixture();
   const auto preview = [&](api::object_ptr<api::MessageContent> content) {
@@ -340,6 +428,12 @@ void MediaGoWithTheirCaption() {
   auto missed = api::make_object<api::messageCall>();
   missed->discard_reason_ = api::make_object<api::callDiscardReasonMissed>();
   CHECK_TEXT(preview(std::move(missed)), "Missed call");
+  auto widget = api::make_object<api::messageWidget>();
+  CHECK_TEXT(preview(std::move(widget)), "Widget");
+  widget = api::make_object<api::messageWidget>();
+  widget->caption_ = Formatted("Weather");
+  CHECK_TEXT(preview(std::move(widget)), "Widget, Weather");
+  CHECK_TEXT(Td::ServiceText(*Message(api::make_object<api::messageWidget>(), kPrivate, kAnna), f.store), "");
 }
 
 void ServiceLinesNameThePeople() {
@@ -361,6 +455,50 @@ void ServiceLinesNameThePeople() {
   CHECK_TEXT(text(api::make_object<api::messageChatChangeTitle>("Crew"), kAnna), "Anna Smith changed group name to \xC2\xAB" "Crew\xC2\xBB");
   CHECK_TEXT(text(api::make_object<api::messageContactRegistered>(), kAnna, kPrivate), "Anna Smith joined Telegram");
   CHECK_TEXT(text(api::make_object<api::messageChatUpgradeFrom>("Old", 5), kAnna), "");
+  CHECK_TEXT(text(api::make_object<api::messageBotInvite>(kBoris), kAnna, kPrivate), "Boris invited you to this bot.");
+}
+
+void OnChainOffersSayWhatBecameOfThem() {
+  auto f = Fixture();
+  const auto text = [&](bool buyer, api::object_ptr<api::GiftOnChainPurchaseOfferState> state) {
+    auto offer = api::make_object<api::messageUpgradedGiftOnChainPurchaseOffer>();
+    offer->gift_ = api::make_object<api::upgradedGift>();
+    offer->gift_->title_ = "Plush Pepe";
+    offer->gift_->number_ = 7;
+    offer->is_buyer_ = buyer;
+    offer->state_ = std::move(state);
+    offer->gram_amount_ = 1'500'000'000;
+    return Td::ServiceText(*Message(std::move(offer), kPrivate, buyer ? kSelf : kAnna, buyer), f.store);
+  };
+  using namespace api;
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStatePending>()),
+             "You were offered 1.5 Grams for Plush Pepe #7.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStatePending>()), "You offered 1.5 Grams for Plush Pepe #7.");
+  CHECK_TEXT(text(true, nullptr), "You offered 1.5 Grams for Plush Pepe #7.");
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStateSettled>()),
+             "You were offered 1.5 Grams for Plush Pepe #7. The sale is being completed.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStateAccepted>()), "You bought Plush Pepe #7 for 1.5 Grams.");
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStateAccepted>()), "You sold Plush Pepe #7 for 1.5 Grams.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStateDeclined>(1'500'000'000)),
+             "You offered 1.5 Grams for Plush Pepe #7. The offer was declined. You were refunded 1.5 Grams.");
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStateDeclined>(1'500'000'000)),
+             "You were offered 1.5 Grams for Plush Pepe #7. You declined the offer.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStateCanceled>(1'000'000'000, 500'000'000)),
+             "You offered 1.5 Grams for Plush Pepe #7. The offer was withdrawn. You were refunded 1 Gram. "
+             "A fine of 0.5 Grams was withheld.");
+  CHECK_TEXT(text(true, make_object<giftOnChainPurchaseOfferStateExpired>(-1)),
+             "You offered 1.5 Grams for Plush Pepe #7. The offer has expired. Your refund is on its way.");
+  CHECK_TEXT(text(false, make_object<giftOnChainPurchaseOfferStateExpired>(-1)),
+             "You were offered 1.5 Grams for Plush Pepe #7. The offer has expired.");
+  // The chat list says the same in one line.
+  auto offer = make_object<messageUpgradedGiftOnChainPurchaseOffer>();
+  offer->gift_ = make_object<upgradedGift>();
+  offer->gift_->title_ = "Plush Pepe";
+  offer->gift_->number_ = 7;
+  offer->gram_amount_ = 2'000'000'000;
+  offer->state_ = make_object<giftOnChainPurchaseOfferStateExpired>(-1);
+  CHECK_TEXT(Td::MessagePreview(*Message(std::move(offer), kPrivate, kAnna), f.store),
+             "You were offered 2 Grams for Plush Pepe #7. The offer has expired.");
 }
 
 void MoneyHasItsUnits() {
@@ -456,8 +594,10 @@ int main(int argc, char **argv) {
   g_test_add_func("/message-text/one-line", TextIsOneLine);
   g_test_add_func("/message-text/spoilers", SpoilersStayHidden);
   g_test_add_func("/message-text/media", MediaGoWithTheirCaption);
+  g_test_add_func("/message-text/rich", RichMessagesAreText);
   g_test_add_func("/message-text/service", ServiceLinesNameThePeople);
   g_test_add_func("/message-text/money", MoneyHasItsUnits);
+  g_test_add_func("/message-text/onchain-offer", OnChainOffersSayWhatBecameOfThem);
   g_test_add_func("/message-text/pin", APinQuotesWhatItPinned);
   g_test_add_func("/message-text/story-mention", AStoryMentionIsAServiceLine);
   g_test_add_func("/message-text/prefix", PrefixFollowsTheChat);

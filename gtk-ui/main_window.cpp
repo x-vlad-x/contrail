@@ -438,7 +438,7 @@ bool MainWindow::confirmAccountSwitch(std::function<void()> confirmed) {
                                "Зміна облікового запису видалить цей запис.");
   auto *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(title.c_str(), body.c_str()));
   adw_alert_dialog_add_responses(dialog, "cancel", Tr("lng_cancel").c_str(),
-                               "discard", Tr("lng_delete").c_str(), nullptr);
+                               "discard", Tr("lng_box_delete").c_str(), nullptr);
   adw_alert_dialog_set_response_appearance(dialog, "discard", ADW_RESPONSE_DESTRUCTIVE);
   adw_alert_dialog_set_default_response(dialog, "cancel");
   adw_alert_dialog_set_close_response(dialog, "cancel");

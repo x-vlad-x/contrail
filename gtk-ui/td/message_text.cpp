@@ -815,6 +815,56 @@ struct Item {
              : Tr("lng_action_gift_offer_declined", {{"user", item.from()}, {"name", name}, {"cost", cost}});
 }
 
+// An offer paid on the TON blockchain: what was offered, then what became of it. Answering it is left to the official
+// apps, as are the offers of the store.
+[[nodiscard]] std::string OnChainOfferText(const api::messageUpgradedGiftOnChainPurchaseOffer &offer) {
+  const auto name = UpgradedGiftName(offer.gift_.get());
+  const auto amount = Grams(offer.gram_amount_);
+  const auto buyer = offer.is_buyer_;
+  const auto offered = buyer ? Tr("lng_action_gift_offer_you", {{"cost", amount}, {"name", name}})
+                             : Tr("lng_action_gift_onchain_offer_incoming", {{"amount", amount}, {"name", name}});
+  // Grams come back only to the buyer, and the fine is the buyer's for withdrawing; -1 is an amount TDLib doesn't know,
+  // and Telegram Desktop says nothing then, but for an expired offer.
+  const auto refund = [&](std::int64_t nano) {
+    return (buyer && nano > 0) ? ' ' + Tr("lng_action_gift_onchain_offer_refund", {{"amount", Grams(nano)}})
+                               : std::string();
+  };
+  const auto fine = [&](std::int64_t nano) {
+    return (buyer && nano > 0) ? ' ' + Tr("lng_action_gift_onchain_offer_fine", {{"amount", Grams(nano)}})
+                               : std::string();
+  };
+  const auto state = offer.state_.get();
+  if (!state) return offered;
+  switch (state->get_id()) {
+    case api::giftOnChainPurchaseOfferStateSettled::ID:
+      return offered + ' '
+             + Tr(buyer ? "lng_action_gift_onchain_offer_buying" : "lng_action_gift_onchain_offer_selling");
+    case api::giftOnChainPurchaseOfferStateAccepted::ID:
+      return Tr(buyer ? "lng_action_gift_onchain_offer_bought" : "lng_action_gift_onchain_offer_sold",
+                {{"name", name}, {"amount", amount}});
+    case api::giftOnChainPurchaseOfferStateCanceling::ID:
+      return offered + ' ' + Tr("lng_action_gift_onchain_offer_cancelling");
+    case api::giftOnChainPurchaseOfferStateDeclined::ID: {
+      const auto &declined = static_cast<const api::giftOnChainPurchaseOfferStateDeclined &>(*state);
+      return offered + ' '
+             + Tr(buyer ? "lng_action_gift_onchain_offer_declined" : "lng_action_gift_onchain_offer_declined_you")
+             + refund(declined.refund_amount_);
+    }
+    case api::giftOnChainPurchaseOfferStateCanceled::ID: {
+      const auto &canceled = static_cast<const api::giftOnChainPurchaseOfferStateCanceled &>(*state);
+      return offered + ' ' + Tr("lng_action_gift_onchain_offer_withdrawn") + refund(canceled.refund_amount_)
+             + fine(canceled.fine_amount_);
+    }
+    case api::giftOnChainPurchaseOfferStateExpired::ID: {
+      const auto back = static_cast<const api::giftOnChainPurchaseOfferStateExpired &>(*state).refund_amount_;
+      if (buyer && back < 0) return offered + ' ' + Tr("lng_action_gift_onchain_offer_expired_refunding");
+      return offered + ' ' + Tr("lng_action_gift_onchain_offer_expired") + refund(back);
+    }
+    default:  // Pending, and states TDLib adds later.
+      return offered;
+  }
+}
+
 [[nodiscard]] std::string ChecklistTaskTitle(const api::checklist *list, std::int32_t id) {
   if (list) {
     for (const auto &task : list->tasks_) {
@@ -943,6 +993,393 @@ struct Item {
                : Tr("lng_action_payment_done_for", {{"amount", amount}, {"user", user}, {"invoice", invoice}});
 }
 
+[[nodiscard]] std::int32_t Utf16Length(const std::string &text) {
+  auto units = std::int32_t(0);
+  for (auto at = std::size_t(0); at < text.size();) {
+    const auto size = CharLength(text, at);
+    units += (size == 4) ? 2 : 1;
+    at += size;
+  }
+  return units;
+}
+
+// The kind of a media block, as a chat list names it: "Photo", "GIF". Empty for a block of text.
+[[nodiscard]] std::string PageMediaName(const api::PageBlock *block) {
+  if (!block) return {};
+  switch (block->get_id()) {
+    case api::pageBlockPhoto::ID: return Tr("lng_in_dlg_photo");
+    case api::pageBlockVideo::ID: return Tr("lng_in_dlg_video");
+    case api::pageBlockAnimation::ID: return "GIF";
+    case api::pageBlockAudio::ID: return Tr("lng_in_dlg_audio_file");
+    case api::pageBlockVoiceNote::ID: return Tr("lng_in_dlg_audio");
+    case api::pageBlockDocument::ID: return Tr("lng_in_dlg_file");
+    case api::pageBlockMap::ID: return Tr("lng_maps_point");
+    case api::pageBlockCollage::ID:
+    case api::pageBlockSlideshow::ID: {
+      const auto &blocks = (block->get_id() == api::pageBlockCollage::ID)
+                               ? static_cast<const api::pageBlockCollage *>(block)->blocks_
+                               : static_cast<const api::pageBlockSlideshow *>(block)->blocks_;
+      return blocks.empty() ? std::string() : PageMediaName(blocks.front().get());
+    }
+    case api::pageBlockCover::ID: return PageMediaName(static_cast<const api::pageBlockCover *>(block)->cover_.get());
+    default: return {};
+  }
+}
+
+// A rich message is a page of blocks, like an Instant View article. Until the blocks have their own widgets, the
+// page becomes one formatted text: blocks apart by an empty line, list items and table rows by a line break, with
+// the entities a message text has. In `full`, media show as their name in italics and buttons as links; the chat
+// list leaves both out.
+class RichTextBuilder {
+ public:
+  explicit RichTextBuilder(bool full) : _full(full) {}
+
+  // Apart from each other only: what comes before the first one is the caller's (a list item's mark stays on its
+  // line).
+  void blocks(const std::vector<api::object_ptr<api::PageBlock>> &list, const char *separator) {
+    auto first = true;
+    for (const auto &block : list) {
+      if (!first) separate(separator);
+      first = false;
+      this->block(block.get());
+    }
+  }
+
+  [[nodiscard]] api::object_ptr<api::formattedText> take() {
+    // Outer entities first, as TDLib orders them: the label's markup and its links take the outermost.
+    std::stable_sort(_entities.begin(), _entities.end(), [](const auto &a, const auto &b) {
+      return a->offset_ != b->offset_ ? a->offset_ < b->offset_ : a->length_ > b->length_;
+    });
+    return api::make_object<api::formattedText>(std::move(_text), std::move(_entities));
+  }
+
+ private:
+  void separate(const char *separator) {
+    if (!_text.empty() && _pending.size() < std::strlen(separator)) _pending = separator;
+  }
+
+  void append(const std::string &text) {
+    if (text.empty()) return;
+    if (!_pending.empty()) {
+      _text += _pending;
+      _units += Utf16Length(_pending);
+      _pending.clear();
+    }
+    for (auto &start : _starts) {
+      if (start < 0) start = _units;
+    }
+    _text += text;
+    _units += Utf16Length(text);
+  }
+
+  // Whatever `fill` appends gets the entity; nothing appended, no entity. It starts at the first letter `fill`
+  // appends, so a separator, waiting before or asked for inside (a quote as a list item's first block), stays out.
+  template <typename Fill>
+  void wrap(api::object_ptr<api::TextEntityType> type, Fill fill) {
+    _starts.push_back(-1);
+    fill();
+    const auto start = _starts.back();
+    _starts.pop_back();
+    if (start >= 0 && _units > start) {
+      _entities.push_back(api::make_object<api::textEntity>(start, _units - start, std::move(type)));
+    }
+  }
+
+  void link(const std::string &url, const api::RichText *text) {
+    if (url.empty()) return rich(text);
+    wrap(api::make_object<api::textEntityTypeTextUrl>(url), [&] { rich(text); });
+  }
+
+  void rich(const api::RichText *text) {
+    if (!text) return;
+    switch (text->get_id()) {
+      case api::richTextPlain::ID: return append(static_cast<const api::richTextPlain *>(text)->text_);
+      case api::richTexts::ID:
+        for (const auto &part : static_cast<const api::richTexts *>(text)->texts_) rich(part.get());
+        return;
+      case api::richTextBold::ID:
+        return wrap(api::make_object<api::textEntityTypeBold>(),
+                    [&] { rich(static_cast<const api::richTextBold *>(text)->text_.get()); });
+      case api::richTextItalic::ID:
+        return wrap(api::make_object<api::textEntityTypeItalic>(),
+                    [&] { rich(static_cast<const api::richTextItalic *>(text)->text_.get()); });
+      case api::richTextUnderline::ID:
+        return wrap(api::make_object<api::textEntityTypeUnderline>(),
+                    [&] { rich(static_cast<const api::richTextUnderline *>(text)->text_.get()); });
+      case api::richTextStrikethrough::ID:
+        return wrap(api::make_object<api::textEntityTypeStrikethrough>(),
+                    [&] { rich(static_cast<const api::richTextStrikethrough *>(text)->text_.get()); });
+      case api::richTextSpoiler::ID:
+        return wrap(api::make_object<api::textEntityTypeSpoiler>(),
+                    [&] { rich(static_cast<const api::richTextSpoiler *>(text)->text_.get()); });
+      case api::richTextFixed::ID:
+        return wrap(api::make_object<api::textEntityTypeCode>(),
+                    [&] { rich(static_cast<const api::richTextFixed *>(text)->text_.get()); });
+      case api::richTextSubscript::ID: return rich(static_cast<const api::richTextSubscript *>(text)->text_.get());
+      case api::richTextSuperscript::ID: return rich(static_cast<const api::richTextSuperscript *>(text)->text_.get());
+      case api::richTextMarked::ID: return rich(static_cast<const api::richTextMarked *>(text)->text_.get());
+      case api::richTextDateTime::ID: return rich(static_cast<const api::richTextDateTime *>(text)->text_.get());
+      case api::richTextBankCardNumber::ID:
+        return rich(static_cast<const api::richTextBankCardNumber *>(text)->text_.get());
+      case api::richTextTonAddress::ID: return rich(static_cast<const api::richTextTonAddress *>(text)->text_.get());
+      case api::richTextDiff::ID: return rich(static_cast<const api::richTextDiff *>(text)->text_.get());
+      case api::richTextReference::ID: return rich(static_cast<const api::richTextReference *>(text)->text_.get());
+      case api::richTextMention::ID: {
+        const auto &mention = *static_cast<const api::richTextMention *>(text);
+        return link(mention.username_.empty() ? std::string() : "https://t.me/" + mention.username_,
+                    mention.text_.get());
+      }
+      case api::richTextMentionName::ID: {
+        const auto &mention = *static_cast<const api::richTextMentionName *>(text);
+        return wrap(api::make_object<api::textEntityTypeMentionName>(mention.user_id_),
+                    [&] { rich(mention.text_.get()); });
+      }
+      case api::richTextHashtag::ID:
+        return wrap(api::make_object<api::textEntityTypeHashtag>(),
+                    [&] { rich(static_cast<const api::richTextHashtag *>(text)->text_.get()); });
+      case api::richTextCashtag::ID:
+        return wrap(api::make_object<api::textEntityTypeCashtag>(),
+                    [&] { rich(static_cast<const api::richTextCashtag *>(text)->text_.get()); });
+      case api::richTextBotCommand::ID:
+        return wrap(api::make_object<api::textEntityTypeBotCommand>(),
+                    [&] { rich(static_cast<const api::richTextBotCommand *>(text)->text_.get()); });
+      case api::richTextUrl::ID: {
+        const auto &url = *static_cast<const api::richTextUrl *>(text);
+        return link(url.url_, url.text_.get());
+      }
+      case api::richTextEmailAddress::ID: {
+        const auto &email = *static_cast<const api::richTextEmailAddress *>(text);
+        return link("mailto:" + email.email_address_, email.text_.get());
+      }
+      case api::richTextPhoneNumber::ID: {
+        const auto &phone = *static_cast<const api::richTextPhoneNumber *>(text);
+        return link("tel:" + phone.phone_number_, phone.text_.get());
+      }
+      case api::richTextReferenceLink::ID: {
+        const auto &reference = *static_cast<const api::richTextReferenceLink *>(text);
+        return link(reference.url_, reference.text_.get());
+      }
+      case api::richTextAnchorLink::ID: {
+        // A link to a place on the same page leads nowhere in a text.
+        const auto &anchor = *static_cast<const api::richTextAnchorLink *>(text);
+        return link(anchor.url_.starts_with("http") ? anchor.url_ : std::string(), anchor.text_.get());
+      }
+      case api::richTextCustomEmoji::ID:
+        return append(static_cast<const api::richTextCustomEmoji *>(text)->alternative_text_);
+      case api::richTextMathematicalExpression::ID:
+        return wrap(api::make_object<api::textEntityTypeCode>(),
+                    [&] { append(static_cast<const api::richTextMathematicalExpression *>(text)->expression_); });
+      case api::richTextButton::ID:
+        return button(static_cast<const api::richTextButton *>(text)->button_.get());
+      default: return;  // An icon, an anchor: nothing to read.
+    }
+  }
+
+  void bold(const api::RichText *text) {
+    wrap(api::make_object<api::textEntityTypeBold>(), [&] { rich(text); });
+  }
+
+  void caption(const api::object_ptr<api::pageBlockCaption> &caption) {
+    if (!caption) return;
+    separate("\n");
+    rich(caption->text_.get());
+    separate("\n");
+    rich(caption->credit_.get());
+  }
+
+  void media(const api::PageBlock *block, const api::object_ptr<api::pageBlockCaption> &caption) {
+    if (_full) wrap(api::make_object<api::textEntityTypeItalic>(), [&] { append(PageMediaName(block)); });
+    this->caption(caption);
+  }
+
+  void quote(const api::RichText *text, const api::RichText *credit) {
+    wrap(api::make_object<api::textEntityTypeBlockQuote>(), [&] {
+      rich(text);
+      separate("\n");
+      rich(credit);
+    });
+  }
+
+  // A quote of blocks: pageBlockBlockQuote and pageBlockExpandableBlockQuote.
+  template <typename Quote>
+  void blockQuote(const Quote &quote) {
+    wrap(api::make_object<api::textEntityTypeBlockQuote>(), [&] {
+      blocks(quote.blocks_, "\n");
+      separate("\n");
+      rich(quote.credit_.get());
+    });
+  }
+
+  void button(const api::inlineButton *button) {
+    if (!_full || !button) return;
+    const auto url = Cast<api::inlineKeyboardButtonTypeUrl>(button->type_.get());
+    append("[ ");
+    link(url ? url->url_ : std::string(), button->text_.get());
+    append(" ]");
+  }
+
+  void block(const api::PageBlock *block) {
+    if (!block) return;
+    switch (block->get_id()) {
+      case api::pageBlockTitle::ID: return bold(static_cast<const api::pageBlockTitle *>(block)->title_.get());
+      case api::pageBlockSubtitle::ID: return rich(static_cast<const api::pageBlockSubtitle *>(block)->subtitle_.get());
+      case api::pageBlockHeader::ID: return bold(static_cast<const api::pageBlockHeader *>(block)->header_.get());
+      case api::pageBlockSubheader::ID:
+        return bold(static_cast<const api::pageBlockSubheader *>(block)->subheader_.get());
+      case api::pageBlockSectionHeading::ID:
+        return bold(static_cast<const api::pageBlockSectionHeading *>(block)->text_.get());
+      case api::pageBlockKicker::ID: return rich(static_cast<const api::pageBlockKicker *>(block)->kicker_.get());
+      case api::pageBlockAuthorDate::ID:
+        return wrap(api::make_object<api::textEntityTypeItalic>(),
+                    [&] { rich(static_cast<const api::pageBlockAuthorDate *>(block)->author_.get()); });
+      case api::pageBlockParagraph::ID: return rich(static_cast<const api::pageBlockParagraph *>(block)->text_.get());
+      case api::pageBlockFooter::ID: return rich(static_cast<const api::pageBlockFooter *>(block)->footer_.get());
+      case api::pageBlockThinking::ID: return rich(static_cast<const api::pageBlockThinking *>(block)->text_.get());
+      case api::pageBlockPreformatted::ID: {
+        const auto &code = *static_cast<const api::pageBlockPreformatted *>(block);
+        return wrap(api::make_object<api::textEntityTypePre>(), [&] { rich(code.text_.get()); });
+      }
+      case api::pageBlockMathematicalExpression::ID:
+        return wrap(api::make_object<api::textEntityTypeCode>(),
+                    [&] { append(static_cast<const api::pageBlockMathematicalExpression *>(block)->expression_); });
+      case api::pageBlockList::ID:
+        for (const auto &item : static_cast<const api::pageBlockList *>(block)->items_) {
+          if (!item) continue;
+          separate("\n");
+          const auto mark = item->has_checkbox_ ? (item->is_checked_ ? "\xE2\x98\x91" : "\xE2\x98\x90")
+                                                : (item->label_.empty() ? "\xE2\x80\xA2" : item->label_.c_str());
+          append(std::string(mark) + ' ');
+          // The mark stays on the line of the item's first block.
+          auto first = true;
+          for (const auto &inner : item->blocks_) {
+            if (!first) separate("\n");
+            first = false;
+            this->block(inner.get());
+          }
+        }
+        return;
+      case api::pageBlockBlockQuote::ID:
+        return blockQuote(*static_cast<const api::pageBlockBlockQuote *>(block));
+      case api::pageBlockExpandableBlockQuote::ID:
+        // Shown open: a bubble has no room to fold it.
+        return blockQuote(*static_cast<const api::pageBlockExpandableBlockQuote *>(block));
+      case api::pageBlockPullQuote::ID: {
+        const auto &quote = *static_cast<const api::pageBlockPullQuote *>(block);
+        return this->quote(quote.text_.get(), quote.credit_.get());
+      }
+      case api::pageBlockAnimation::ID:
+        return media(block, static_cast<const api::pageBlockAnimation *>(block)->caption_);
+      case api::pageBlockAudio::ID: return media(block, static_cast<const api::pageBlockAudio *>(block)->caption_);
+      case api::pageBlockDocument::ID:
+        return media(block, static_cast<const api::pageBlockDocument *>(block)->caption_);
+      case api::pageBlockPhoto::ID: return media(block, static_cast<const api::pageBlockPhoto *>(block)->caption_);
+      case api::pageBlockVideo::ID: return media(block, static_cast<const api::pageBlockVideo *>(block)->caption_);
+      case api::pageBlockVoiceNote::ID:
+        return media(block, static_cast<const api::pageBlockVoiceNote *>(block)->caption_);
+      case api::pageBlockMap::ID: return media(block, static_cast<const api::pageBlockMap *>(block)->caption_);
+      case api::pageBlockEmbedded::ID: {
+        const auto &embedded = *static_cast<const api::pageBlockEmbedded *>(block);
+        if (_full && !embedded.url_.empty()) {
+          wrap(api::make_object<api::textEntityTypeTextUrl>(embedded.url_), [&] { append(embedded.url_); });
+        }
+        return caption(embedded.caption_);
+      }
+      case api::pageBlockEmbeddedPost::ID: {
+        const auto &post = *static_cast<const api::pageBlockEmbeddedPost *>(block);
+        wrap(api::make_object<api::textEntityTypeBold>(), [&] { append(post.author_); });
+        separate("\n");
+        blocks(post.blocks_, "\n");
+        return caption(post.caption_);
+      }
+      case api::pageBlockCollage::ID:
+      case api::pageBlockSlideshow::ID: {
+        const auto collage = block->get_id() == api::pageBlockCollage::ID;
+        const auto &inner = collage ? static_cast<const api::pageBlockCollage *>(block)->blocks_
+                                    : static_cast<const api::pageBlockSlideshow *>(block)->blocks_;
+        const auto &text = collage ? static_cast<const api::pageBlockCollage *>(block)->caption_
+                                   : static_cast<const api::pageBlockSlideshow *>(block)->caption_;
+        blocks(inner, "\n");
+        return caption(text);
+      }
+      case api::pageBlockCover::ID: return this->block(static_cast<const api::pageBlockCover *>(block)->cover_.get());
+      case api::pageBlockChatLink::ID: {
+        const auto &chat = *static_cast<const api::pageBlockChatLink *>(block);
+        if (chat.username_.empty()) return append(chat.title_);
+        return wrap(api::make_object<api::textEntityTypeTextUrl>("https://t.me/" + chat.username_),
+                    [&] { append(chat.title_); });
+      }
+      case api::pageBlockTable::ID: {
+        const auto &table = *static_cast<const api::pageBlockTable *>(block);
+        bold(table.caption_.get());
+        for (const auto &row : table.cells_) {
+          separate("\n");
+          auto first = true;
+          for (const auto &cell : row) {
+            if (!cell) continue;
+            // An empty cell keeps its place, so the next ones stay in their columns.
+            if (!first) append(" | ");
+            first = false;
+            if (!cell->text_) continue;
+            if (cell->is_header_) {
+              bold(cell->text_.get());
+            } else {
+              rich(cell->text_.get());
+            }
+          }
+        }
+        return;
+      }
+      case api::pageBlockDetails::ID: {
+        const auto &details = *static_cast<const api::pageBlockDetails *>(block);
+        bold(details.header_.get());
+        separate("\n");
+        return blocks(details.blocks_, "\n");
+      }
+      case api::pageBlockRelatedArticles::ID: {
+        const auto &related = *static_cast<const api::pageBlockRelatedArticles *>(block);
+        bold(related.header_.get());
+        for (const auto &article : related.articles_) {
+          if (!article) continue;
+          separate("\n");
+          if (article->url_.empty()) {
+            append(article->title_);
+          } else {
+            wrap(api::make_object<api::textEntityTypeTextUrl>(article->url_),
+                 [&] { append(article->title_.empty() ? article->url_ : article->title_); });
+          }
+        }
+        return;
+      }
+      case api::pageBlockButtonRow::ID:
+        for (const auto &button : static_cast<const api::pageBlockButtonRow *>(block)->buttons_) {
+          if (!_text.empty() && !_text.ends_with('\n') && _pending.empty()) append("  ");
+          this->button(button.get());
+        }
+        return;
+      default: return;  // A divider, an anchor, an unsupported block: the empty line around it is enough.
+    }
+  }
+
+  const bool _full = false;
+  std::string _text;
+  std::string _pending;
+  std::int32_t _units = 0;
+  std::vector<api::object_ptr<api::textEntity>> _entities;
+  std::vector<std::int32_t> _starts;  // Of the entities being filled; -1 until their first letter.
+};
+
+[[nodiscard]] std::string RichPreview(const api::richMessage &message) {
+  auto builder = RichTextBuilder(false);
+  builder.blocks(message.blocks_, "\n\n");
+  auto media = std::string();
+  for (const auto &block : message.blocks_) {
+    if (!(media = PageMediaName(block.get())).empty()) break;
+  }
+  auto text = builder.take();
+  const auto plain = HideSpoilers(*text);
+  return media.empty() ? plain : WithCaption(media, plain);
+}
+
 struct Line {
   ContentKind kind = ContentKind::Unknown;
   std::string text;
@@ -1043,6 +1480,9 @@ struct Line {
       });
     case api::messageInvoice::ID:
       return shown([&] { return InvoiceText(To<api::messageInvoice>(content)); });
+    // A bot's page in HTML. The bubble shows only its caption (no web engine on a phone), the list the same.
+    case api::messageWidget::ID:
+      return shown([&] { return WithCaption(Tr("lng_in_dlg_widget"), Plain(To<api::messageWidget>(content).caption_)); });
     case api::messageCall::ID:
       return shown([&] { return CallText(item, To<api::messageCall>(content)); });
     case api::messageGroupCall::ID:
@@ -1250,6 +1690,10 @@ struct Line {
         const auto bot = To<api::messageManagedBotCreated>(content).bot_user_id_;
         return Tr("lng_action_managed_bot_created", {{"from", item.from()}, {"bot", item.user(bot)}});
       });
+    case api::messageBotInvite::ID:
+      return service([&] {
+        return Tr("lng_action_bot_invited_you", {{"user", item.user(To<api::messageBotInvite>(content).inviter_user_id_)}});
+      });
     case api::messagePaymentSuccessful::ID:
       return service([&] { return PaymentText(item, To<api::messagePaymentSuccessful>(content)); });
     case api::messagePaymentSuccessfulBot::ID:
@@ -1311,6 +1755,8 @@ struct Line {
       return service([&] { return OfferText(item, To<api::messageUpgradedGiftPurchaseOffer>(content)); });
     case api::messageUpgradedGiftPurchaseOfferRejected::ID:
       return service([&] { return OfferRejectedText(item, To<api::messageUpgradedGiftPurchaseOfferRejected>(content)); });
+    case api::messageUpgradedGiftOnChainPurchaseOffer::ID:
+      return service([&] { return OnChainOfferText(To<api::messageUpgradedGiftOnChainPurchaseOffer>(content)); });
     case api::messagePaidMessagesRefunded::ID:
       return service([&] {
         const auto stars = To<api::messagePaidMessagesRefunded>(content).star_count_;
@@ -1380,8 +1826,14 @@ struct Line {
     case api::messageProximityAlertTriggered::ID:
       return service([&] { return ProximityText(item, To<api::messageProximityAlertTriggered>(content)); });
 
-    // Nothing to show of these: a rich message needs a page view, and the two others reach bots only.
+    // Its blocks have no widgets yet: the chat shows them as one text (RichMessageText()), and this is its line.
     case api::messageRichMessage::ID:
+      return fallback([&] {
+        const auto &rich = To<api::messageRichMessage>(content).message_;
+        return rich ? RichPreview(*rich) : Tr("lng_unsupported_message_title");
+      });
+
+    // Nothing to show of these: they reach bots only.
     case api::messagePassportDataReceived::ID:
     case api::messageWebAppDataReceived::ID:
     case api::messageUnsupported::ID:
@@ -1428,6 +1880,12 @@ std::string MessagePreview(const api::message &message, const Store &store, cons
 std::string ServiceText(const api::message &message, const Store &store, const api::message *related) {
   if (!message.content_ || !IsServiceMessage(*message.content_)) return {};
   return Describe(*message.content_, Item{&message, &store, related}, true).text;
+}
+
+api::object_ptr<api::formattedText> RichMessageText(const api::richMessage &message) {
+  auto builder = RichTextBuilder(true);
+  builder.blocks(message.blocks_, "\n\n");
+  return builder.take();
 }
 
 std::string SenderPrefix(const api::message &message, const Store &store) {

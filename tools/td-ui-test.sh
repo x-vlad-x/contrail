@@ -41,7 +41,8 @@
 #   16. bots: the menu with the commands, the suggestions for a "/", a command sent from the menu and answered; the
 #      reply keyboard: a button sends its text, the bot takes the keyboard away and brings a one-time one, the toggle;
 #      the inline keyboard: a link, a callback as a toast and as an alert, a text copied, a login with its question,
-#      a disabled button; a group's bots in its menu; a bot's empty chat with Restart, started with a keyboard.
+#      a disabled button; a group's bots in its menu; a bot's empty chat with Restart, started with a keyboard;
+#      an invitation to a bot's chat, a bot's widget and an on-chain offer for a gift as text.
 #   17. accounts: a second account added and shown, the settings' list of accounts and a switch from it, a third
 #      account's sign-in given up from its login, the state file, logging out of one account leaves the other, and
 #      out of the last one the login comes.
@@ -211,7 +212,7 @@ start 120
 c 'chat 1' 3
 c forward 1
 line=$(asked 'forward picker:' forward-picker)
-[[ $line == *'page=chats forum=0 shown=46 messages=1 rows: "Saved Messages" "Friend 1" "Friend 2" '* ]] \
+[[ $line == *'page=chats forum=0 shown=47 messages=1 rows: "Saved Messages" "Friend 1" "Friend 2" '* ]] \
   || fail "the chats to forward to: $line"
 c 'forward-search club' 0.5
 line=$(asked 'forward picker:' forward-picker)
@@ -1390,6 +1391,17 @@ section_bots() {
   [[ $(asked 'bot: bot=' bot-state) == *'menu=1 '*'start=0 startLabel="Start" '*'keyboard=1 open=1 rows=2 '*'stack=field'* ]] \
     || fail "after Start: $(grep 'bot: bot=' "$WORK/log.txt" | tail -1)"
   [[ $(state messages) == 2 ]] || fail "the start and the answer aren't in the chat"
+  c back 1
+  # Widget Bot: who invited this account, the widget as its caption under a note, an on-chain offer for a gift.
+  c 'chat 47' 3
+  c tree 0.5
+  tree=$(sed -n '/tree$/h; /tree$/!H; ${x;p}' "$WORK/log.txt")
+  grep -q 'GtkLabel "Friend 2 invited you to this bot."' <<< "$tree" || fail "no line of the invitation"
+  grep -q 'GtkLabel "You were offered 1.5 Grams for Plush Pepe #7."' <<< "$tree" || fail "no line of the offer"
+  note=$(grep -n 'GtkLabel "Bot widget: open it in Telegram on another device"' <<< "$tree" | head -1 | cut -d: -f1)
+  caption=$(grep -n 'GtkLabel "Weather in Berlin"' <<< "$tree" | head -1 | cut -d: -f1)
+  [[ -n $note && -n $caption && $note -lt $caption ]] || fail "the widget: note=$note caption=$caption"
+  ! grep -q 'Unsupported Message' <<< "$tree" || fail "a new kind of message is still unsupported"
   ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about bots"
   stop
 }

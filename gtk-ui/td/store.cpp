@@ -42,6 +42,8 @@ bool IsServiceContent(const api::MessageContent *content) {
   if (!content) return false;
   switch (content->get_id()) {
     case api::messageText::ID:
+    case api::messageRichMessage::ID:
+    case api::messageWidget::ID:
     case api::messageAnimation::ID:
     case api::messageAudio::ID:
     case api::messageDocument::ID:
@@ -918,7 +920,8 @@ void Store::loadTopics(ChatId chat) {
     notify(_topicHandlers, chat, std::int32_t(0));
   };
   _client.request<api::forumTopics>(
-      api::make_object<api::getForumTopics>(chat, std::string(), held->nextDate, held->nextMessage, held->nextTopic, 100),
+      api::make_object<api::getForumTopics>(chat, std::string(), 0, false, false, held->nextDate, held->nextMessage,
+                                            held->nextTopic, 100),
       _lifetime,
       [this, chat, finished](api::forumTopics &answer) {
         const auto held = forum(chat);
