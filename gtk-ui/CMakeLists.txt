@@ -174,6 +174,10 @@ if (CONTRAIL_TESTS)
   target_include_directories(zoom-geometry-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   add_executable(media-progress-test ${ROOT}/tests/media-progress.cpp)
   target_include_directories(media-progress-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  # The names received files are saved under; its checks are asserts too.
+  add_executable(saved-name-test ${ROOT}/tests/saved-name.cpp)
+  target_link_libraries(saved-name-test PRIVATE contrail_core)
+  target_compile_options(saved-name-test PRIVATE -UNDEBUG)
   target_compile_definitions(td-message-text-test PRIVATE
     TD_API_TL="${ROOT}/deps-td/src/td/generate/scheme/td_api.tl")
 endif()

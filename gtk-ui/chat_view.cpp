@@ -19,6 +19,7 @@
 #include "photo_viewer.hpp"
 #include "picture_decode.hpp"
 #include "reactions.hpp"
+#include "saved_name.hpp"
 #include "scroll_helpers.hpp"
 #include "td/chat_row.hpp"
 #include "td/dates.hpp"
@@ -441,32 +442,19 @@ struct Saved {
   return result;
 }
 
-// "name.ext", or "name (1).ext" and on when that is taken, as 0.3.1 named them.
-[[nodiscard]] std::string UniquePath(const std::string &directory, const std::string &name) {
-  const auto dot = name.rfind('.');
-  const auto stem = (dot == std::string::npos || dot == 0) ? name : name.substr(0, dot);
-  const auto extension = (dot == std::string::npos || dot == 0) ? std::string() : name.substr(dot);
-  for (auto index = 0;; ++index) {
-    const auto candidate = index ? stem + " (" + std::to_string(index) + ")" + extension : name;
-    auto *path = g_build_filename(directory.c_str(), candidate.c_str(), nullptr);
-    auto result = std::string(path);
-    g_free(path);
-    if (!g_file_test(result.c_str(), G_FILE_TEST_EXISTS)) return result;
-  }
-}
-
 // The downloaded file is copied (without blocking the chat: it may be a large video), then the toast says where.
+// The name comes from the sender: only a plain name in Downloads is used (saved_name.hpp).
 void CopySaved(const std::string &path, const std::string &name, bool photo) {
   auto target = std::string();
   if (photo) {
     auto *now = g_date_time_new_now_local();
     auto *stamp = g_date_time_format(now, "photo_%Y-%m-%d_%H-%M-%S.jpg");
-    target = UniquePath(UserDirectory(G_USER_DIRECTORY_PICTURES, "Pictures"), stamp);
+    target = UniqueSavePath(UserDirectory(G_USER_DIRECTORY_PICTURES, "Pictures"), stamp);
     g_free(stamp);
     g_date_time_unref(now);
   } else {
     auto *base = g_path_get_basename(path.c_str());
-    target = UniquePath(UserDirectory(G_USER_DIRECTORY_DOWNLOAD, "Downloads"), name.empty() ? base : name);
+    target = UniqueSavePath(UserDirectory(G_USER_DIRECTORY_DOWNLOAD, "Downloads"), SavedFileName(name, base));
     g_free(base);
   }
   auto *source = g_file_new_for_path(path.c_str());
