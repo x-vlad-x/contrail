@@ -1,11 +1,10 @@
 <p align="center"><img src="https://raw.githubusercontent.com/x-vlad-x/contrail/main/packaging/io.github.x_vlad_x.Contrail.svg" width="96" alt=""></p>
 
-# Contrail 0.5.0
+# Contrail 0.5.1
 
 **Contrail**, a native GNOME (GTK4 + libadwaita) Telegram client for Linux phones, built on
-[TDLib](https://github.com/tdlib/td), Telegram's library for clients. 0.5.0 adds several accounts, bots'
-commands and keyboards, a fullscreen viewer for photos and videos, and touch gestures, and makes chats smoother on
-the phone.
+[TDLib](https://github.com/tdlib/td), Telegram's library for clients. 0.5.1 is a security and stability update
+of 0.5.0: everyone should install it.
 Contrail is made for FuriOS on the FuriPhone FLX1s and comes for ARM64 only, as a Flatpak and a DEB. Contrail is
 an unofficial client that uses the Telegram API; it is not affiliated with or endorsed by Telegram.
 
@@ -36,12 +35,12 @@ Updates then come through the app store or `flatpak update`. If you installed a 
 
 | Your system | File (ARM64) |
 | --- | --- |
-| FuriOS, Mobian, PureOS and other Debian-based systems | `contrail_0.5.0-1_arm64.deb` |
-| Any Phosh system with Flatpak | `Contrail-0.5.0-aarch64.flatpak` |
+| FuriOS, Mobian, PureOS and other Debian-based systems | `contrail_0.5.1-1_arm64.deb` |
+| Any Phosh system with Flatpak | `Contrail-0.5.1-aarch64.flatpak` |
 
 ```sh
-sudo apt install ./contrail_0.5.0-1_arm64.deb              # DEB
-flatpak install --user ./Contrail-0.5.0-aarch64.flatpak    # Flatpak
+sudo apt install ./contrail_0.5.1-1_arm64.deb              # DEB
+flatpak install --user ./Contrail-0.5.1-aarch64.flatpak    # Flatpak
 ```
 
 No building and no Telegram API keys are needed. `README.md` below is the installation guide: what each package
@@ -61,7 +60,21 @@ needs, where your account is kept, and the move from the earlier SSH install (`c
 - **x86_64 computers stay on 0.3.1**, as do the RPM and the AppImage: since 0.4.0 Contrail comes for ARM64 only.
   0.3.1's files stay on [its release page](https://github.com/x-vlad-x/contrail/releases/tag/v0.3.1).
 
-## What's new in 0.5.0
+## What's new in 0.5.1
+
+- **Safer saved files.** A document saved to Downloads keeps only a plain, visible file name: folders, a leading
+  dot, control characters and invisible or text-direction characters in the name the sender gave are dropped, and
+  a name that is too long is shortened.
+- **Call notifications.** The Accept, Decline and End Call buttons of a call's notification are taken only from
+  the system's notification service.
+- **FFmpeg 7.1.6.** The packages' own FFmpeg is built from Debian's 7.1.6 (DSA-6684-1), with its security fixes
+  for the formats Contrail opens.
+- **No freeze when a sound device hangs.** Playing voice messages and music, call tones and recording no longer
+  wait without end for a sound device that doesn't open: the interface goes on, and a voice message that takes
+  longer to finish is still sent.
+- **Licenses.** The packages carry the notice of SQLCipher, TDLib's copy of SQLite.
+
+## What was new in 0.5.0
 
 - **Several accounts**: up to five Telegram accounts, switched from the menu, which shows the current one and the
   unread counts of the others. Each account comes back to its chat and drafts; a call goes on across a switch and
@@ -272,9 +285,9 @@ recording video messages, folders, multiple accounts. Secret chats aren't planne
 - The Flatpak of this release was installed on the FuriPhone FLX1s (FuriOS 14, Phosh), in a Flatpak installation
   of its own, and started on an offline, made-up account (`tools/smoke-test.sh`): the chats, a chat, the settings
   and About. The DEB was unpacked on the FLX1s and its program started the same way.
-- On the FLX1s with a real account, builds of this code as the test Flatpak on the same profile: the viewer's long
-  captions, swiping through a channel's photos and an album behind a spoiler, and videos opening in the viewer.
-  Accounts, bots and gestures were walked on the scripted account (below).
+- 0.5.1 changes only what its notes list; the real-account checks of 0.5.0 (the viewer, photos and videos) were
+  not repeated. Its fixes have their own tests: saved file names, the call notification's buttons from another
+  client of the session bus, a sound thread stuck opening its device, and the FFmpeg and license pins.
 - Every screen and action on the scripted account in a virtual display (`tools/td-ui-test.sh`): the chat list,
   reading and writing, topics, forwarding, pinned messages, reactions, the buttons to unread mentions, places and live
   locations, the photo viewer, voice messages and music, recording, sending files and pasting, links, settings,
@@ -287,8 +300,8 @@ recording video messages, folders, multiple accounts. Secret chats aren't planne
 
 GNU General Public License, version 3, with the OpenSSL exception, the same as Telegram Desktop. TDLib is under
 the Boost Software License 1.0, and the packages contain other libraries under their own licenses; see
-`LICENSES.md`. `Contrail-0.5.0-sources.tar.gz` holds Contrail's sources; the
-`Contrail-0.5.0-corresponding-sources.tar.part*` files (see `SOURCES.md`) hold everything else the packages are
+`LICENSES.md`. `Contrail-0.5.1-sources.tar.gz` holds Contrail's sources; the
+`Contrail-0.5.1-corresponding-sources.tar.part*` files (see `SOURCES.md`) hold everything else the packages are
 built from. Checksums: `SHA256SUMS`.
 
 Telegram is a trademark of Telegram FZ-LLC.

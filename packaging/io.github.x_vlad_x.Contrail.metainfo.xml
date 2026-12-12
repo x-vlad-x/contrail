@@ -69,6 +69,13 @@
     <content_attribute id="social-location">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.5.1" date="2026-12-12" type="stable">
+      <description>
+        <p>Security and stability fixes: safer names for saved files, call notification buttons answered only by
+          the system's notifications, FFmpeg 7.1.6 with Debian's security fixes, and no more freezes when a sound
+          device hangs while opening.</p>
+      </description>
+    </release>
     <release version="0.5.0" date="2026-12-04" type="stable">
       <description>
         <p>Up to five Telegram accounts, switched from the menu. Bots' commands and keyboards. A fullscreen viewer
