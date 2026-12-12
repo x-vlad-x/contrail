@@ -544,7 +544,7 @@ void MainWindow::authorization(api::AuthorizationState &state) {
 
 void MainWindow::showLogin(api::AuthorizationState &state) {
   if (!_login) {
-    _login = std::make_unique<LoginView>(*_session);
+    _login = std::make_unique<LoginView>(*_session, *_store);
     // Another account added: the sign-in can be given up for the one before.
     if (_accounts && _accounts->canCancelLogin()) _login->setCancel([this] { _accounts->cancelLogin(); });
     if (auto *old = gtk_stack_get_child_by_name(_stack, "login")) gtk_stack_remove(_stack, old);
@@ -553,6 +553,22 @@ void MainWindow::showLogin(api::AuthorizationState &state) {
   _loginShown = true;
   _login->show(state);
   gtk_stack_set_visible_child_name(_stack, "login");
+  offerLinkToLogin();
+}
+
+void MainWindow::offerLinkToLogin() {
+  if (!_login || !_session || _pendingLink.empty()) return;
+  auto link = std::exchange(_pendingLink, std::string());
+  // TDLib reads links before the sign-in too.
+  _session->client().send(api::make_object<api::getInternalLinkType>(link), [this, link](Td::ObjectPtr object) {
+    if (object && object->get_id() == api::internalLinkTypeProxy::ID && _login) {
+      _login->confirmProxy(std::move(static_cast<api::internalLinkTypeProxy &>(*object).proxy_));
+    } else if (_authorized && _chatList) {
+      openLinkWhenReady(link);
+    } else if (_pendingLink.empty()) {
+      _pendingLink = link;
+    }
+  }, _sessionLifetime);
 }
 
 void MainWindow::showChats() {
@@ -844,6 +860,10 @@ void MainWindow::debugOpenTopic(int index) {
 
 void MainWindow::debugBack() {
   if (!_window) return;
+  if (_login) {
+    _login->debugBack();
+    return;
+  }
   if (adw_navigation_split_view_get_show_content(_split) && adw_navigation_split_view_get_collapsed(_split)) {
     adw_navigation_split_view_set_show_content(_split, FALSE);
   } else {
@@ -853,6 +873,7 @@ void MainWindow::debugBack() {
 
 void MainWindow::debugLogin(const std::string &step, const std::string &value) {
   if (_login) _login->debugSubmit(step, value);
+  else if (step == "state") g_message("login: none");
 }
 
 // --- Settings and the app in the background -------------------------------------------------------------
@@ -883,10 +904,19 @@ void MainWindow::openSettings() {
   });
 }
 
+ProxyView *MainWindow::proxyView() const {
+  if (_login) return _login->proxyView();
+  return _proxy.get();
+}
+
 void MainWindow::openProxy() {
+  if (_login && _window) {
+    _login->openProxy();
+    return;
+  }
   if (!_store || !_settings || !_window) return;
   if (!_proxy) {
-    _proxy = std::make_unique<ProxyView>(*_store, *this);
+    _proxy = std::make_unique<ProxyView>(*_store);
     Connect<void(AdwNavigationPage *)>(_proxy->page(), "hidden", [this](AdwNavigationPage *) {
       g_idle_add_once(+[](gpointer data) {
         auto *self = static_cast<MainWindow *>(data);
@@ -1107,8 +1137,9 @@ void MainWindow::releaseMemory(MemoryLevel level) {
 void MainWindow::openLinkWhenReady(const std::string &link) {
   if (!IsTelegramLink(link)) return;
   if (!_authorized || !_chatList) {
-    // Only the last one: a link given while signing in waits for the chats.
+    // Only the last one: a link given while signing in waits for the chats, unless it is a proxy's.
     _pendingLink = link;
+    offerLinkToLogin();
     return;
   }
   if (!_accounts || !_accounts->multipleReady()) {

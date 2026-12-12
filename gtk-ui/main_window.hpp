@@ -148,9 +148,9 @@ class MainWindow final {
   // Settings and the app in the background (settings.cpp, tray.cpp, memory_guard.cpp).
   void openSettings();
   [[nodiscard]] SettingsView *settingsView() const { return _settings.get(); }
-  // The proxies, over the settings.
+  // The proxies, over the settings; while signing in, over the login.
   void openProxy();
-  [[nodiscard]] ProxyView *proxyView() const { return _proxy.get(); }
+  [[nodiscard]] ProxyView *proxyView() const;
   // "Run in the background" was turned on or off: the tray icon, and whether closing the window quits.
   void backgroundChanged();
   // The window goes and its interface with it; TDLib, notifications and calls stay. Opening the app builds it
@@ -182,6 +182,8 @@ class MainWindow final {
   void discardAccountRecording();
   void stringsReady();
   void showLogin(Td::api::AuthorizationState &state);
+  // A link that waits for the chats, if it is a proxy's: the login takes it at once, as it may need it to connect.
+  void offerLinkToLogin();
   void showChats();
   void buildChats();
   void clearChats();
