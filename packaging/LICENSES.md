@@ -17,7 +17,8 @@ whether calls carry sound and video.
 Compiled into the program from source:
 
 - **TDLib** (<https://github.com/tdlib/td>), Telegram's library for clients, at the commit pinned in
-  `build-env/build-tdlib.sh`, under the Boost Software License 1.0: `share/doc/<package>/tdlib`.
+  `build-env/build-tdlib.sh`, under the Boost Software License 1.0: `share/doc/<package>/tdlib`. TDLib's copy of
+  SQLite is SQLCipher (Zetetic LLC, BSD-3-Clause): its notice is `share/doc/<package>/tdlib/sqlcipher/LICENSE`.
 - **For sound and video in calls**: tgcalls from Telegram Desktop's sources at its release tag (LGPL-3.0), and
   the libraries built by `build-env/build-deps.sh` at the commits the official Telegram Desktop build uses:
   tg_owt (WebRTC, with Contrail's fix in `patches/tg_owt/`) and rnnoise (with its neural network model). Their

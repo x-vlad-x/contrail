@@ -113,6 +113,24 @@ class SourceClassificationTest(unittest.TestCase):
         self.assertGreaterEqual(tuple(int(part) for part in version.split(".")), (7, 1, 6))
         self.assertIn(f"`ffmpeg` {debian}", (ROOT / "packaging/LICENSES.md").read_text())
 
+    def test_tdlib_notices_are_packaged(self):
+        """TDLib's license and its SQLCipher's notice are installed, and a package without one is refused."""
+        rules = (ROOT / "packaging/install.cmake").read_text()
+        self.assertIn("${CONTRAIL_TD_DIR}/src/LICENSE_1_0.txt DESTINATION share/doc/contrail/tdlib", rules)
+        self.assertRegex(rules, r"src/sqlite/sqlite/LICENSE DESTINATION share/doc/contrail/tdlib/sqlcipher\b")
+        with tempfile.TemporaryDirectory() as temp:
+            doc = Path(temp)
+            (doc / "tdlib/sqlcipher").mkdir(parents=True)
+            (doc / "tdlib/LICENSE_1_0.txt").write_text("Boost")
+            with self.assertRaisesRegex(RuntimeError, "SQLCipher"):
+                package.check_tdlib_notices(doc)
+            (doc / "tdlib/sqlcipher/LICENSE").write_text("Zetetic")
+            package.check_tdlib_notices(doc)
+            package.write_copyright(doc)
+            copyright = (doc / "copyright").read_text()
+            self.assertIn("Files: tdlib/sqlcipher/*", copyright)
+            self.assertIn("tdlib/sqlcipher/LICENSE", copyright)
+
     def test_build_inputs(self):
         inventory = dict(
             packages=[self.package("qt6-base-dev:arm64", "qtbase"), self.package("libqt6core6:arm64", "qtbase"),
