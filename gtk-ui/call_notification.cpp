@@ -35,17 +35,21 @@ CallNotification::CallNotification(Callbacks callbacks)
     : _callbacks(std::move(callbacks)) {
   _bus = g_bus_get_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
   if (!_bus) return;
-  _actionSignal = g_dbus_connection_signal_subscribe(_bus, nullptr, kInterface, "ActionInvoked", kPath, nullptr,
+  // Only from the notification server: any other client of the session bus can send these signals too, and the
+  // ids are easy to guess. GDBus matches the name to the connection that owns it.
+  _actionSignal = g_dbus_connection_signal_subscribe(_bus, kService, kInterface, "ActionInvoked", kPath, nullptr,
       G_DBUS_SIGNAL_FLAGS_NONE, +[](GDBusConnection *, const char *, const char *, const char *, const char *,
                                      GVariant *parameters, gpointer data) {
+        if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(us)"))) return;
         guint32 id = 0;
         const char *action = nullptr;
         g_variant_get(parameters, "(u&s)", &id, &action);
         static_cast<CallNotification *>(data)->invoked(id, action);
       }, this, nullptr);
-  _closedSignal = g_dbus_connection_signal_subscribe(_bus, nullptr, kInterface, "NotificationClosed", kPath, nullptr,
+  _closedSignal = g_dbus_connection_signal_subscribe(_bus, kService, kInterface, "NotificationClosed", kPath, nullptr,
       G_DBUS_SIGNAL_FLAGS_NONE, +[](GDBusConnection *, const char *, const char *, const char *, const char *,
                                      GVariant *parameters, gpointer data) {
+        if (!g_variant_is_of_type(parameters, G_VARIANT_TYPE("(uu)"))) return;
         guint32 id = 0, reason = 0;
         g_variant_get(parameters, "(uu)", &id, &reason);
         static_cast<CallNotification *>(data)->closed(id);
