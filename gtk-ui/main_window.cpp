@@ -301,7 +301,10 @@ void MainWindow::clearViews() {
 VoiceRecorder *MainWindow::recorder() {
   const auto context = accountContext();
   if (!context) return nullptr;
-  if (!context->recorder) context->recorder = std::make_unique<VoiceRecorder>(context->store);
+  if (!context->recorder) {
+    context->recorder = std::make_unique<VoiceRecorder>(context->store);
+    context->recorder->setSendFailed([] { ShowToast(Tr("lng_record_audio_problem")); });
+  }
   return context->recorder.get();
 }
 

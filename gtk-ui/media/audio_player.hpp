@@ -1,5 +1,6 @@
 #pragma once
 
+#include "media/worker_thread.hpp"
 #include "td/store.hpp"
 
 #include <glib.h>
@@ -9,7 +10,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace Contrail {
@@ -80,7 +80,7 @@ class AudioPlayer final {
   Td::Store &_store;
   State _state;
   std::shared_ptr<Shared> _shared;
-  std::thread _thread;
+  WorkerThread _thread;  // The thread owns only _shared: a stuck one is left behind (worker_thread.hpp).
   guint _timer = 0;
   std::int64_t _asked = -1;  // The offset a download was last asked from.
   bool _resumeAfterSeeking = false;
