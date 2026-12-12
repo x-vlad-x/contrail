@@ -97,6 +97,22 @@ class SourceClassificationTest(unittest.TestCase):
     def package(self, binary, source):
         return dict(binary_package=binary, binary_version="1", source_package=source, source_version="1")
 
+    def test_bundled_ffmpeg_pin(self):
+        """The packages' own FFmpeg: one version throughout, every file pinned, not older than the last security fix."""
+        script = (ROOT / "build-env/build-deps.sh").read_text()
+        version = re.search(r"^FFMPEG_VERSION=(\S+)$", script, re.M).group(1)
+        debian = re.search(r"^FFMPEG_DEBIAN=(\S+)$", script, re.M).group(1)
+        files = re.search(r"^FFMPEG_FILES=\((.*?)^\)", script, re.M | re.S).group(1)
+        pinned = dict(re.findall(r'"(\S+) ([0-9a-f]{64})"', files))
+        revision = debian.split(":", 1)[1]
+        self.assertTrue(revision.startswith(version + "-"), debian)
+        self.assertEqual(set(pinned), {f"ffmpeg_{revision}.dsc", f"ffmpeg_{version}.orig.tar.xz",
+                                       f"ffmpeg_{revision}.debian.tar.xz"})
+        self.assertNotIn("7.1.5", script)
+        # DSA-6684-1: 7.1.6 is the oldest trixie FFmpeg with its fixes.
+        self.assertGreaterEqual(tuple(int(part) for part in version.split(".")), (7, 1, 6))
+        self.assertIn(f"`ffmpeg` {debian}", (ROOT / "packaging/LICENSES.md").read_text())
+
     def test_build_inputs(self):
         inventory = dict(
             packages=[self.package("qt6-base-dev:arm64", "qtbase"), self.package("libqt6core6:arm64", "qtbase"),

@@ -118,19 +118,21 @@ fi
 
 # --- FFmpeg (release packages) ----------------------------------------------------
 # The release packages carry a small FFmpeg instead of Debian's, which brings some 90 MB of libraries for codecs,
-# filters and protocols the program never uses. It is Debian 13's own source package (upstream 7.1.5 with
+# filters and protocols the program never uses. It is Debian 13's own source package (upstream 7.1.6 with
 # Debian's changes), the version and library ABI of Debian's libavcodec61 the program is built against, configured
 # for what Telegram Desktop does with FFmpeg: playing and sending the usual audio and video formats, recording
 # voice messages (Opus in Ogg), changing the speed of audio (atempo), VA-API and VDPAU decoding as Debian's build
 # has. Rare formats are still sent and opened as files. CONTRAIL_FFMPEG=1 (the release containers) builds it; the
 # development build for the phone uses the phone's own FFmpeg.
-FFMPEG_VERSION=7.1.5
-FFMPEG_DEBIAN=7:7.1.5-0+deb13u1
-FFMPEG_URL=https://snapshot.debian.org/archive/debian-security/20261005T000000Z/pool/updates/main/f/ffmpeg
+# 7.1.6 (DSA-6684-1) carries security fixes for the demuxers and decoders that read other people's media. Before a
+# release, compare it with the newest trixie-security upload (tests/test_release_assets.py checks the pins agree).
+FFMPEG_VERSION=7.1.6
+FFMPEG_DEBIAN=7:7.1.6-0+deb13u1
+FFMPEG_URL=https://snapshot.debian.org/archive/debian-security/20261210T000000Z/pool/updates/main/f/ffmpeg
 FFMPEG_FILES=(
-  "ffmpeg_7.1.5-0+deb13u1.dsc 9ed2ed34cbe7f056eeebbe9045c5e2d15e41b5b053fe7c8ba6979a0b6fb081ce"
-  "ffmpeg_7.1.5.orig.tar.xz de668509caf9e35e3cd162473441fdb29538c6d96ed080292b3cf9e6fc5d558f"
-  "ffmpeg_7.1.5-0+deb13u1.debian.tar.xz a1be51d8a10744952fe94fa318bf71bbc8074bed0951382c079ab7ef227f74ef"
+  "ffmpeg_7.1.6-0+deb13u1.dsc fe268b2428ac75e082984ddb426dc142651c695a5191d6afa50d4e7a87219042"
+  "ffmpeg_7.1.6.orig.tar.xz d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f"
+  "ffmpeg_7.1.6-0+deb13u1.debian.tar.xz 9504822e5a1caadce53df763f24f4a9c0bf6b3b8b8832339cda0ba01fef7d860"
 )
 FFMPEG_CONFIG=(
   --disable-autodetect --disable-everything --disable-programs --disable-doc --disable-debug
@@ -166,7 +168,7 @@ if [[ ${CONTRAIL_FFMPEG:-0} == 1 ]]; then
     done
     tar -C "$W" -xJf "$W/download/ffmpeg_$FFMPEG_VERSION.orig.tar.xz"
     mv "$W/ffmpeg-$FFMPEG_VERSION" "$W/source"
-    tar -C "$W/source" -xJf "$W/download/ffmpeg_7.1.5-0+deb13u1.debian.tar.xz"
+    tar -C "$W/source" -xJf "$W/download/ffmpeg_${FFMPEG_DEBIAN#*:}.debian.tar.xz"
     if [[ -f $W/source/debian/patches/series ]]; then
       while read -r patch _; do
         [[ -z $patch || $patch == \#* ]] && continue

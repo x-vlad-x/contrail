@@ -34,7 +34,7 @@ libadwaita, libshumate, OpenSSL and others). The libraries are Debian's files, u
 library search path pointing into the system is replaced with the library's own folder.
 
 FFmpeg is the exception: `build-env/build-deps.sh` builds its libraries (libavcodec, libavformat, libavfilter,
-libavutil, libswscale, libswresample) from Debian 13's own source package, `ffmpeg` 7:7.1.5-0+deb13u1, with fewer
+libavutil, libswscale, libswresample) from Debian 13's own source package, `ffmpeg` 7:7.1.6-0+deb13u1, with fewer
 components than Debian's build: the decoders, demuxers, filters and hardware decoding Telegram Desktop uses (the
 same set serves Contrail), no network protocols and no programs. They are LGPL-2.1-or-later (no GPL parts are enabled), have the same version
 and library ABI as Debian's, and are listed in `bundled-packages.json` as built by Contrail from that source
