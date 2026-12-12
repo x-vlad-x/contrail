@@ -30,8 +30,11 @@ struct VoiceRecorder::Shared {
   // Set by the recording thread.
   std::int64_t samples = 0;
   int level = 0;
-  std::vector<std::uint16_t> peaks;  // Read once the thread is joined.
+  std::vector<std::uint16_t> peaks;  // Read once the thread is done.
   bool failed = false;
+  bool done = false;  // The thread has nothing more to do with the file.
+  // Set by the main thread when it gave up waiting: the thread deletes the file it may still write.
+  bool abandoned = false;
 };
 
 namespace {
@@ -46,6 +49,11 @@ constexpr auto kSilentPeak = 2500;  // Quieter than this is near silence: it doe
 constexpr auto kTickMs = 100u;
 constexpr auto kPollMs = 20;
 constexpr auto kMinDuration = 1.;
+// How long sending waits for the thread to finish the file: the encoder may still have some of it to write.
+constexpr auto kFinishWait = std::chrono::milliseconds(2000);
+// Past that, sending goes on without the main thread waiting, as long as this: a slow phone still sends it.
+constexpr auto kPendingPollMs = 50u;
+constexpr auto kPendingWait = gint64(15) * G_USEC_PER_SEC;
 constexpr auto kActionPeriod = gint64(5) * G_USEC_PER_SEC;
 constexpr auto kKeepFiles = gint64(7) * 24 * 3600 * G_USEC_PER_SEC;
 
@@ -239,14 +247,19 @@ class Encoder final {
   bool _opened = false;
 };
 
-void Record(const std::shared_ptr<VoiceRecorder::Shared> &shared, const std::string &path) {
+void RecordInto(const std::shared_ptr<VoiceRecorder::Shared> &shared, const std::string &path) {
   auto microphone = Microphone();
   auto encoder = Encoder();
   const auto failed = [&] {
     std::lock_guard lock(shared->mutex);
     shared->failed = true;
   };
-  if (!microphone.open() || !encoder.open(path)) {
+  const auto abandoned = [&] {
+    std::lock_guard lock(shared->mutex);
+    return shared->abandoned;
+  };
+  // The microphone's opening may have hung until the recording was given up: no file then.
+  if (!microphone.open() || abandoned() || !encoder.open(path)) {
     failed();
     return;
   }
@@ -288,6 +301,27 @@ void Record(const std::shared_ptr<VoiceRecorder::Shared> &shared, const std::str
   shared->peaks = std::move(peaks);
 }
 
+void Record(const std::shared_ptr<VoiceRecorder::Shared> &shared, const std::string &path) {
+  RecordInto(shared, path);
+  auto abandoned = false;
+  {
+    std::lock_guard lock(shared->mutex);
+    shared->done = true;
+    abandoned = shared->abandoned;
+  }
+  // Nobody will send or delete it: written after the main thread gave up.
+  if (abandoned) g_remove(path.c_str());
+}
+
+// The thread was left to end by itself: whatever it still writes goes, and so does what it wrote.
+void Abandon(VoiceRecorder::Shared &shared, const std::string &path) {
+  {
+    std::lock_guard lock(shared.mutex);
+    shared.abandoned = true;
+  }
+  g_remove(path.c_str());
+}
+
 // Recordings stay until TDLib has uploaded them; those older than a week go.
 std::string RecordingPath() {
   auto *directory = g_build_filename(Td::DataDirectory().c_str(), "voice", nullptr);
@@ -316,24 +350,23 @@ std::string RecordingPath() {
 VoiceRecorder::VoiceRecorder(Td::Store &store) : _store(store) {}
 
 VoiceRecorder::~VoiceRecorder() {
+  if (_pendingTimer) g_source_remove(_pendingTimer);
+  for (auto &pending : _pending) Abandon(*pending.shared, pending.path);
   if (!_shared) return;
-  stopThread();
-  g_remove(_path.c_str());
+  if (stopThread()) g_remove(_path.c_str());
+  else Abandon(*_shared, _path);
 }
 
 bool VoiceRecorder::start(Td::ChatId chat, std::int32_t topic, std::int64_t replyTo) {
   if (_shared) return false;
-  if (!ScenarioMicrophone()) {
-    const auto *name = alcGetString(nullptr, ALC_CAPTURE_DEFAULT_DEVICE_SPECIFIER);
-    if (!name || !*name) return false;
-  }
+  // No microphone is told by the thread (failed, then onFailed): asking OpenAL here could wait on its first setup.
   _chat = chat;
   _topic = topic;
   _replyTo = replyTo;
   _path = RecordingPath();
   _state = State();
   _shared = std::make_shared<Shared>();
-  _thread = std::thread([shared = _shared, path = _path] { Record(shared, path); });
+  _thread = WorkerThread([shared = _shared, path = _path] { Record(shared, path); });
   _timer = g_timeout_add(kTickMs, +[](gpointer data) -> gboolean {
     static_cast<VoiceRecorder *>(data)->tick();
     return G_SOURCE_CONTINUE;
@@ -343,40 +376,90 @@ bool VoiceRecorder::start(Td::ChatId chat, std::int32_t topic, std::int64_t repl
   return true;
 }
 
-void VoiceRecorder::finish(bool send) {
-  if (!_shared) return;
-  stopThread();
-  auto samples = std::int64_t(0);
-  auto failed = false;
-  auto peaks = std::vector<std::uint16_t>();
-  {
-    std::lock_guard lock(_shared->mutex);
-    samples = _shared->samples;
-    failed = _shared->failed;
-    peaks = std::move(_shared->peaks);
-  }
-  _shared = nullptr;
+bool VoiceRecorder::finish(bool send) {
+  if (!_shared) return true;
+  const auto ended = stopThread(send ? kFinishWait : WorkerThread::kDefaultWait);
+  auto pending = Pending{std::exchange(_shared, nullptr), _path, _chat, _topic, _replyTo,
+                         g_get_monotonic_time() + kPendingWait};
   chatAction(false);
-  const auto duration = double(samples) / kRate;
-  if (send && !failed && duration >= kMinDuration) {
-    const auto seconds = int(std::lround(duration));
-    auto waveform = Waveform(peaks);
-    auto topic = _topic ? api::make_object<api::messageTopicForum>(_topic) : nullptr;
-    auto reply = _replyTo ? api::make_object<api::inputMessageReplyToMessage>(_replyTo, nullptr, 0, std::string())
-                          : nullptr;
-    auto voice = api::make_object<api::inputVoiceNote>(api::make_object<api::inputFileLocal>(_path), seconds, waveform);
-    _store.client().send(api::make_object<api::sendMessage>(
-        _chat, std::move(topic), std::move(reply), nullptr, nullptr,
-        api::make_object<api::inputMessageVoiceNote>(std::move(voice), nullptr, nullptr)));
-    _lastSent = "sent=" + std::to_string(seconds) + "s waveform=" + std::to_string(waveform.size());
+  auto result = true;
+  if (ended) {
+    result = complete(pending, send);
+  } else if (send) {
+    // Still writing the file (or stuck): sent once it is done, without holding up the interface.
+    g_warning("Voice recorder: the recording isn't finished yet, sent when it is");
+    _pending.push_back(std::move(pending));
+    if (!_pendingTimer) {
+      _pendingTimer = g_timeout_add(kPendingPollMs, +[](gpointer data) -> gboolean {
+        return static_cast<VoiceRecorder *>(data)->pollPending() ? G_SOURCE_CONTINUE : G_SOURCE_REMOVE;
+      }, this);
+    }
   } else {
-    g_remove(_path.c_str());
+    Abandon(*pending.shared, pending.path);
   }
   _state = State();
   const auto count = _stateHandlers.size();
   for (auto i = std::size_t(0); i < count; ++i) {
     if (!_stateHandlers[i].token.expired()) _stateHandlers[i].handler(_state);
   }
+  return result;
+}
+
+// The thread is done: the file is sent, or deleted. False when it was to be sent and failed.
+bool VoiceRecorder::complete(Pending &pending, bool send) {
+  auto samples = std::int64_t(0);
+  auto failed = false;
+  auto peaks = std::vector<std::uint16_t>();
+  {
+    std::lock_guard lock(pending.shared->mutex);
+    samples = pending.shared->samples;
+    failed = pending.shared->failed;
+    peaks = std::move(pending.shared->peaks);
+  }
+  const auto duration = double(samples) / kRate;
+  if (send && !failed && duration >= kMinDuration) {
+    const auto seconds = int(std::lround(duration));
+    auto waveform = Waveform(peaks);
+    auto topic = pending.topic ? api::make_object<api::messageTopicForum>(pending.topic) : nullptr;
+    auto reply = pending.replyTo
+                     ? api::make_object<api::inputMessageReplyToMessage>(pending.replyTo, nullptr, 0, std::string())
+                     : nullptr;
+    auto voice = api::make_object<api::inputVoiceNote>(api::make_object<api::inputFileLocal>(pending.path), seconds,
+                                                       waveform);
+    _store.client().send(api::make_object<api::sendMessage>(
+        pending.chat, std::move(topic), std::move(reply), nullptr, nullptr,
+        api::make_object<api::inputMessageVoiceNote>(std::move(voice), nullptr, nullptr)));
+    _lastSent = "sent=" + std::to_string(seconds) + "s waveform=" + std::to_string(waveform.size());
+  } else {
+    g_remove(pending.path.c_str());
+  }
+  return !(send && failed);
+}
+
+// The recordings sent once their threads are done. False when none is left to wait for.
+bool VoiceRecorder::pollPending() {
+  const auto now = g_get_monotonic_time();
+  for (auto i = _pending.begin(); i != _pending.end();) {
+    auto done = false;
+    {
+      std::lock_guard lock(i->shared->mutex);
+      done = i->shared->done;
+    }
+    if (done) {
+      if (!complete(*i, true) && _sendFailed) _sendFailed();
+    } else if (now >= i->deadline) {
+      g_warning("Voice recorder: the recording thread never finished, the recording is lost");
+      Abandon(*i->shared, i->path);
+      if (_sendFailed) _sendFailed();
+    } else {
+      ++i;
+      continue;
+    }
+    i = _pending.erase(i);
+  }
+  if (!_pending.empty()) return true;
+  _pendingTimer = 0;
+  return false;
 }
 
 void VoiceRecorder::onState(std::function<void(const State &)> handler, const Td::Lifetime &lifetime) {
@@ -417,7 +500,7 @@ std::string VoiceRecorder::debugState() const {
   char buffer[G_ASCII_DTOSTR_BUF_SIZE];
   return std::string("active=") + std::to_string(int(active())) + " chat=" + std::to_string(_chat)
          + " duration=" + g_ascii_formatd(buffer, sizeof(buffer), "%.1f", _state.duration)
-         + " level=" + std::to_string(_state.level) + " thread=" + std::to_string(int(_thread.joinable()))
+         + " level=" + std::to_string(_state.level) + " thread=" + std::to_string(int(_thread.running()))
          + (_lastSent.empty() ? "" : " " + _lastSent);
 }
 
@@ -447,7 +530,7 @@ void VoiceRecorder::tick() {
   }
 }
 
-void VoiceRecorder::stopThread() {
+bool VoiceRecorder::stopThread(std::chrono::milliseconds wait) {
   if (_timer) {
     g_source_remove(_timer);
     _timer = 0;
@@ -457,7 +540,7 @@ void VoiceRecorder::stopThread() {
     _shared->stop = true;
   }
   _shared->wake.notify_all();
-  if (_thread.joinable()) _thread.join();
+  return _thread.release(wait);
 }
 
 // Telegram shows "recording a voice message" for a few seconds from one request.

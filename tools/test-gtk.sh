@@ -19,6 +19,8 @@ ${CXX:-g++} -std=c++20 -g "${san[@]}" -Igtk-ui tests/gesture-velocity.cpp -o "$w
 "$work/gesture-velocity"
 ${CXX:-g++} -std=c++20 -g "${san[@]}" -Igtk-ui tests/geo.cpp $(pkg-config --cflags --libs glib-2.0) -o "$work/geo"
 ${CXX:-g++} -std=c++20 -g "${san[@]}" -Igtk-ui tests/saved-name.cpp $(pkg-config --cflags --libs glib-2.0) -o "$work/saved-name"
+${CXX:-g++} -std=c++20 -g -pthread "${san[@]}" -Igtk-ui tests/worker-thread.cpp $(pkg-config --cflags --libs glib-2.0) -o "$work/worker-thread"
+"$work/worker-thread"
 "$work/saved-name"
 "$work/geo"
 ${CXX:-g++} -std=c++20 -g "${san[@]}" -Igtk-ui tests/media-progress.cpp -o "$work/media-progress"

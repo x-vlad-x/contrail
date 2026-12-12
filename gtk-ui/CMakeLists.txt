@@ -178,6 +178,10 @@ if (CONTRAIL_TESTS)
   add_executable(saved-name-test ${ROOT}/tests/saved-name.cpp)
   target_link_libraries(saved-name-test PRIVATE contrail_core)
   target_compile_options(saved-name-test PRIVATE -UNDEBUG)
+  # The sound threads' stop: a stuck thread doesn't hold up the main one.
+  add_executable(worker-thread-test ${ROOT}/tests/worker-thread.cpp)
+  target_link_libraries(worker-thread-test PRIVATE contrail_core)
+  target_compile_options(worker-thread-test PRIVATE -UNDEBUG)
   target_compile_definitions(td-message-text-test PRIVATE
     TD_API_TL="${ROOT}/deps-td/src/td/generate/scheme/td_api.tl")
 endif()

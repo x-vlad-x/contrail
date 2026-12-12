@@ -291,7 +291,8 @@ void VoiceRecordBar::finish(bool send) {
   _recording = _holding = _locked = false;
   _recordLifetime.reset();
   showState();
-  if (auto *recorder = this->recorder()) recorder->finish(send);
+  auto *recorder = this->recorder();
+  if (recorder && !recorder->finish(send)) ShowToast(Tr("lng_record_audio_problem"));
   _chat.recordingEnded(send);
 }
 

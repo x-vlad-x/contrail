@@ -1,5 +1,6 @@
 #include "call_tones_decode.hpp"
 #include "media/openal_devices.hpp"
+#include "media/worker_thread.hpp"
 #include "call_sounds.h"
 
 #include <AL/al.h>
@@ -113,44 +114,56 @@ class Output final {
   ALuint _buffer = 0;
 };
 
+// The tone thread opens an OpenAL device, which can hang: it owns its state, so a stuck one is left behind
+// (media/worker_thread.hpp) and the call goes on.
 class Player final : public TonePlayer {
  public:
   ~Player() override {
-    { const auto lock = std::lock_guard(_mutex); _quit = true; }
-    _wake.notify_one();
-    if (_thread.joinable()) _thread.join();
+    { const auto lock = std::lock_guard(_state->mutex); _state->quit = true; }
+    _state->wake.notify_one();
+    _thread.release();
   }
   void play(Tone tone, bool loop) override {
     {
-      const auto lock = std::lock_guard(_mutex);
-      if (_tone == tone && _loop == loop) return;
-      _tone = tone; _loop = loop; ++_generation;
-      if (!_thread.joinable() && tone != Tone::None) _thread = std::thread([this] { run(); });
+      const auto lock = std::lock_guard(_state->mutex);
+      if (_state->tone == tone && _state->loop == loop) return;
+      _state->tone = tone; _state->loop = loop; ++_state->generation;
+      if (!_thread.running() && tone != Tone::None) _thread = WorkerThread([state = _state] { Run(*state); });
     }
-    _wake.notify_one();
+    _state->wake.notify_one();
   }
   void stop() override { play(Tone::None, false); }
-  Tone current() const override { return _playing; }
+  Tone current() const override { return _state->playing; }
   void setOutputDevice(const std::string &device) override {
     {
-      const auto lock = std::lock_guard(_mutex);
-      if (_device == device) return;
-      _device = device;
-      if (_tone != Tone::None) ++_generation;
+      const auto lock = std::lock_guard(_state->mutex);
+      if (_state->device == device) return;
+      _state->device = device;
+      if (_state->tone != Tone::None) ++_state->generation;
     }
-    _wake.notify_one();
+    _state->wake.notify_one();
   }
  private:
-  void run() {
-    auto lock = std::unique_lock(_mutex);
+  struct State {
+    std::mutex mutex;
+    std::condition_variable wake;
+    std::string device;
+    Tone tone = Tone::None;
+    std::atomic<Tone> playing = Tone::None;
+    std::uint64_t generation = 0;
+    bool loop = false;
+    bool quit = false;
+  };
+  static void Run(State &state) {
+    auto lock = std::unique_lock(state.mutex);
     auto handled = std::uint64_t(0);
-    while (!_quit) {
-      _wake.wait(lock, [&] { return _quit || handled != _generation; });
-      if (_quit) break;
-      const auto generation = _generation;
-      const auto tone = _tone;
-      const auto loop = _loop;
-      const auto device = _device;
+    while (!state.quit) {
+      state.wake.wait(lock, [&] { return state.quit || handled != state.generation; });
+      if (state.quit) break;
+      const auto generation = state.generation;
+      const auto tone = state.tone;
+      const auto loop = state.loop;
+      const auto device = state.device;
       handled = generation;
       if (tone == Tone::None) continue;
       lock.unlock();
@@ -158,29 +171,22 @@ class Player final : public TonePlayer {
         const auto pcm = DecodeCallTone(tone);
         auto output = Output();
         if (output.play(device, pcm, loop)) {
-          _playing = tone;
+          state.playing = tone;
           lock.lock();
-          const auto changed = [&] { return _quit || _generation != generation; };
-          if (loop) _wake.wait(lock, changed);
-          else _wake.wait_for(lock, std::chrono::milliseconds(pcm.size() * 1000 / (kToneSampleRate * 2) + 100), changed);
-          if (_generation == generation) _tone = Tone::None;
+          const auto changed = [&] { return state.quit || state.generation != generation; };
+          if (loop) state.wake.wait(lock, changed);
+          else state.wake.wait_for(lock, std::chrono::milliseconds(pcm.size() * 1000 / (kToneSampleRate * 2) + 100), changed);
+          if (state.generation == generation) state.tone = Tone::None;
           lock.unlock();
         }
       }
-      _playing = Tone::None;
+      state.playing = Tone::None;
       lock.lock();
-      if (_generation == generation) _tone = Tone::None;
+      if (state.generation == generation) state.tone = Tone::None;
     }
   }
-  mutable std::mutex _mutex;
-  std::condition_variable _wake;
-  std::thread _thread;
-  std::string _device;
-  Tone _tone = Tone::None;
-  std::atomic<Tone> _playing = Tone::None;
-  std::uint64_t _generation = 0;
-  bool _loop = false;
-  bool _quit = false;
+  const std::shared_ptr<State> _state = std::make_shared<State>();
+  WorkerThread _thread;
 };
 } // namespace
 

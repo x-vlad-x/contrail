@@ -673,7 +673,7 @@ std::string AudioPlayer::debugState() const {
   return std::string("status=") + status + " message=" + std::to_string(_state.track.message >> 20)
          + " position=" + number(_state.position) + " length=" + number(_state.length)
          + " buffered=" + number(_state.buffered) + " waiting=" + std::to_string(int(_state.waiting))
-         + " thread=" + std::to_string(int(_thread.joinable()));
+         + " thread=" + std::to_string(int(_thread.running()));
 }
 
 void AudioPlayer::start(const Track &track, double from) {
@@ -696,7 +696,7 @@ void AudioPlayer::start(const Track &track, double from) {
     _asked = 0;
     _store.download(track.file, kPriority);
   }
-  _thread = std::thread([shared = _shared, at = _state.position] { Engine(shared).run(at); });
+  _thread = WorkerThread([shared = _shared, at = _state.position] { Engine(shared).run(at); });
   _timer = g_timeout_add(kTickMs, +[](gpointer data) -> gboolean {
     static_cast<AudioPlayer *>(data)->tick();
     return G_SOURCE_CONTINUE;
@@ -716,7 +716,8 @@ void AudioPlayer::stopThread() {
     }
     _shared->wake.notify_all();
   }
-  if (_thread.joinable()) _thread.join();
+  // Not without end: an engine stuck opening the device keeps its own _shared and ends by itself.
+  _thread.release();
   _shared = nullptr;
 }
 
