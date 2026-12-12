@@ -151,6 +151,44 @@ int main(int argc, char **argv) {
     Wait([&] { return shell.closed == 2; });
     g_assert_cmpuint(notification.id(), ==, 0);
   }
+  // The buttons of the notification are only taken from the notification server: another client of the bus
+  // sending the same signals with the right id neither answers the call nor dismisses the notification.
+  {
+    auto accepted = 0, declined = 0;
+    auto notification = CallNotification({.accept = [&] { ++accepted; }, .decline = [&] { ++declined; }});
+    notification.showIncoming("Caller", "Incoming", nullptr);
+    Wait([&] { return shell.notification; });
+    shell.reply(shell.notification, 44);
+    Wait([&] { return notification.id() == 44; });
+    auto *address = g_dbus_address_get_for_bus_sync(G_BUS_TYPE_SESSION, nullptr, nullptr);
+    auto *other = g_dbus_connection_new_for_address_sync(address,
+        GDBusConnectionFlags(G_DBUS_CONNECTION_FLAGS_AUTHENTICATION_CLIENT
+                             | G_DBUS_CONNECTION_FLAGS_MESSAGE_BUS_CONNECTION), nullptr, nullptr, nullptr);
+    g_free(address);
+    g_assert_nonnull(other);
+    const auto emit = [](GDBusConnection *from, const char *name, GVariant *parameters) {
+      g_assert_true(g_dbus_connection_emit_signal(from, nullptr, "/org/freedesktop/Notifications",
+          "org.freedesktop.Notifications", name, parameters, nullptr));
+      g_assert_true(g_dbus_connection_flush_sync(from, nullptr, nullptr));
+    };
+    emit(other, "ActionInvoked", g_variant_new("(us)", 44u, "call-accept"));
+    emit(other, "NotificationClosed", g_variant_new("(uu)", 44u, 2u));
+    // The bus handles a connection's messages in order: once it answered this, the signals above are routed.
+    auto *id = g_dbus_connection_call_sync(other, "org.freedesktop.DBus", "/org/freedesktop/DBus",
+        "org.freedesktop.DBus", "GetId", nullptr, nullptr, G_DBUS_CALL_FLAGS_NONE, -1, nullptr, nullptr);
+    g_assert_nonnull(id);
+    g_variant_unref(id);
+    // The server's own signal comes after the others: once it is handled, they would have been too.
+    emit(bus, "ActionInvoked", g_variant_new("(us)", 44u, "call-decline"));
+    Wait([&] { return declined == 1; });
+    // One more round of the loop for anything still queued.
+    while (g_main_context_iteration(nullptr, FALSE)) {}
+    g_assert_cmpint(accepted, ==, 0);
+    g_assert_cmpuint(notification.id(), ==, 44);
+    g_dbus_connection_close_sync(other, nullptr, nullptr);
+    g_object_unref(other);
+  }
+  Wait([&] { return shell.closed == 3; });
   {
     auto idle = IdleInhibitor();
     idle.set(true);
