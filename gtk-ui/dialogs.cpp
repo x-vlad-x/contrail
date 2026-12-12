@@ -36,9 +36,8 @@ template <typename Type>
 
 GtkWidget *InfoRow(const std::string &title, const std::string &value) {
   auto *row = adw_action_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), value.c_str());
-  adw_preferences_row_set_use_markup(ADW_PREFERENCES_ROW(row), FALSE);
-  adw_action_row_set_subtitle(ADW_ACTION_ROW(row), Escape(title).c_str());
+  SetRowTitle(row, value);
+  SetRowSubtitle(row, title);
   adw_action_row_set_subtitle_selectable(ADW_ACTION_ROW(row), FALSE);
   gtk_widget_add_css_class(row, "property");
   auto *copy = gtk_button_new_from_icon_name("edit-copy-symbolic");
@@ -58,8 +57,8 @@ GtkWidget *InfoRow(const std::string &title, const std::string &value) {
 GtkWidget *PersonRow(Td::Store &store, Td::UserId user, const std::string &subtitle) {
   auto *row = adw_action_row_new();
   const auto known = store.user(user);
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(row), Escape(known ? Td::DisplayName(*known) : std::string()).c_str());
-  adw_action_row_set_subtitle(ADW_ACTION_ROW(row), Escape(subtitle).c_str());
+  SetRowTitle(row, known ? Td::DisplayName(*known) : std::string());
+  SetRowSubtitle(row, subtitle);
   adw_action_row_add_prefix(ADW_ACTION_ROW(row), MakeUserAvatar(store, user, 36));
   gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(row), TRUE);
   g_object_set_data(G_OBJECT(row), "contrail-user", GINT_TO_POINTER(1));
@@ -155,7 +154,7 @@ void ProfileCard::build() {
   const auto user = (known && known->kind == Td::ChatKind::Private) ? _store.user(known->peerId) : nullptr;
   auto *actions = adw_preferences_group_new();
   auto *send = adw_button_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(send), Tr("lng_profile_send_message").c_str());
+  SetRowTitle(send, Tr("lng_profile_send_message"));
   adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(send), "chat-message-new-symbolic");
   _signals.connect<void(AdwButtonRow *)>(send, "activated", [this](AdwButtonRow *) {
     const auto chat = _chat;
@@ -167,8 +166,7 @@ void ProfileCard::build() {
   if (user && !self && !user->bot && CallHandler()) {
     for (const auto video : {false, true}) {
       auto *call = adw_button_row_new();
-      adw_preferences_row_set_title(ADW_PREFERENCES_ROW(call),
-                                    Tr(video ? "lng_call_start_video" : "lng_call_start").c_str());
+      SetRowTitle(call, Tr(video ? "lng_call_start_video" : "lng_call_start"));
       adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(call), video ? "camera-video-symbolic" : "call-start-symbolic");
       const auto id = user->id;
       _signals.connect<void(AdwButtonRow *)>(call, "activated", [this, id, video](AdwButtonRow *) {
@@ -181,7 +179,7 @@ void ProfileCard::build() {
   }
   if (!self) {
     _mute = adw_switch_row_new();
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_mute), Tr("lng_context_mute").c_str());
+    SetRowTitle(_mute, Tr("lng_context_mute"));
     _signals.connect<void(GObject *, GParamSpec *)>(_mute, "notify::active", [this](GObject *, GParamSpec *) {
       if (_muteChanging) return;
       const auto muted = adw_switch_row_get_active(ADW_SWITCH_ROW(_mute));
@@ -216,7 +214,7 @@ void ProfileCard::build() {
     const auto leave = !known->supergroup ? "lng_profile_delete_conversation"
                        : known->kind == Td::ChatKind::Channel ? "lng_profile_leave_channel"
                                                               : "lng_profile_leave_group";
-    adw_preferences_row_set_title(ADW_PREFERENCES_ROW(remove), Tr(leave).c_str());
+    SetRowTitle(remove, Tr(leave));
     adw_button_row_set_start_icon_name(ADW_BUTTON_ROW(remove), "user-trash-symbolic");
     gtk_widget_add_css_class(remove, "destructive-action");
     _signals.connect<void(AdwButtonRow *)>(remove, "activated", [this](AdwButtonRow *) {

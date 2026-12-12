@@ -364,7 +364,7 @@ void AttachDialog::build() {
                                                   [this](GObject *, GParamSpec *) { refresh(); });
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(options), _asDocuments);
   _group = adw_switch_row_new();
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_group), Tr("lng_send_grouped").c_str());
+  SetRowTitle(_group, Tr("lng_send_grouped"));
   adw_switch_row_set_active(ADW_SWITCH_ROW(_group), TRUE);
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(options), _group);
   gtk_box_append(GTK_BOX(box), options);
@@ -605,8 +605,7 @@ void AttachDialog::refresh() {
   adw_dialog_set_title(ADW_DIALOG(_dialog),
                        TrCount((images && !asDocuments) ? "lng_send_images_selected" : "lng_send_files_selected", count)
                            .c_str());
-  adw_preferences_row_set_title(ADW_PREFERENCES_ROW(_asDocuments),
-                                Tr(count > 1 ? "lng_send_as_documents" : "lng_send_as_documents_one").c_str());
+  SetRowTitle(_asDocuments, Tr(count > 1 ? "lng_send_as_documents" : "lng_send_as_documents_one"));
   gtk_widget_set_visible(_asDocuments, media);
   gtk_widget_set_visible(_group, count > 1);
   gtk_widget_set_sensitive(_sendButton, ready);
