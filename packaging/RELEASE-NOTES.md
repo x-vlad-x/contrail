@@ -285,9 +285,9 @@ recording video messages, folders, multiple accounts. Secret chats aren't planne
 - The Flatpak of this release was installed on the FuriPhone FLX1s (FuriOS 14, Phosh), in a Flatpak installation
   of its own, and started on an offline, made-up account (`tools/smoke-test.sh`): the chats, a chat, the settings
   and About. The DEB was unpacked on the FLX1s and its program started the same way.
-- On the FLX1s with a real account, builds of this code as the test Flatpak on the same profile: the viewer's long
-  captions, swiping through a channel's photos and an album behind a spoiler, and videos opening in the viewer.
-  Accounts, bots and gestures were walked on the scripted account (below).
+- 0.5.1 changes only what its notes list; the real-account checks of 0.5.0 (the viewer, photos and videos) were
+  not repeated. Its fixes have their own tests: saved file names, the call notification's buttons from another
+  client of the session bus, a sound thread stuck opening its device, and the FFmpeg and license pins.
 - Every screen and action on the scripted account in a virtual display (`tools/td-ui-test.sh`): the chat list,
   reading and writing, topics, forwarding, pinned messages, reactions, the buttons to unread mentions, places and live
   locations, the photo viewer, voice messages and music, recording, sending files and pasting, links, settings,
