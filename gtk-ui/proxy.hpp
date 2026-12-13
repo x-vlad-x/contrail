@@ -1,9 +1,10 @@
-// The proxy servers TDLib connects through: SOCKS5, HTTP and MTProto, in the settings.
+// The proxy servers TDLib connects through: SOCKS5, HTTP and MTProto, in the settings and on the login.
 #pragma once
 
 #include "app.hpp"
 #include "td/store.hpp"
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <vector>
@@ -13,14 +14,17 @@ namespace Contrail {
 class MainWindow;
 
 // The list of proxies TDLib keeps, which one is used and whether it answers; adding, editing and removing them.
+// Only a page: whoever shows it pushes it into a navigation view of its own (the settings', the login's).
 class ProxyView final {
  public:
-  ProxyView(Td::Store &store, MainWindow &window);
+  explicit ProxyView(Td::Store &store);
   ~ProxyView();
   ProxyView(const ProxyView &) = delete;
   ProxyView &operator=(const ProxyView &) = delete;
 
   [[nodiscard]] AdwNavigationPage *page() const { return _page; }
+  // TDLib's list asked for again: proxies may have been added elsewhere (a link) while the page was away.
+  void reload();
 
   // "proxy: use=1 [0 socks5 good.example:1080 enabled status="online"] ..." into the log.
   void debugState() const;
@@ -40,7 +44,6 @@ class ProxyView final {
   };
   class Editor;
 
-  void reload();
   void loaded(Td::api::addedProxies &proxies);
   void rebuild();
   void refreshStatus();
@@ -53,7 +56,6 @@ class ProxyView final {
   [[nodiscard]] std::string status(const Entry &entry) const;
 
   Td::Store &_store;
-  MainWindow &_window;
   AdwNavigationPage *_page = nullptr;
   GtkWidget *_use = nullptr;
   GtkWidget *_group = nullptr;
@@ -65,7 +67,10 @@ class ProxyView final {
   Td::Lifetime _lifetime;
 };
 
-// A tg://proxy or t.me/proxy link: a question, then the proxy is added and used.
+// A tg://proxy or t.me/proxy link: a question over `parent`, then `add` adds the proxy and uses it.
+void ConfirmAddProxy(GtkWidget *parent, Td::api::object_ptr<Td::api::proxy> proxy,
+                     std::function<void(Td::api::object_ptr<Td::api::proxy>)> add);
+// The same for the account shown in the window, once signed in.
 void ConfirmAddProxy(MainWindow &window, Td::api::object_ptr<Td::api::proxy> proxy);
 
 // "SOCKS5", "HTTP", "MTProto".

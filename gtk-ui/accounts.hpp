@@ -124,6 +124,7 @@ class Accounts final {
   Account &start(int slot);
   void activate(Account &account);
   void addNow();
+  void copyProxies(Account &from, Account &to);
   void duplicate(Account &account, const Account &existing);
   void later(std::function<void()> callback);
 

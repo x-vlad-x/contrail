@@ -188,8 +188,25 @@ void Accounts::addNow() {
   _previousSlot = activeSlot();
   auto &account = start(slot);
   account._added = true;
+  if (_active) copyProxies(*_active, account);
   activate(account);
   g_message("accounts: slot %d added", slot);
+}
+
+// A new client knows no proxy, and where Telegram is blocked it can't even ask for the phone number without one: it
+// starts with the proxies of the account it was added from, the one in use used. Its own from then on: TDLib keeps
+// them per client. TDLib holds these back until the client has its parameters.
+void Accounts::copyProxies(Account &from, Account &to) {
+  from.session().client().request<api::addedProxies>(
+      api::make_object<api::getProxies>(), to._lifetime,
+      [&to](api::addedProxies &proxies) {
+        for (auto &added : proxies.proxies_) {
+          if (!added || !added->proxy_) continue;
+          to.session().client().send(
+              api::make_object<api::addProxy>(std::move(added->proxy_), added->is_enabled_, added->comment_));
+        }
+      },
+      [](api::error &) {});
 }
 
 void Accounts::switchTo(int slot, std::function<void()> activated) {

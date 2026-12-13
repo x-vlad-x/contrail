@@ -1,6 +1,7 @@
 #include "login.hpp"
 
 #include "local_state.hpp"
+#include "proxy.hpp"
 #include "td/login_errors.hpp"
 #include "td/session.hpp"
 #include "td/strings.hpp"
@@ -53,16 +54,18 @@ std::string CodeDescription(const api::AuthenticationCodeType &type) {
 
 }  // namespace
 
-LoginView::LoginView(Td::Session &session) : _session(session) {
+LoginView::LoginView(Td::Session &session, Td::Store &store) : _session(session), _store(store) {
   _nav = ADW_NAVIGATION_VIEW(adw_navigation_view_new());
   _root = GTK_WIDGET(_nav);
   g_object_ref_sink(_root);
   buildPhonePage();
   adw_navigation_view_add(_nav, _phonePage.page);
   prefillCallingCode();
+  _store.onConnection([this] { connectionChanged(); }, _lifetime);
 }
 
 LoginView::~LoginView() {
+  _proxy = nullptr;
   for (auto *page : {_codePage.page, _emailPage.page, _emailCodePage.page, _passwordPage.page, _signupPage.page}) {
     if (page) g_object_unref(page);
   }
@@ -73,7 +76,17 @@ LoginView::Page LoginView::makePage(const std::string &title, const std::string 
                                     std::function<void()> submit) {
   Page result;
   auto *view = adw_toolbar_view_new();
-  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(view), adw_header_bar_new());
+  auto *header = adw_header_bar_new();
+  result.header = adw_window_title_new(title.c_str(), connectionText().c_str());
+  adw_header_bar_set_title_widget(ADW_HEADER_BAR(header), result.header);
+  _headers.push_back(result.header);
+  const auto proxies = Tr("lng_proxy_settings");
+  auto *proxy = MakeIconButton("network-server-symbolic", proxies.c_str());
+  gtk_accessible_update_property(GTK_ACCESSIBLE(proxy), GTK_ACCESSIBLE_PROPERTY_LABEL, proxies.c_str(), -1);
+  OnClicked(proxy, [this] { openProxy(); });
+  _proxyButtons.push_back(proxy);
+  adw_header_bar_pack_end(ADW_HEADER_BAR(header), proxy);
+  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(view), header);
 
   auto *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 18);
   gtk_widget_set_valign(box, GTK_ALIGN_CENTER);
@@ -264,6 +277,43 @@ void LoginView::setCancel(std::function<void()> cancel) {
   gtk_box_append(GTK_BOX(gtk_widget_get_parent(gtk_widget_get_parent(_phonePage.button))), _cancel);
 }
 
+void LoginView::openProxy() {
+  if (_proxy) _proxy->reload();
+  else _proxy = std::make_unique<ProxyView>(_store);
+  auto *page = _proxy->page();
+  if (adw_navigation_view_get_visible_page(_nav) == page) return;
+  if (adw_navigation_view_find_page(_nav, "proxy")) adw_navigation_view_pop_to_page(_nav, page);
+  else adw_navigation_view_push(_nav, page);
+}
+
+void LoginView::confirmProxy(api::object_ptr<api::proxy> proxy) {
+  ConfirmAddProxy(_root, std::move(proxy), [this, alive = _lifetime.token()](api::object_ptr<api::proxy> proxy) {
+    if (alive.expired()) return;
+    _session.client().request<api::addedProxy>(
+        api::make_object<api::addProxy>(std::move(proxy), true, ""), _lifetime,
+        [this](api::addedProxy &) {
+          if (_proxy) _proxy->reload();
+        },
+        [](api::error &error) { ShowToast(error.message_); });
+  });
+}
+
+// As the chat list says it, under the title: "Connecting through proxy..." tells the proxy is tried.
+std::string LoginView::connectionText() const {
+  const auto *state = _store.connection();
+  switch (state ? state->get_id() : 0) {
+    case api::connectionStateConnectingToProxy::ID: return Tr("lng_connection_proxy_connecting");
+    case api::connectionStateWaitingForNetwork::ID:
+    case api::connectionStateConnecting::ID: return Tr("lng_connecting");
+    default: return {};
+  }
+}
+
+void LoginView::connectionChanged() {
+  const auto text = connectionText();
+  for (auto *header : _headers) adw_window_title_set_subtitle(ADW_WINDOW_TITLE(header), text.c_str());
+}
+
 void LoginView::prefillCallingCode() {
   const auto country = SystemCountry();
   if (country.empty()) return;
@@ -409,8 +459,37 @@ void LoginView::submitSignup() {
   send(_signupPage, api::make_object<api::registerUser>(first, EntryText(_lastName), false));
 }
 
+void LoginView::debugBack() {
+  adw_navigation_view_pop(_nav);
+}
+
+void LoginView::debugState() const {
+  auto *visible = adw_navigation_view_get_visible_page(_nav);
+  auto page = "other";
+  if (visible == _phonePage.page) page = "phone";
+  else if (_proxy && visible == _proxy->page()) page = "proxy";
+  else if (visible == _codePage.page) page = "code";
+  else if (visible == _passwordPage.page) page = "password";
+  else if (visible == _signupPage.page) page = "name";
+  else if (visible == _emailPage.page || visible == _emailCodePage.page) page = "email";
+  auto button = std::string("none");
+  for (auto *proxy : _proxyButtons) {
+    if (gtk_widget_get_ancestor(proxy, ADW_TYPE_NAVIGATION_PAGE) != GTK_WIDGET(visible) || !gtk_widget_get_mapped(proxy)) {
+      continue;
+    }
+    button = std::to_string(gtk_widget_get_width(proxy)) + "x" + std::to_string(gtk_widget_get_height(proxy));
+  }
+  g_message("login: page=%s phone=\"%s\" connection=\"%s\" proxy-button=%s width=%d", page,
+            gtk_editable_get_text(GTK_EDITABLE(_phone)), connectionText().c_str(), button.c_str(),
+            gtk_widget_get_width(_root));
+}
+
 void LoginView::debugSubmit(const std::string &step, const std::string &value) {
-  if (step == "phone") {
+  if (step == "type") {
+    gtk_editable_set_text(GTK_EDITABLE(_phone), value.c_str());
+  } else if (step == "state") {
+    debugState();
+  } else if (step == "phone") {
     gtk_editable_set_text(GTK_EDITABLE(_phone), value.c_str());
     submitPhone();
   } else if (step == "code" && _code) {

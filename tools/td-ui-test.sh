@@ -44,7 +44,10 @@
 #      a disabled button; a group's bots in its menu; a bot's empty chat with Restart, started with a keyboard.
 #   17. accounts: a second account added and shown, the settings' list of accounts and a switch from it, a third
 #      account's sign-in given up from its login, the state file, logging out of one account leaves the other, and
-#      out of the last one the login comes.
+#      out of the last one the login comes. Proxies on the login of a first start: added, used, checked, turned off,
+#      Back to the number typed, a proxy's link asked about at once, the same list after the sign-in; an account
+#      added starts with them and keeps its own, its sign-in given up with them open; a server with markup in its
+#      name shown as it is; the proxy button on the code, password and name pages, Back from the proxies to them.
 #   18. touch: the chat list's swipes, message reply without catching vertical scrolling, bottom sheet actions.
 #   19. chat pictures: each chat's picture comes into its row once downloaded, and stays through fast scrolling.
 #   20. the keyboard (with python-xlib): a chat's menu with Shift+F10, a chat opened with Return, Tab onto the
@@ -1489,6 +1492,116 @@ section_accounts_left() {
   echo "   ok"
 }
 section_accounts_left
+
+# Section login proxy: the proxies on the login, before any account is signed in, and for an account added.
+section_login_proxy() {
+  echo "17e. Proxies on the login"
+  local line
+  login() { asked 'login: ' 'login state'; }
+  proxies() { asked 'proxy: ' proxy-state; }
+  accounts() { asked 'accounts: count=' accounts-state; }
+  # A first start: the login, a finger-sized proxy button in its header.
+  CONTRAIL_SCENARIO_SIGNED_OUT=1 start 120
+  line=$(login)
+  [[ $line == *'page=phone '*'connection="" proxy-button='[4-9][0-9]x[4-9][0-9]' '* ]] || fail "the login: $line"
+  c 'login type +15550001009' 0.3
+  c proxy 1
+  [[ $(login) == *'page=proxy phone="+15550001009"'* ]] || fail "the proxies over the login: $(login)"
+  [[ $(proxies) == *'proxy: use=0' ]] || fail "proxies on a first start: $(proxies)"
+  # Added and used: the login says it connects through it, then that it is connected.
+  c 'proxy-add socks5 good.example 1080 user secret' 0.5
+  [[ $(login) == *'connection="Connecting through proxy..."'* ]] || fail "connecting through the proxy: $(login)"
+  [[ $(proxies) == *'use=1 [0 SOCKS5 good.example:1080 enabled status="connecting…"]' ]] || fail "not used: $(proxies)"
+  sleep 2
+  [[ $(proxies) == *'[0 SOCKS5 good.example:1080 enabled status="online"]' ]] || fail "not connected: $(proxies)"
+  [[ $(login) == *'connection=""'* ]] || fail "still connecting: $(login)"
+  # Another one, checked when the first is used again; removed; all turned off and on.
+  c 'proxy-add socks5 down.example 1080' 2.5
+  c 'proxy-enable 0' 2.5
+  line=$(proxies)
+  [[ $line == *'[0 SOCKS5 good.example:1080 enabled status="online"] [1 SOCKS5 down.example:1080 status="not available"]' ]] \
+    || fail "two proxies on the login: $line"
+  c 'proxy-remove 1' 1
+  c 'proxy-use 0' 0.3
+  [[ $(login) == *'connection="Connecting..."'* ]] || fail "connecting without a proxy: $(login)"
+  sleep 1.5
+  [[ $(proxies) == *'use=0 [0 SOCKS5 good.example:1080 status="available (ping: 42 ms)"]' ]] || fail "turned off: $(proxies)"
+  c 'proxy-use 1' 2.5
+  # Back, as a swipe: the phone number as it was typed.
+  c back 1
+  [[ $(login) == *'page=phone phone="+15550001009"'* ]] || fail "back from the proxies: $(login)"
+  # A proxy's link given to the program while signing in is asked about at once, not after the sign-in.
+  gdbus call --session --dest io.github.x_vlad_x.Contrail.Devel --object-path /io/github/x_vlad_x/Contrail/Devel \
+    --method org.gtk.Application.Open "['tg://socks?server=link.example&port=1081']" '' '{}' > /dev/null
+  sleep 1
+  [[ $(asked 'dialog:' dialog) == *'heading="Enable proxy" body="link.example:1081 (SOCKS5)"'* ]] \
+    || fail "no question for a proxy link on the login: $(asked 'dialog:' dialog)"
+  c 'dialog-answer connect' 1
+  c proxy 1
+  [[ $(proxies) == *'use=1 [0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="'* ]] \
+    || fail "the link's proxy on the login: $(proxies)"
+  # A server and a user with "<", ">", "&" in them: shown as they are, not read as markup.
+  c 'proxy-add socks5 <b>x</b>&<y> 1080 <i>u</i> p&w' 1
+  c tree 1
+  awk '/^\*\* Message: .*: tree$/ { n = NR } { line[NR] = $0 } END { for (i = n; i <= NR; ++i) print line[i] }' \
+    "$WORK/log.txt" | grep -qF 'GtkLabel "<b>x</b>&<y>:1080"' || fail "the proxy's server not shown as it is"
+  c 'proxy-remove 2' 1
+  c 'proxy-enable 1' 1
+  [[ $(proxies) == *'use=1 [0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="'* ]] \
+    || fail "after the proxy with markup in it: $(proxies)"
+  c back 1
+  # Signed in: the settings show the same proxies.
+  c 'login phone +15550001009' 2.5
+  [[ $(accounts) == *'count=1 active=1 [1:"Vlad" ready=1 '* ]] || fail "not signed in: $(accounts)"
+  c settings 1.5
+  c proxy 1.5
+  [[ $(proxies) == *'use=1 [0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="online"]' ]] \
+    || fail "the login's proxies in the settings: $(proxies)"
+  c back 0.5
+  c back 0.5
+  # An account added: its login starts with the proxies of this one, then has its own.
+  c account-add 2.5
+  [[ $(accounts) == *'count=2 active=2 '*'[2:"" ready=0 unread=0]' ]] || fail "the second account's login: $(accounts)"
+  c proxy 1
+  [[ $(proxies) == *'use=1 [0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="'* ]] \
+    || fail "the proxies weren't copied to the account added: $(proxies)"
+  c 'proxy-add http added.example 8080' 1
+  c 'proxy-remove 0' 1
+  [[ $(proxies) == *'use=1 [0 SOCKS5 link.example:1081 status="'*'"] [1 HTTP added.example:8080 enabled status="'* ]] \
+    || fail "the account added's own proxies: $(proxies)"
+  # Given up with its proxies open: the first account is back, with its own list.
+  c 'login cancel' 2
+  [[ $(accounts) == *'count=1 active=1 [1:"Vlad" ready=1 '* ]] || fail "after the sign-in given up: $(accounts)"
+  [[ $(proxies) == *'proxy: closed'* ]] || fail "the login's proxies stayed: $(proxies)"
+  c settings 1.5
+  c proxy 1.5
+  line=$(proxies)
+  [[ $line == *'[0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="'* && $line != *added.example* ]] \
+    || fail "the first account's proxies after the sign-in given up: $line"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about the login's proxies"
+  stop
+  # Each page of a sign-in has the proxy button, and Back from the proxies returns to that page.
+  CONTRAIL_SCENARIO_SIGNED_OUT=steps start 120
+  c 'login phone +15550001009' 1.5
+  for page in code password name; do
+    line=$(login)
+    [[ $line == *"page=$page "*' proxy-button='[4-9][0-9]x[4-9][0-9]' '* ]] || fail "the $page page: $line"
+    c proxy 1
+    [[ $(login) == *'page=proxy '* ]] || fail "the proxies over the $page page: $(login)"
+    c back 1
+    [[ $(login) == *"page=$page "* ]] || fail "back from the proxies to the $page page: $(login)"
+    case $page in
+      code) c 'login code 12345' 1.5 ;;
+      password) c 'login password secret' 1.5 ;;
+      name) c 'login name Test User' 2.5 ;;
+    esac
+  done
+  [[ $(accounts) == *'count=1 active=1 '*' ready=1 '* ]] || fail "not signed in after each page: $(accounts)"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained on the sign-in's pages"
+  stop
+  echo "   ok"
+}
+section_login_proxy
 
 # The same chat IDs can exist in two stores. A response started on A must never navigate in B.
 section_account_actions() {

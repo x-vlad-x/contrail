@@ -304,6 +304,8 @@
 {"lng_code_desc", "We've sent an activation code to your phone.\nPlease enter it below.", nullptr},
 {"lng_code_from_telegram", "A code was sent **via Telegram** to your other\ndevices, if you have any connected.", nullptr},
 {"lng_code_ph", "Code", nullptr},
+{"lng_connecting", "Connecting...", nullptr},
+{"lng_connection_proxy_connecting", "Connecting through proxy...", nullptr},
 {"lng_contacts_header", "Contacts", nullptr},
 {"lng_contacts_loading", "Loading...", nullptr},
 {"lng_contacts_not_found", "No contacts found", nullptr},
