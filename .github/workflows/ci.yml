@@ -1,13 +1,17 @@
 # Builds Contrail on x86_64 in the Debian of the release containers and runs its tests: the unit tests with
 # ASan and UBSan, and the chat behaviour on the scenario transport (tools/td-ui-test.sh) without them.
 # Calls are built without sound and video (no WebRTC here), so call-media-test is not built.
+# tools/ci-local.sh runs the same in podman before a push.
 name: CI
 
+# Changes to the README, docs/ and screenshots/ alone don't run it: nothing built or tested reads them.
 on:
   push:
     branches: [main]
+    paths-ignore: ['README.md', 'docs/**', 'screenshots/**']
   pull_request:
     branches: [main]
+    paths-ignore: ['README.md', 'docs/**', 'screenshots/**']
 
 permissions:
   contents: read
