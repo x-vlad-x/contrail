@@ -258,5 +258,18 @@ if (CONTRAIL_TESTS)
   add_executable(call-shell-test ${ROOT}/tests/td/call-shell-test.cpp)
   target_link_libraries(call-shell-test PRIVATE contrail_core)
 endif()
+# ctest runs every test built here. paste-test needs a display: without one it is skipped (77). With one, the
+# display's libraries (Mesa, fontconfig) keep memory they never free: no leak check there, as in test-gtk.sh.
+if (CONTRAIL_TESTS)
+  enable_testing()
+  get_property(_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(_target IN LISTS _targets)
+    get_target_property(_type ${_target} TYPE)
+    if (_type STREQUAL EXECUTABLE AND NOT _target STREQUAL contrail)
+      add_test(NAME ${_target} COMMAND ${_target})
+    endif()
+  endforeach()
+  set_tests_properties(paste-test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+endif()
 # What the packages install (tools/package.py).
 include(${ROOT}/packaging/install.cmake)
