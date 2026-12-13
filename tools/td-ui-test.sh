@@ -46,7 +46,8 @@
 #      account's sign-in given up from its login, the state file, logging out of one account leaves the other, and
 #      out of the last one the login comes. Proxies on the login of a first start: added, used, checked, turned off,
 #      Back to the number typed, a proxy's link asked about at once, the same list after the sign-in; an account
-#      added starts with them and keeps its own, its sign-in given up with them open.
+#      added starts with them and keeps its own, its sign-in given up with them open; a server with markup in its
+#      name shown as it is; the proxy button on the code, password and name pages, Back from the proxies to them.
 #   18. touch: the chat list's swipes, message reply without catching vertical scrolling, bottom sheet actions.
 #   19. chat pictures: each chat's picture comes into its row once downloaded, and stays through fast scrolling.
 #   20. the keyboard (with python-xlib): a chat's menu with Shift+F10, a chat opened with Return, Tab onto the
@@ -1539,6 +1540,15 @@ section_login_proxy() {
   c proxy 1
   [[ $(proxies) == *'use=1 [0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="'* ]] \
     || fail "the link's proxy on the login: $(proxies)"
+  # A server and a user with "<", ">", "&" in them: shown as they are, not read as markup.
+  c 'proxy-add socks5 <b>x</b>&<y> 1080 <i>u</i> p&w' 1
+  c tree 1
+  awk '/^\*\* Message: .*: tree$/ { n = NR } { line[NR] = $0 } END { for (i = n; i <= NR; ++i) print line[i] }' \
+    "$WORK/log.txt" | grep -qF 'GtkLabel "<b>x</b>&<y>:1080"' || fail "the proxy's server not shown as it is"
+  c 'proxy-remove 2' 1
+  c 'proxy-enable 1' 1
+  [[ $(proxies) == *'use=1 [0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="'* ]] \
+    || fail "after the proxy with markup in it: $(proxies)"
   c back 1
   # Signed in: the settings show the same proxies.
   c 'login phone +15550001009' 2.5
@@ -1569,6 +1579,25 @@ section_login_proxy() {
   [[ $line == *'[0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="'* && $line != *added.example* ]] \
     || fail "the first account's proxies after the sign-in given up: $line"
   ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about the login's proxies"
+  stop
+  # Each page of a sign-in has the proxy button, and Back from the proxies returns to that page.
+  CONTRAIL_SCENARIO_SIGNED_OUT=steps start 120
+  c 'login phone +15550001009' 1.5
+  for page in code password name; do
+    line=$(login)
+    [[ $line == *"page=$page "*' proxy-button='[4-9][0-9]x[4-9][0-9]' '* ]] || fail "the $page page: $line"
+    c proxy 1
+    [[ $(login) == *'page=proxy '* ]] || fail "the proxies over the $page page: $(login)"
+    c back 1
+    [[ $(login) == *"page=$page "* ]] || fail "back from the proxies to the $page page: $(login)"
+    case $page in
+      code) c 'login code 12345' 1.5 ;;
+      password) c 'login password secret' 1.5 ;;
+      name) c 'login name Test User' 2.5 ;;
+    esac
+  done
+  [[ $(accounts) == *'count=1 active=1 '*' ready=1 '* ]] || fail "not signed in after each page: $(accounts)"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained on the sign-in's pages"
   stop
   echo "   ok"
 }

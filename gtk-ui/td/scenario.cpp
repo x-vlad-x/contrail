@@ -503,7 +503,8 @@ class ScenarioTransport final : public Transport {
  public:
   // `instance`: which client of the process this is. Accounts after the first are "Vlad 2", "Vlad 3"...; from the
   // third on the client asks for a phone number first, as a new account does. CONTRAIL_SCENARIO_SIGNED_OUT=1: the
-  // first two ask too, as on a first start.
+  // first two ask too, as on a first start; =steps: after the number every client asks for a code, a password and
+  // a name, each page of a sign-in.
   explicit ScenarioTransport(int instance)
       : _instance(instance), _fullList(g_strcmp0(g_getenv("CONTRAIL_SCENARIO"), "list") == 0) {}
 
@@ -549,9 +550,31 @@ class ScenarioTransport final : public Transport {
         authorization(api::make_object<api::authorizationStateReady>());
         fill();
         break;
-      case api::setAuthenticationPhoneNumber::ID:
+      case api::setAuthenticationPhoneNumber::ID: {
         // The sign-in of an account added: the number is enough here.
-        g_message("Scenario: phone number %s", static_cast<api::setAuthenticationPhoneNumber &>(*function).phone_number_.c_str());
+        const auto &phone = static_cast<api::setAuthenticationPhoneNumber &>(*function).phone_number_;
+        g_message("Scenario: phone number %s", phone.c_str());
+        answer(id, api::make_object<api::ok>());
+        if (g_strcmp0(g_getenv("CONTRAIL_SCENARIO_SIGNED_OUT"), "steps") == 0) {
+          auto info = api::make_object<api::authenticationCodeInfo>();
+          info->phone_number_ = phone;
+          info->type_ = api::make_object<api::authenticationCodeTypeSms>(5);
+          authorization(api::make_object<api::authorizationStateWaitCode>(std::move(info)));
+          break;
+        }
+        authorization(api::make_object<api::authorizationStateReady>());
+        fill();
+        break;
+      }
+      case api::checkAuthenticationCode::ID:
+        answer(id, api::make_object<api::ok>());
+        authorization(api::make_object<api::authorizationStateWaitPassword>());
+        break;
+      case api::checkAuthenticationPassword::ID:
+        answer(id, api::make_object<api::ok>());
+        authorization(api::make_object<api::authorizationStateWaitRegistration>());
+        break;
+      case api::registerUser::ID:
         answer(id, api::make_object<api::ok>());
         authorization(api::make_object<api::authorizationStateReady>());
         fill();
