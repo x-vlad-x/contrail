@@ -88,6 +88,12 @@ command -v import > /dev/null && command -v compare > /dev/null || { echo "needs
 WORK=${CONTRAIL_UI_WORK:-$(mktemp -d)}
 unset CONTRAIL_TD_DIR
 P=
+# GTK's complaints that aren't Contrail's: Vulkan's, and libadwaita 1.7's (Debian 13, carried by the DEB). Its
+# AdwAlertDialog measures a heading's unwrapped label for the dialog's width even when the label is wider
+# (measure_heading(), fixed in 1.8.0), as with the log-out question on a window this narrow; the wrapped heading
+# shows in full.
+NOT_OURS=Vulkan
+[[ $(pkg-config --modversion libadwaita-1 2>/dev/null) == 1.7.* ]] && NOT_OURS+='|Trying to measure GtkLabel'
 # The portal's gvfs and document mounts can stay busy a moment: their removal doesn't decide the result.
 trap '[[ -n $P ]] && kill "$P" 2>/dev/null; rm -rf "$WORK" 2>/dev/null || true' EXIT
 fail() { echo "FAIL: $*"; echo "log: $WORK/log.txt (kept)"; trap - EXIT; [[ -n $P ]] && kill "$P" 2>/dev/null; exit 1; }
@@ -151,7 +157,12 @@ echo "   ok: value=$value of $upper"
 stop
 
 echo "2. Photos near the screen and far off"
+# Scrollbars that stay instead of fading after a scroll: what the shots below show doesn't depend on when they
+# are taken. GTK reads the file once, at the start.
+mkdir -p "$WORK/config/gtk-4.0"
+printf '[Settings]\ngtk-overlay-scrolling=false\n' > "$WORK/config/gtk-4.0/settings.ini"
 start 400
+rm "$WORK/config/gtk-4.0/settings.ini"
 c 'chat 0' 3
 for _ in $(seq 6); do c 'scroll -600' 0.4; done
 sleep 2
@@ -661,7 +672,7 @@ section_background() {
   for _ in $(seq 50); do grep -q '^ready' "$desktop" && break; sleep 0.1; done
   grep -q '^ready' "$desktop" || fail "the fake desktop didn't start"
   bg() { asked 'bg: ' bg-state; }
-  clean() { ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained"; }
+  clean() { ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained"; }
   start 120
   c settings 1.5
   local line
@@ -1249,7 +1260,7 @@ section_links() {
   sleep 4
   grep -q 'toast: Image was saved to your Downloads folder' "$WORK/log.txt" || fail "closing the chat forgot the save"
   [[ -f $WORK/downloads/report.pdf ]] || fail "no report.pdf in Downloads after closing the chat"
-  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained"
   stop
   echo "   ok"
 }
@@ -1322,7 +1333,7 @@ section_calls() {
   c 'call-start 1' 1.2
   c 'call-rated' 0.3
   c 'call-rate 5' 0.3
-  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained during a call"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained during a call"
   stop
 }
 section_calls
@@ -1424,7 +1435,7 @@ section_bots() {
   c tree 0.5
   tree=$(sed -n '/tree$/h; /tree$/!H; ${x;p}' "$WORK/log.txt")
   grep -qF "\"$first" <<< "$tree" || fail "the chat list: $(grep -m1 'Weekly' <<< "$tree")"
-  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about bots"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained about bots"
   stop
 }
 section_bots
@@ -1499,7 +1510,7 @@ section_accounts() {
   [[ $(asked 'accounts: add=' account-add) == *'add=0' ]] || fail "a sixth account was allowed"
   grep -q 'toast: No more accounts can be added' "$WORK/log.txt" || fail "the sixth account refused without a word"
   grep -q '^slots=1;2;3;4;5;$' "$state_file" || fail "five account slots were not saved"
-  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about accounts"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained about accounts"
   stop
 }
 section_accounts
@@ -1607,7 +1618,7 @@ section_login_proxy() {
   line=$(proxies)
   [[ $line == *'[0 SOCKS5 good.example:1080 status="'*'"] [1 SOCKS5 link.example:1081 enabled status="'* && $line != *added.example* ]] \
     || fail "the first account's proxies after the sign-in given up: $line"
-  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about the login's proxies"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained about the login's proxies"
   stop
   # Each page of a sign-in has the proxy button, and Back from the proxies returns to that page.
   CONTRAIL_SCENARIO_SIGNED_OUT=steps start 120
@@ -1626,7 +1637,7 @@ section_login_proxy() {
     esac
   done
   [[ $(accounts) == *'count=1 active=1 '*' ready=1 '* ]] || fail "not signed in after each page: $(accounts)"
-  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained on the sign-in's pages"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained on the sign-in's pages"
   stop
   echo "   ok"
 }
@@ -1770,7 +1781,7 @@ section_touch() {
   c 'touch-menu-pick 0' 0.6
   [[ $(asked 'touch menu:' touch-menu-state) == *'open=0'* ]] || fail "the sheet stayed after Reply"
   [[ $(state replyTo) == 150 ]] || fail "Reply from the sheet didn't open the composer"
-  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about touch actions"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained about touch actions"
   stop
 }
 section_touch
@@ -1836,7 +1847,7 @@ section_keyboard() {
   grep -q 'chat announced: Friend 5: Are you coming tonight? 1$' "$WORK/log.txt" || fail "a new message wasn't announced"
   c 'send /notify2' 2.5
   grep -q 'chat announced: 2 new messages$' "$WORK/log.txt" || fail "two new messages weren't announced as two"
-  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained"
   stop
   echo "   ok"
 }
@@ -1873,11 +1884,12 @@ section_markup() {
   export CONTRAIL_SCENARIO_MARKUP=1
   start 120
   unset CONTRAIL_SCENARIO_MARKUP
-  # A screen's labels as the user sees them, from the tree of widgets.
+  # A screen's labels as the user sees them, from the tree of widgets; with a second argument (empty), a label that
+  # starts so.
   shown() {
     c tree 1
     awk '/^\*\* Message: .*: tree$/ { n = NR } { line[NR] = $0 } END { for (i = n; i <= NR; ++i) print line[i] }' \
-      "$WORK/log.txt" | grep -qF "GtkLabel \"$1\"" || fail "not shown as it is: $1"
+      "$WORK/log.txt" | grep -qF "GtkLabel \"$1${2-\"}" || fail "not shown as it is: $1"
   }
   shown "Friend 1 $risky"
   shown "You: Message 120 $risky"
@@ -1887,7 +1899,8 @@ section_markup() {
   c back 0.5
   c 'chat 0' 2
   c pinned-list 1.5
-  shown "Friend $risky 1 · 01.11.2026"
+  # The date after it follows the time zone and the locale.
+  shown "Friend $risky 1 · " ''
   shown "Message 100 $risky"
   c back 0.5
   c back 0.5

@@ -11,7 +11,7 @@ int main() {
   // Telegram's layout of three photos at 280 px: one tall on the left, two on the right.
   const auto cells = std::vector<Rect>{{0, 0, 173, 280}, {175, 0, 105, 139}, {175, 141, 105, 139}};
   const auto size = AlbumSize(cells);
-  assert(size == Size{280, 280});
+  assert((size == Size{280, 280}));
   assert(AlbumHeightForWidth(size, 280) == 280);
   assert(AlbumHeightForWidth(size, 600) == 280);  // Never larger than laid out.
   for (const auto width : {280, 279, 250, 201, 160, 133, 100}) {
