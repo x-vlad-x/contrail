@@ -10,6 +10,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if (NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
+# AddressSanitizer and UndefinedBehaviorSanitizer for everything built here (TDLib stays as it was built);
+# undefined behaviour stops the program, as a memory error does. TDLib and WebRTC are built without RTTI,
+# which UBSan's check of virtual calls (vptr) needs.
+option(CONTRAIL_SANITIZE "Build with ASan and UBSan" OFF)
+if (CONTRAIL_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
 
 set(CONTRAIL_TD_DIR "" CACHE PATH "deps-td from build-env/build-tdlib.sh")
 set(TELEGRAM_API_ID "" CACHE STRING "From my.telegram.org")
