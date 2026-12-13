@@ -21,7 +21,8 @@ mkdir -m 700 "$XDG_RUNTIME_DIR"
 [ -s "$OUT/version.txt" ]
 
 # A free display, told once the server takes connections: on the phone it starts in a few seconds.
-Xvfb -displayfd 3 -screen 0 1280x800x24 -nolisten tcp 3> "$HOME/display" >/dev/null 2>&1 &
+SIZE=1280x800
+Xvfb -displayfd 3 -screen 0 ${SIZE}x24 -nolisten tcp 3> "$HOME/display" >/dev/null 2>&1 &
 XVFB=$!
 i=0
 until [ -s "$HOME/display" ]; do
@@ -32,10 +33,10 @@ done
 export DISPLAY=:$(cat "$HOME/display") GDK_BACKEND=x11
 trap 'kill $XVFB 2>/dev/null || true' EXIT
 
-# The X server's view of the screen, when xwd and netpbm are available.
+# The X server's view of the screen, when ffmpeg is available (it is on FuriOS).
 shot() {
-  if command -v xwd >/dev/null && command -v xwdtopnm >/dev/null; then
-    xwd -root -silent | xwdtopnm 2>/dev/null | pnmtopng > "$OUT/$1.png" 2>/dev/null || true
+  if command -v ffmpeg >/dev/null; then
+    ffmpeg -loglevel error -f x11grab -video_size $SIZE -i "$DISPLAY" -frames:v 1 -y "$OUT/$1.png" < /dev/null || true
   fi
 }
 
