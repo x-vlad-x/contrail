@@ -67,6 +67,12 @@ class Client final {
              else reportError(error);
            } else if (object && object->get_id() == Result::ID) {
              done(static_cast<Result &>(*object));
+           } else {
+             // Nothing TDLib should send: still an answer, so whoever waits (a spinner) stops waiting.
+             auto error = api::error(500, object ? "Unexpected answer " + std::to_string(object->get_id())
+                                                 : std::string("No answer"));
+             if (failed) failed(error);
+             else reportError(error);
            }
          },
          lifetime);
