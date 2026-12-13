@@ -107,11 +107,12 @@ constexpr auto kBotId = std::int64_t(3301);
 constexpr auto kFreshBotId = std::int64_t(3302);
 constexpr auto kBotOrder = kMediaOrder - 1;
 constexpr auto kFreshBotOrder = kMediaOrder - 2;
-// A bot's chat with the kinds of messages TDLib 1.8.72 brought: an invitation, a widget, an on-chain gift offer. The
-// last of the list, so the places of the others stay.
+// A bot's chat with the kinds of messages TDLib 1.8.72 brought: an invitation, a widget, an on-chain gift offer and,
+// newest and pinned, a rich message. The last of the list, so the places of the others stay.
 constexpr auto kWidgetBotId = std::int64_t(3303);
 constexpr auto kWidgetBotOrder = kMediaOrder - 3;
-constexpr auto kWidgetBotMessages = 3;
+constexpr auto kWidgetBotMessages = 4;
+constexpr auto kWidgetBotRich = 4;
 constexpr auto kBotMessages = 3;
 constexpr auto kBotReplyMs = 200u;
 constexpr auto kMediaMessages = 6;
@@ -1795,6 +1796,7 @@ class ScenarioTransport final : public Transport {
         message->content_ = std::move(widget);
         break;
       }
+      case kWidgetBotRich: message->content_ = api::make_object<api::messageRichMessage>(WidgetBotRich()); break;
       default: {
         auto offer = api::make_object<api::messageUpgradedGiftOnChainPurchaseOffer>();
         offer->gift_ = api::make_object<api::upgradedGift>();
@@ -1806,7 +1808,29 @@ class ScenarioTransport final : public Transport {
         break;
       }
     }
+    message->is_pinned_ = isPinned(chatId, message->id_);
     return message;
+  }
+
+  // A heading, a paragraph with bold and with what looks like markup, a list, a last paragraph.
+  static api::object_ptr<api::richMessage> WidgetBotRich() {
+    const auto plain = [](const std::string &text) { return api::make_object<api::richTextPlain>(text); };
+    auto blocks = std::vector<api::object_ptr<api::PageBlock>>();
+    blocks.push_back(api::make_object<api::pageBlockTitle>(plain("Weekly forecast")));
+    auto parts = std::vector<api::object_ptr<api::RichText>>();
+    parts.push_back(plain("Rain on "));
+    parts.push_back(api::make_object<api::richTextBold>(plain("Friday")));
+    parts.push_back(plain(", <b>sun</b> & wind after."));
+    blocks.push_back(api::make_object<api::pageBlockParagraph>(api::make_object<api::richTexts>(std::move(parts))));
+    auto items = std::vector<api::object_ptr<api::pageBlockListItem>>();
+    for (const auto *text : {"Umbrella", "Sunscreen"}) {
+      auto item = std::vector<api::object_ptr<api::PageBlock>>();
+      item.push_back(api::make_object<api::pageBlockParagraph>(plain(text)));
+      items.push_back(api::make_object<api::pageBlockListItem>(std::string(), std::move(item), false, false, 0, std::string()));
+    }
+    blocks.push_back(api::make_object<api::pageBlockList>(std::move(items)));
+    blocks.push_back(api::make_object<api::pageBlockParagraph>(plain("See you next week.")));
+    return api::make_object<api::richMessage>(std::move(blocks), false, true);
   }
 
   static api::object_ptr<api::ReplyMarkup> botKeyboard(int kind) {
@@ -3879,6 +3903,7 @@ class ScenarioTransport final : public Transport {
       {1, {30 * kIdStep, kPinnedPhoto * kIdStep, 100 * kIdStep}},
       {2, {50 * kIdStep}},
       {kForumId, {(10 * 10 + 3) * kIdStep}},
+      {kWidgetBotId, {kWidgetBotRich * kIdStep}},
   };
   bool _selfAdded = false;
   std::map<std::pair<std::int64_t, std::int64_t>, Reactions> _reactions;  // By chat and message id, once asked.

@@ -42,7 +42,8 @@
 #      reply keyboard: a button sends its text, the bot takes the keyboard away and brings a one-time one, the toggle;
 #      the inline keyboard: a link, a callback as a toast and as an alert, a text copied, a login with its question,
 #      a disabled button; a group's bots in its menu; a bot's empty chat with Restart, started with a keyboard;
-#      an invitation to a bot's chat, a bot's widget and an on-chain offer for a gift as text.
+#      an invitation to a bot's chat, a bot's widget and an on-chain offer for a gift as text; a rich message, and its
+#      first lines in the pinned bar, a reply and the chat list.
 #   17. accounts: a second account added and shown, the settings' list of accounts and a switch from it, a third
 #      account's sign-in given up from its login, the state file, logging out of one account leaves the other, and
 #      out of the last one the login comes. Proxies on the login of a first start: added, used, checked, turned off,
@@ -1407,6 +1408,22 @@ section_bots() {
   caption=$(grep -n 'GtkLabel "Weather in Berlin"' <<< "$tree" | head -1 | cut -d: -f1)
   [[ -n $note && -n $caption && $note -lt $caption ]] || fail "the widget: note=$note caption=$caption"
   ! grep -q 'Unsupported Message' <<< "$tree" || fail "a new kind of message is still unsupported"
+  # Its newest, pinned, is a rich message: its text whole, with what looks like markup as written; the pinned bar, a
+  # reply and the chat list show its first lines.
+  grep -q 'See you next week.' <<< "$tree" || fail "the rich message's last paragraph"
+  grep -q 'Rain on Friday, <b>sun</b> & wind after.' <<< "$tree" \
+    || fail "the rich message: $(grep -m1 'Rain on' <<< "$tree")"
+  first='Weekly forecast Rain on Friday, <b>sun</b> & wind after.'
+  line=$(asked 'chat pinned:' pinned-state)
+  [[ $line == *"text=\"$first"* ]] || fail "the pinned bar: $line"
+  c reply 0.5
+  line=$(asked 'chat forward:' state)
+  [[ $line == *"text=\"$first"* ]] || fail "the reply: $line"
+  c back 1
+  c 'list-scroll bottom' 1
+  c tree 0.5
+  tree=$(sed -n '/tree$/h; /tree$/!H; ${x;p}' "$WORK/log.txt")
+  grep -qF "\"$first" <<< "$tree" || fail "the chat list: $(grep -m1 'Weekly' <<< "$tree")"
   ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -v 'Vulkan' | head -3 | grep . || fail "GTK complained about bots"
   stop
 }
