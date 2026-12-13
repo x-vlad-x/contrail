@@ -13,7 +13,7 @@
 #                                 is; started with the command of its exported desktop entry
 #   tools/smoke-test.sh all       both
 #
-# Needs passwordless sudo on the phone for apt (xvfb, the test's only tool, is installed with it when missing).
+# Needs passwordless sudo on the phone for apt (xvfb is installed with it when missing). Screenshots need ffmpeg.
 # SMOKE_DARK=1 runs the program with the dark style. Logs and screenshots go to out/smoke/<format>-arm64-flx1s/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -87,7 +87,8 @@ smoke_flatpak() {
   rsh "set -e; export LC_ALL=C; $fp install --user -y --noninteractive --reinstall --no-deps --no-related \
       --bundle $REMOTE/$file > /dev/null
     $fp info --user $APP_ID | sed -n '/Version\\|Runtime\\|Arch\\|Commit\\|Installation/p'"
-  # As the menu starts it.
+  # As the menu starts it, but on the virtual display: Flatpak drops the caller's GDK_BACKEND, and FuriOS's flatpak
+  # wrapper gives every app the phone's Wayland socket, so without --env the program would draw on the phone's screen.
   local launcher status=0
   launcher=$(rsh "sed -n 's/^Exec=.* --command=\\([^ ]*\\) .*/\\1/p' \
     \$($fp info --user --show-location $APP_ID)/export/share/applications/$APP_ID.desktop")
@@ -95,7 +96,7 @@ smoke_flatpak() {
     echo "No launcher in the exported desktop entry" >&2
     status=1
   else
-    demo "$out" "$fp run --socket=x11 --command=$launcher $APP_ID" || status=$?
+    demo "$out" "$fp run --socket=x11 --nosocket=wayland --env=GDK_BACKEND=x11 --command=$launcher $APP_ID" || status=$?
   fi
   [[ -z $isolated ]] || rsh "rm -rf $REMOTE/flatpak-user"
   return $status
