@@ -982,11 +982,14 @@ void MessageWidget::build() {
     if (media) {
       gtk_box_append(GTK_BOX(bubble), media);
     }
+    // A rich message's blocks as one text, until they have widgets of their own.
+    const auto rich = Cast<api::messageRichMessage>(ContentOf(first));
+    auto richText = (rich && rich->message_) ? Td::RichMessageText(*rich->message_) : nullptr;
+    if (richText && richText->text_.empty()) richText = nullptr;  // Nothing to read: described below instead.
     if (const auto text = TextOf(first)) {
       gtk_box_append(GTK_BOX(bubble), MakeTextLabel(*text));
-    } else if (const auto rich = Cast<api::messageRichMessage>(ContentOf(first)); rich && rich->message_) {
-      // Its blocks as one text, until they have widgets of their own.
-      gtk_box_append(GTK_BOX(bubble), MakeTextLabel(*Td::RichMessageText(*rich->message_)));
+    } else if (richText) {
+      gtk_box_append(GTK_BOX(bubble), MakeTextLabel(*richText));
     } else if (const auto widget = Cast<api::messageWidget>(ContentOf(first))) {
       // A bot's HTML page needs a web engine, tens of MiB on a phone: only its caption and where to see it.
       auto *note = MakeTextLabel(Translated("Bot widget: open it in Telegram on another device",

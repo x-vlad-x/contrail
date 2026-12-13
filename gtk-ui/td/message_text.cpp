@@ -1351,6 +1351,7 @@ class RichTextBuilder {
         return;
       }
       case api::pageBlockButtonRow::ID:
+        if (!_full) return;  // The chat list leaves buttons out, and the space between them too.
         for (const auto &button : static_cast<const api::pageBlockButtonRow *>(block)->buttons_) {
           if (!_text.empty() && !_text.ends_with('\n') && _pending.empty()) append("  ");
           this->button(button.get());
@@ -1377,6 +1378,8 @@ class RichTextBuilder {
   }
   auto text = builder.take();
   const auto plain = HideSpoilers(*text);
+  // Only blocks a line can't show (buttons, dividers): as when there is no message at all.
+  if (media.empty() && plain.empty()) return Tr("lng_unsupported_message_title");
   return media.empty() ? plain : WithCaption(media, plain);
 }
 

@@ -397,6 +397,27 @@ void RichMessagesAreText() {
   const auto list = Td::RichMessageText(*api::make_object<api::richMessage>(std::move(blocks), false, true));
   CHECK_TEXT(list->text_, "\xE2\x80\xA2 quoted\n\n | B");
   g_assert_true(HasEntity(*list, api::textEntityTypeBlockQuote::ID, "quoted"));
+
+  // Buttons are the chat's, not the chat list's, spaces between them included; a message of only buttons still
+  // says something there.
+  const auto buttons = [](bool text) {
+    auto row = std::vector<api::object_ptr<api::inlineButton>>();
+    for (const auto *name : {"Yes", "No"}) {
+      row.push_back(api::make_object<api::inlineButton>(
+          Rich(name), nullptr, api::make_object<api::inlineKeyboardButtonTypeUrl>("https://example.org/")));
+    }
+    auto blocks = std::vector<api::object_ptr<api::PageBlock>>();
+    if (text) blocks.push_back(api::make_object<api::pageBlockParagraph>(Rich("Coming?")));
+    blocks.push_back(api::make_object<api::pageBlockButtonRow>(std::move(row), nullptr));
+    return api::make_object<api::richMessage>(std::move(blocks), false, true);
+  };
+  const auto preview = [&](bool text) {
+    return Td::MessagePreview(*Message(api::make_object<api::messageRichMessage>(buttons(text)), kPrivate, kAnna),
+                              f.store);
+  };
+  CHECK_TEXT(preview(true), "Coming?");
+  CHECK_TEXT(preview(false), "Unsupported Message");
+  CHECK_TEXT(Td::RichMessageText(*buttons(false))->text_, "[ Yes ]  [ No ]");
 }
 
 void MediaGoWithTheirCaption() {
