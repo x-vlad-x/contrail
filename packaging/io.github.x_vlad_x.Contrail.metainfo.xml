@@ -9,11 +9,12 @@
     <p>
       Contrail is an unofficial client that uses the Telegram API, made for Linux phones with Phosh. It is
       built on TDLib, Telegram's library for clients, with an adaptive GTK4 and libadwaita interface: a single
-      column on a phone, the chat list and the chat side by side on a wider screen.
+      column on a phone, the chat list and the chat side by side on a wider screen. Up to five Telegram
+      accounts can be added and switched from the menu.
     </p>
     <p>
-      Contrail is not affiliated with or endorsed by Telegram. Group calls, stories, folders and
-      multiple accounts are not available yet.
+      Contrail is not affiliated with or endorsed by Telegram. Group calls, stories and folders are not
+      available yet.
     </p>
   </description>
   <developer id="io.github.x_vlad_x">

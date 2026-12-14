@@ -277,7 +277,7 @@ needs, where your account is kept, and the move from the earlier SSH install (`c
 ## Not there yet
 
 Group calls, screen sharing, stories, voting in polls, selecting several messages, sticker and emoji panels,
-recording video messages, folders, multiple accounts. Secret chats aren't planned.
+recording video messages and folders. Secret chats aren't planned.
 
 ## Tested
 
