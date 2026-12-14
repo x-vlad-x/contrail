@@ -131,6 +131,15 @@ class SourceClassificationTest(unittest.TestCase):
             self.assertIn("Files: tdlib/sqlcipher/*", copyright)
             self.assertIn("tdlib/sqlcipher/LICENSE", copyright)
 
+    def test_openal_tries_pulseaudio_first(self):
+        """OpenAL Soft reads alsoft.conf beside the program: PulseAudio before PipeWire, which never answers a
+        Flatpak's probe without a session manager (FuriOS, #29); the rest kept, null and wave left out."""
+        rules = (ROOT / "packaging/install.cmake").read_text()
+        self.assertIn("install(FILES ${CONTRAIL_ROOT}/packaging/alsoft.conf DESTINATION libexec/contrail ", rules)
+        self.assertIn("install(TARGETS contrail RUNTIME DESTINATION libexec/contrail ", rules)
+        settings = (ROOT / "packaging/alsoft.conf").read_text()
+        self.assertRegex(settings, r"(?m)^\[general\]\ndrivers = pulse,-null,-wave,$")
+
     def test_build_inputs(self):
         inventory = dict(
             packages=[self.package("qt6-base-dev:arm64", "qtbase"), self.package("libqt6core6:arm64", "qtbase"),

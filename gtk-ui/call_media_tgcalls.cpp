@@ -1,7 +1,6 @@
 #include "call_media.hpp"
 
 #include "media/openal_adm.hpp"
-#include "media/openal_devices.hpp"
 #include "video_frame.hpp"
 
 #include <tgcalls/InstanceImpl.h>
@@ -158,7 +157,7 @@ class TgcallsMedia final : public Media {
           auto device = rtc::make_ref_counted<media::OpenAlAudioDevice>(factory);
           {
             const auto lock = std::lock_guard(shared->soundMutex);
-            device->setPlayoutDeviceId(shared->outputDevice);
+            device->setPlayoutDescription(shared->outputDevice);
             shared->sound = device;
           }
           return webrtc::scoped_refptr<webrtc::AudioDeviceModule>(device);
@@ -204,14 +203,15 @@ class TgcallsMedia final : public Media {
     if (_instance) _instance->receiveSignalingData(std::vector<std::uint8_t>(data.begin(), data.end()));
   }
   void setMuted(bool muted) override { if (_instance) _instance->setMuteMicrophone(muted); }
+  // No OpenAL here, on the main thread: the sound module looks the device up as it opens it (#29). tgcalls is
+  // only asked to reopen the output, with no id of its own to look up.
   void setOutputDevice(const std::string &description) override {
-    const auto device = media::OpenAlOutputId(description);
     {
       const auto lock = std::lock_guard(_shared->soundMutex);
-      _shared->outputDevice = device;
-      if (_shared->sound) _shared->sound->setPlayoutDeviceId(device);
+      _shared->outputDevice = description;
+      if (_shared->sound) _shared->sound->setPlayoutDescription(description);
     }
-    if (_instance) _instance->setAudioOutputDevice(device);
+    if (_instance) _instance->setAudioOutputDevice(std::string());
   }
   void setCamera(const std::string &id) override {
     if (!_instance) return;

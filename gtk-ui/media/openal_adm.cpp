@@ -1,5 +1,6 @@
 // See openal_adm.hpp for where this comes from.
 #include "media/openal_adm.hpp"
+#include "media/openal_devices.hpp"
 
 #include <rtc_base/logging.h>
 #include <rtc_base/thread.h>
@@ -223,9 +224,9 @@ OpenAlAudioDevice::OpenAlAudioDevice(webrtc::TaskQueueFactory *taskQueueFactory)
 
 OpenAlAudioDevice::~OpenAlAudioDevice() { Terminate(); }
 
-void OpenAlAudioDevice::setPlayoutDeviceId(std::string id) {
+void OpenAlAudioDevice::setPlayoutDescription(std::string description) {
   auto lock = std::lock_guard(_deviceIdsMutex);
-  _playoutDeviceId = std::move(id);
+  _playoutDescription = std::move(description);
 }
 
 void OpenAlAudioDevice::setRecordingDeviceId(std::string id) {
@@ -404,14 +405,18 @@ void OpenAlAudioDevice::openRecordingDevice() {
 
 void OpenAlAudioDevice::openPlayoutDevice() {
   if (_playoutDevice || _playoutFailed) return;
-  auto id = std::string();
+  auto description = std::string();
   {
     auto lock = std::lock_guard(_deviceIdsMutex);
-    id = _playoutDeviceId;
+    description = _playoutDescription;
+  }
+  const auto id = OpenAlOutputId(description);
+  if (!description.empty() && id.empty()) {
+    RTC_LOG(LS_WARNING) << "OpenAL has no output '" << description << "': the default one plays";
   }
   _playoutDevice = alcOpenDevice(id.empty() ? nullptr : id.c_str());
   if (!_playoutDevice) {
-    RTC_LOG(LS_ERROR) << "OpenAL Device open failed, deviceID: '" << id << "'";
+    RTC_LOG(LS_ERROR) << "OpenAL Device open failed, deviceID: '" << id << "' for '" << description << "'";
     _playoutFailed = true;
     return;
   }

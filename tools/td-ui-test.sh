@@ -50,6 +50,9 @@
 #      Back to the number typed, a proxy's link asked about at once, the same list after the sign-in; an account
 #      added starts with them and keeps its own, its sign-in given up with them open; a server with markup in its
 #      name shown as it is; the proxy button on the code, password and name pages, Back from the proxies to them.
+#   17f. sound stuck in OpenAL's first setup (tests/openal-hang.c, as in the Flatpak on FuriOS): a voice message,
+#      a recording, call tones and account switches while they hang leave the interface answering, and the
+#      interface asks OpenAL nothing itself.
 #   18. touch: the chat list's swipes, message reply without catching vertical scrolling, bottom sheet actions.
 #   19. chat pictures: each chat's picture comes into its row once downloaded, and stays through fast scrolling.
 #   20. the keyboard (with python-xlib): a chat's menu with Shift+F10, a chat opened with Return, Tab onto the
@@ -105,7 +108,7 @@ start() {
   CONTRAIL_SCENARIO=$1 CONTRAIL_SCENARIO_PHOTOS=1 CONTRAIL_DEBUG=1 G_MESSAGES_DEBUG=all GSETTINGS_BACKEND=memory \
     XDG_CONFIG_HOME=$WORK/config \
     GTK_A11Y=none XDG_DATA_HOME=$WORK/data LANG=${CONTRAIL_UI_LANG:-C.UTF-8} ADW_DISABLE_PORTAL=1 GDK_BACKEND=x11 \
-    "$BIN" > "$WORK/log.txt" 2>&1 &
+    LD_PRELOAD=${PRELOAD:-${LD_PRELOAD:-}} "$BIN" > "$WORK/log.txt" 2>&1 &
   P=$!
   for _ in $(seq 100); do
     gdbus introspect --session --dest io.github.x_vlad_x.Contrail.Devel --object-path /io/github/x_vlad_x/Contrail/Devel \
@@ -1709,6 +1712,62 @@ section_account_recording() {
   echo "   ok"
 }
 section_account_recording
+
+# OpenAL stuck in its first setup, as OpenAL Soft's PipeWire probe in the Flatpak on FuriOS (#29): the sound threads
+# hang in tests/openal-hang.c, and an OpenAL call on the main thread aborts the program.
+section_audio_stuck() {
+  echo "17f. Sound stuck in OpenAL's first setup"
+  local shim used missing
+  shim=$(dirname "$BIN")/libopenal-hang.so
+  [[ -f $shim ]] || fail "no $shim"
+  used=$(nm -D --undefined-only "$BIN" | awk '{print $NF}' | sed 's/@.*//' | grep -E '^alc?[A-Z]' | sort -u || true)
+  [[ $used == *alcOpenDevice* ]] || fail "the program doesn't take OpenAL from a shared library"
+  missing=$(comm -23 <(echo "$used") <(nm -D --defined-only "$shim" | awk '{print $NF}' | sort -u))
+  [[ -z $missing ]] || fail "tests/openal-hang.c lacks: $missing"
+  PRELOAD=$shim start 150
+  # A debug command, answered within a second: a thread stuck in OpenAL is waited for 250 ms at most.
+  answered() {
+    local began=${EPOCHREALTIME/[.,]/} took
+    gdbus call --timeout 3 --session --dest io.github.x_vlad_x.Contrail.Devel \
+      --object-path /io/github/x_vlad_x/Contrail/Devel --method org.gtk.Actions.Activate debug "[<'$1'>]" '{}' \
+      > /dev/null || fail "the interface froze at '$1' after '$2': $(grep -m1 'openal-hang:' "$WORK/log.txt")"
+    took=$(( (${EPOCHREALTIME/[.,]/} - began) / 1000 ))
+    (( took < 1000 )) || fail "the interface was held $took ms by '$1' after '$2'"
+  }
+  # A step, and what it left for later doesn't hold the interface either.
+  step() {
+    answered "$1" "$1"
+    sleep "${2:-0.5}"
+    answered accounts-state "$1"
+  }
+  step 'chat 44' 3
+  step 'player-play 2' 2
+  [[ $(player) == *'status=loading message=2 '* ]] || fail "a voice message whose sound never starts: $(player)"
+  # Accounts switched while the player hangs, also right as it starts.
+  step account-add 2.5
+  step 'account-switch 1' 1
+  step 'chat 44' 2
+  step 'player-play 2' 0.1
+  step 'account-switch 2' 1
+  step 'account-switch 1' 1
+  # A recording whose microphone never opens: sent, then given up.
+  step 'chat 44' 2
+  step voice-hold 1
+  [[ $(asked 'voice:' voice-state) == *'recording=1 '*'thread=1'* ]] || fail "no recording: $(asked 'voice:' voice-state)"
+  step voice-release 0.5
+  step voice-hold 1
+  step 'voice-drag -130 0' 0.5
+  # Call tones (in a build with calls) and a switch while they hang.
+  step 'call-tone incoming' 0.5
+  step 'account-switch 2' 1
+  step 'call-tone stop' 0.3
+  kill -0 "$P" 2>/dev/null || fail "it exited: $(tail -3 "$WORK/log.txt")"
+  grep -q "A sound thread didn't stop" "$WORK/log.txt" || fail "no sound thread was stuck: the stand-in wasn't used"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained"
+  stop
+  echo "   ok"
+}
+section_audio_stuck
 
 section_account_restore() {
   echo "17c. Restore the account's open chat and drafts"
