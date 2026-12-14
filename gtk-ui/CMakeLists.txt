@@ -104,6 +104,7 @@ add_library(contrail_core STATIC
   dialogs.cpp
   forward.cpp
   legacy_settings.cpp
+  links.cpp
   live_location.cpp
   live_map.cpp
   local_state.cpp

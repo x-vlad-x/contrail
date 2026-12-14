@@ -73,9 +73,9 @@ class ChatView final {
   void dropMessageMenu(GtkWidget *row);
   void replyTo(const MessageItem &item);
   [[nodiscard]] ReplyPreview replyPreview(const MessageItem &item) const;
-  void sendText(const std::string &text);  // Bot commands from links.
-  // Bots: text into the field, as if typed ("@bot query" of an inline button); a chat with nothing in it, where
-  // the Start button goes.
+  void sendText(const std::string &text);  // Bot commands from the bot's menu.
+  // Bots: text into the field, as if typed ("@bot query" of an inline button, a command tapped in a message); a chat
+  // with nothing in it, where the Start button goes.
   void putInField(const std::string &text);
   [[nodiscard]] bool historyEmpty() const;
   // The sponsored message's button, text or media was tapped (`media`): Telegram counts it.

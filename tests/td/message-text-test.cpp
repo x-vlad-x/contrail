@@ -1,6 +1,7 @@
 // Texts of messages, on made-up messages: no network, no account. The list below must follow TDLib's schema: a new
 // type of content fails /message-text/schema until it is in the list and in the table of message_text.cpp.
 #include "td/message_text.hpp"
+#include "links.hpp"
 
 #include <glib.h>
 
@@ -604,6 +605,46 @@ void TodayIsToday() {
   g_assert_true(g_str_has_prefix(text.c_str(), "Anna Smith scheduled a video chat for today at "));
 }
 
+// Which links ask before they open (#36): a text saying something else, a bot's, a look-alike address; not
+// Telegram's own, not one whose text is its address.
+void LinksAskWhenTheyHideWhereTheyLead() {
+  g_assert_false(IsHiddenLink("example.org", "https://example.org/"));
+  g_assert_false(IsHiddenLink("HTTPS://Example.org", "http://example.org"));
+  g_assert_true(IsHiddenLink("Click here", "https://example.org"));
+  g_assert_true(IsHiddenLink("example.org", "https://example.org.evil.test"));
+
+  g_assert_false(IsSuspiciousLink("https://example.org/page?q=1"));
+  g_assert_false(IsSuspiciousLink("https://\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD1\x80.\xD1\x80\xD1\x84/"));
+  g_assert_false(IsSuspiciousLink("mailto:anna@example.org"));
+  g_assert_false(IsSuspiciousLink("tel:+15551234"));
+  g_assert_false(IsSuspiciousLink("https://192.0.2.1/"));
+  // A Cyrillic "а" in a .com, a Latin "e" in a .рф, the same in punycode, a user before the host.
+  g_assert_true(IsSuspiciousLink("https://\xD0\xB0pple.com/login"));
+  g_assert_true(IsSuspiciousLink("https://\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC" "e\xD1\x80.\xD1\x80\xD1\x84/"));
+  g_assert_true(IsSuspiciousLink("https://xn--pple-43d.com/"));
+  g_assert_true(IsSuspiciousLink("https://t.me@example.org/"));
+  g_assert_true(IsSuspiciousLink("file:///etc/passwd"));
+  g_assert_true(IsSuspiciousLink("javascript:alert(1)"));
+
+  CHECK_TEXT(DisplayedLink("https://\xD0\xB0pple.com/login"), "https://xn--pple-43d.com/login");
+  CHECK_TEXT(DisplayedLink("https://\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD1\x80.\xD1\x80\xD1\x84/a"),
+             "https://\xD0\xBF\xD1\x80\xD0\xB8\xD0\xBC\xD0\xB5\xD1\x80.\xD1\x80\xD1\x84/a");
+  // A right-to-left override and a zero width space show as what they are.
+  CHECK_TEXT(DisplayedLink("https://example.org/\xE2\x80\xAEgpj.exe\xE2\x80\x8B"),
+             "https://example.org/%E2%80%AEgpj.exe%E2%80%8B");
+  // Unreadable for GLib (a port that isn't one): its host can't go into punycode, so nothing but ASCII shows.
+  CHECK_TEXT(DisplayedLink("https://\xD0\xB0pple.com:x/"), "https://%D0%B0pple.com:x/");
+
+  g_assert_false(LinkNeedsQuestion("https://example.org/page", false));
+  g_assert_true(LinkNeedsQuestion("https://example.org/page", true));
+  g_assert_true(LinkNeedsQuestion("https://\xD0\xB0pple.com", false));
+  g_assert_true(LinkNeedsQuestion("https://t.me.example.org/x", true));
+  g_assert_false(LinkNeedsQuestion("https://t.me/friend1/5", true));
+  g_assert_false(LinkNeedsQuestion("tg://resolve?domain=friend2", true));
+  g_assert_false(LinkNeedsQuestion("https://telegram.dog/x", true));
+  g_assert_true(LinkNeedsQuestion("https://http://t.me/x", true));
+}
+
 }  // namespace
 }  // namespace Contrail
 
@@ -623,5 +664,6 @@ int main(int argc, char **argv) {
   g_test_add_func("/message-text/story-mention", AStoryMentionIsAServiceLine);
   g_test_add_func("/message-text/prefix", PrefixFollowsTheChat);
   g_test_add_func("/message-text/today", TodayIsToday);
+  g_test_add_func("/message-text/links", LinksAskWhenTheyHideWhereTheyLead);
   return g_test_run();
 }

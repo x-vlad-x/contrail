@@ -5,6 +5,7 @@
 #include "main_window.hpp"
 #include "message.hpp"
 #include "td/strings.hpp"
+#include "text.hpp"
 
 #include <algorithm>
 #include <cstdlib>
@@ -210,8 +211,8 @@ void BotPanel::menuClicked() {
   const auto user = bot();
   const auto info = user ? _chat.store().botInfo(user->id) : nullptr;
   if (info && !info->menuUrl.empty()) {
-    // A web app: this interface has no web view, the browser shows it.
-    OpenUri(info->menuUrl);
+    // A web app: this interface has no web view, the browser shows it once asked.
+    OpenWebLink(info->menuUrl, true);
     return;
   }
   showMenu();

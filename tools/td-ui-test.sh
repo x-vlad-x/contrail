@@ -63,6 +63,9 @@
 #   21. a language pack that never comes (TDLib offline, nothing cached): switching accounts doesn't wait for it.
 #   22. names, titles, messages and a bot's answer with "<", ">", "&" and "<b>" in them: shown as they are, no
 #      markup warnings, nothing escaped twice.
+#   23. links that ask before they open: a text link saying something else (Cancel, Open, Copy Link), a link showing
+#      its address opens at once, a look-alike address in punycode, a long one whole, a bot's link button; a bot
+#      command tapped goes into the field, not to the chat.
 #   tools/td-ui-test.sh [binary]        default build-td/agent-chat/contrail
 set -euo pipefail
 BIN=$(realpath "${1:-build-td/agent-chat/contrail}")
@@ -492,6 +495,8 @@ c 'chat 42' 3
 for part in 'a link' '/help' '@friend1'; do
   line=$(asked 'chat tap:' "tap-text 2 $part")
   [[ $line == *"\"$part\"" ]] || fail "$part isn't where it belongs: $line"
+  # The text link asks first (section 23).
+  if [[ $part == 'a link' ]]; then c 'dialog-answer open' 0.3; fi
 done
 grep -q 'open: https://example.org/page' "$WORK/log.txt" || fail "the web link didn't open"
 sleep 1.5
@@ -551,9 +556,10 @@ c 'menu-do delete' 1
 c 'dialog-check 0' 0.2
 c 'dialog-answer delete' 1
 (( $(state messages) == 101 )) || fail "not deleted"
-# A bot command in a message is sent with a tap.
+# A bot command in a message goes into the field with a tap, and is sent from there.
 c 'chat 2' 3
-c 'tap-text 120 /help' 1.5
+c 'tap-text 120 /help' 1
+c 'send /help' 1.5
 [[ $(asked 'chat topic=' state) == *'newestText="/help"'* ]] || fail "the bot command wasn't sent"
 # A hashtag: the chat list searches for it.
 c back 1
@@ -1380,6 +1386,7 @@ section_bots() {
   line=$(asked 'chat media:' 'media 1')
   [[ $line == *'taps=5 keyboard=["Open" "Hello"|"Copy" "Login"|"Alert" "Disabled"*]'* ]] || fail "the inline keyboard: $line"
   c 'tap 1 0' 0.5
+  c 'dialog-answer open' 0.5
   grep -q 'open: https://example.org/bot' "$WORK/log.txt" || fail "the link button didn't open"
   c 'tap 1 1' 1
   grep -q 'Scenario: callback "hello" on 1' "$WORK/log.txt" || fail "no callback for Hello"
@@ -2028,4 +2035,58 @@ section_markup() {
   echo "   ok"
 }
 section_markup
+
+# Section links-ask: a link asks before it opens when the user hasn't seen where it leads (#36).
+section_links_ask() {
+  echo "23. Links that ask before they open"
+  start 150
+  opened() { grep -c "open: $1\$" "$WORK/log.txt" || true; }
+  c 'chat 42' 3
+  # A text link saying something else: its whole address in the question. Cancel opens nothing, Open opens it,
+  # Copy Link copies it.
+  c 'tap-text 2 a link' 0.5
+  [[ $(asked 'dialog:' dialog) == *'heading="Open this link?"'* ]] || fail "no question for a text link"
+  [[ $(grep 'dialog text:' "$WORK/log.txt" | tail -1) == *'"https://example.org/page"' ]] \
+    || fail "the question's address: $(grep 'dialog text:' "$WORK/log.txt" | tail -1)"
+  c 'dialog-answer cancel' 0.5
+  (( $(opened https://example.org/page) == 0 )) || fail "Cancel opened the link"
+  c 'tap-text 2 a link' 0.5
+  c 'dialog-answer open' 0.5
+  (( $(opened https://example.org/page) == 1 )) || fail "Open didn't open the link"
+  c 'tap-text 2 a link' 0.5
+  c 'dialog-answer copy' 0.5
+  grep -q 'toast: Link copied to clipboard.' "$WORK/log.txt" || fail "Copy Link didn't copy"
+  (( $(opened https://example.org/page) == 1 )) || fail "Copy Link opened the link"
+  # A link that shows its address opens at once, as Telegram's own do (section 8).
+  c 'tap-text 10 https://example.org/article' 0.5
+  [[ $(asked 'dialog:' dialog) == *'dialog: none' ]] || fail "a link showing its address asked"
+  (( $(opened https://example.org/article) == 1 )) || fail "the link showing its address didn't open"
+  # A look-alike address as DNS reads it (a Cyrillic "а"), a long one whole.
+  c $'link https://\xd0\xb0pple.com/login' 0.5
+  [[ $(asked 'dialog text:' dialog) == *'"https://xn--pple-43d.com/login"' ]] \
+    || fail "the look-alike address: $(grep 'dialog text:' "$WORK/log.txt" | tail -1)"
+  c 'dialog-answer cancel' 0.3
+  local long
+  long=https://example.org/$(printf 'segment%02d/' $(seq 40))end
+  c "link $long" 0.5
+  [[ $(asked 'dialog text:' dialog) == *"\"$long\"" ]] || fail "the long address isn't whole"
+  c 'dialog-answer cancel' 0.3
+  c back 1
+  # A bot's link button asks too.
+  c 'chat 45' 3
+  c 'tap 1 0' 0.5
+  [[ $(asked 'dialog text:' dialog) == *'"https://example.org/bot"' ]] || fail "the bot's link button didn't ask"
+  c 'dialog-answer cancel' 0.3
+  (( $(opened https://example.org/bot) == 0 )) || fail "Cancel opened the bot's link"
+  c back 1
+  # A bot command in a message goes into the field; nothing is sent.
+  c 'chat 2' 3
+  c 'tap-text 150 /help' 1
+  [[ $(asked 'attach field:' attach-field) == *'"/help"' ]] || fail "the command isn't in the field"
+  [[ $(asked 'chat topic=' state) != *'newestText="/help"'* ]] || fail "the command was sent"
+  ! grep -qi 'sent to .*"/help"' "$WORK/log.txt" || fail "the command was sent"
+  stop
+  echo "   ok"
+}
+section_links_ask
 echo "PASS"

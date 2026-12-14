@@ -27,6 +27,8 @@ struct Tag {
   std::string close;
   std::string href;  // Links, and spoilers to be tapped.
   bool spoiler = false;
+  bool web = false;     // A link out of the app or to Telegram's own, not a mention, hashtag or command.
+  bool hidden = false;  // A web link whose text says something else.
 };
 
 // The tags of a text with spoilers hidden and links in place; what a label shows is chosen from these.
@@ -45,6 +47,10 @@ std::vector<Tag> CollectTags(const api::formattedText &text) {
       add("<a href=\"" + Escape(href) + "\">", "</a>");
       tags.back().href = std::move(href);
     };
+    const auto web = [&](std::string href) {
+      link(std::move(href));
+      tags.back().web = true;
+    };
     switch (entity->type_->get_id()) {
       case api::textEntityTypeBold::ID: add("<b>", "</b>"); break;
       case api::textEntityTypeItalic::ID: add("<i>", "</i>"); break;
@@ -56,11 +62,16 @@ std::vector<Tag> CollectTags(const api::formattedText &text) {
       case api::textEntityTypeBlockQuote::ID:
       case api::textEntityTypeExpandableBlockQuote::ID: add("<i>", "</i>"); break;
       case api::textEntityTypeUrl::ID:
-        link(g_ascii_strncasecmp(part.c_str(), "http", 4) == 0 ? part : "https://" + part);
+        web(g_ascii_strncasecmp(part.c_str(), "http", 4) == 0 ? part : "https://" + part);
         break;
-      case api::textEntityTypeTextUrl::ID: link(static_cast<const api::textEntityTypeTextUrl &>(*entity->type_).url_); break;
-      case api::textEntityTypeEmailAddress::ID: link("mailto:" + part); break;
-      case api::textEntityTypePhoneNumber::ID: link("tel:" + part); break;
+      case api::textEntityTypeTextUrl::ID: {
+        const auto &url = static_cast<const api::textEntityTypeTextUrl &>(*entity->type_).url_;
+        web(url);
+        tags.back().hidden = IsHiddenLink(part, url);
+        break;
+      }
+      case api::textEntityTypeEmailAddress::ID: web("mailto:" + part); break;
+      case api::textEntityTypePhoneNumber::ID: web("tel:" + part); break;
       case api::textEntityTypeMention::ID: link("tg-mention:" + part); break;
       case api::textEntityTypeMentionName::ID:
         link("tg-user:" + std::to_string(static_cast<const api::textEntityTypeMentionName &>(*entity->type_).user_id_));
@@ -161,13 +172,15 @@ void TapTag(GtkWidget *label, LabelText *data, const Tag &tag) {
     ApplyLabelText(label, data);
     return;
   }
-  const auto href = tag.href;  // HandleLink() may destroy the label (another chat opens).
-  if (!href.empty() && !tag.spoiler) HandleLink(href);
-}
-
-[[nodiscard]] std::string Lowercase(std::string text) {
-  for (auto &c : text) c = char(g_ascii_tolower(c));
-  return text;
+  // Copies: opening may destroy the label (another chat opens).
+  const auto href = tag.href;
+  const auto hidden = tag.hidden;
+  if (href.empty() || tag.spoiler) return;
+  if (tag.web) {
+    OpenWebLink(href, hidden);
+  } else {
+    HandleLink(href);
+  }
 }
 
 GtkWidget *MakeLabel(std::string text, std::vector<Tag> tags) {
@@ -280,25 +293,11 @@ void HandleLink(const std::string &href) {
     // As in 0.3.1: the chat list searches for it.
     window->searchChats(href.substr(std::string_view("tg-hashtag:").size()));
   } else if (href.starts_with("tg-command:")) {
-    if (auto *chat = window->chatView()) chat->sendText(href.substr(std::string_view("tg-command:").size()));
-  } else if (IsTelegramLink(href)) {
-    OpenTelegramLink(href);
+    // Into the field, for the user to send: a tap alone doesn't write to the chat.
+    if (auto *chat = window->chatView()) chat->putInField(href.substr(std::string_view("tg-command:").size()));
   } else {
-    OpenUri(href);
+    OpenWebLink(href, false);
   }
-}
-
-bool IsTelegramLink(const std::string &href) {
-  auto link = Lowercase(href);
-  if (link.starts_with("tg://") || link.starts_with("tg:")) return true;
-  for (const auto *scheme : {"https://", "http://"}) {
-    if (link.starts_with(scheme)) link.erase(0, std::string_view(scheme).size());
-  }
-  if (link.starts_with("www.")) link.erase(0, 4);
-  for (const std::string_view host : {"t.me", "telegram.me", "telegram.dog"}) {
-    if (link.starts_with(host) && (link.size() == host.size() || link[host.size()] == '/')) return true;
-  }
-  return false;
 }
 
 void OpenTelegramLink(const std::string &href) {
@@ -307,7 +306,7 @@ void OpenTelegramLink(const std::string &href) {
   const auto action = window->startLinkAction();
   // What isn't routed here yet: a web link goes to the browser (which may hand it back), a tg:// one can't.
   const auto elsewhere = [href] {
-    if (Lowercase(href).starts_with("tg:")) {
+    if (g_ascii_strncasecmp(href.c_str(), "tg:", 3) == 0) {
       ShowToast(Translated("This link can't be opened yet", "Эта ссылка пока не открывается",
                            "Це посилання поки не відкривається"));
     } else {
@@ -378,6 +377,76 @@ void OpenTelegramLink(const std::string &href) {
           default: elsewhere(); break;
         }
       });
+}
+
+namespace {
+
+// The question before a link the user hasn't seen whole: its whole address, to read, select or copy.
+void AskToOpen(const std::string &url) {
+  auto *window = GetApp().window;
+  if (!window || !window->widget()) return;
+  const auto shown = DisplayedLink(url);
+  auto *address = gtk_label_new(shown.c_str());
+  gtk_label_set_selectable(GTK_LABEL(address), TRUE);
+  // Focused, it would open selected whole; it is selected with a finger, and copied with Copy Link.
+  gtk_widget_set_focusable(address, FALSE);
+  gtk_label_set_wrap(GTK_LABEL(address), TRUE);
+  gtk_label_set_wrap_mode(GTK_LABEL(address), PANGO_WRAP_CHAR);
+  // Pango puts a hyphen where it breaks a word: in an address it would look like a part of it.
+  auto *attributes = pango_attr_list_new();
+  pango_attr_list_insert(attributes, pango_attr_insert_hyphens_new(FALSE));
+  gtk_label_set_attributes(GTK_LABEL(address), attributes);
+  pango_attr_list_unref(attributes);
+  gtk_label_set_xalign(GTK_LABEL(address), 0);
+  // A long address scrolls inside the question instead of pushing its buttons off the screen.
+  auto *scroll = gtk_scrolled_window_new();
+  gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll), GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
+  gtk_scrolled_window_set_propagate_natural_height(GTK_SCROLLED_WINDOW(scroll), TRUE);
+  gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(scroll), 240);
+  gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), address);
+  auto *dialog = adw_alert_dialog_new(Tr("lng_open_this_link").c_str(), nullptr);
+  adw_alert_dialog_set_extra_child(ADW_ALERT_DIALOG(dialog), scroll);
+  adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", Tr("lng_cancel").c_str(), "copy",
+                                 Tr("lng_context_copy_link").c_str(), "open", Tr("lng_open_link").c_str(), nullptr);
+  adw_alert_dialog_set_response_appearance(ADW_ALERT_DIALOG(dialog), "open", ADW_RESPONSE_SUGGESTED);
+  adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  // Enter doesn't open.
+  adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "cancel");
+  Connect<void(AdwAlertDialog *, const char *)>(dialog, "response",
+      [url, shown](AdwAlertDialog *dialog, const char *response) {
+    if (g_strcmp0(response, "open") == 0) {
+      OpenUri(url);
+    } else if (g_strcmp0(response, "copy") == 0) {
+      gdk_clipboard_set_text(gtk_widget_get_clipboard(GTK_WIDGET(dialog)), shown.c_str());
+      ShowToast(Tr("lng_channel_public_link_copied"));
+    }
+  });
+  adw_dialog_present(ADW_DIALOG(dialog), window->widget());
+}
+
+}  // namespace
+
+bool LinkShownIn(const api::formattedText &text, const std::string &url) {
+  for (const auto &entity : text.entities_) {
+    if (!entity || !entity->type_ || entity->length_ <= 0 || entity->offset_ < 0) continue;
+    const auto id = entity->type_->get_id();
+    if (id != api::textEntityTypeUrl::ID && id != api::textEntityTypeTextUrl::ID) continue;
+    const auto start = Utf8Offset(text.text_, entity->offset_);
+    const auto end = Utf8Offset(text.text_, entity->offset_ + entity->length_);
+    if (start < end && !IsHiddenLink(std::string_view(text.text_).substr(start, end - start), url)) return true;
+  }
+  return false;
+}
+
+void OpenWebLink(const std::string &url, bool hidden) {
+  if (url.empty()) return;
+  if (IsTelegramLink(url)) {
+    OpenTelegramLink(url);
+  } else if (LinkNeedsQuestion(url, hidden)) {
+    AskToOpen(url);
+  } else {
+    OpenUri(url);
+  }
 }
 
 bool DebugTapLabel(GtkWidget *label, const std::string &part) {
