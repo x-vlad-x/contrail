@@ -5,6 +5,8 @@
 #include "td/client.hpp"
 #include "td/strings.hpp"
 
+#include <glib.h>
+
 #include <string>
 
 namespace Contrail::Td {
@@ -27,6 +29,31 @@ namespace Contrail::Td {
     return Tr("lng_connecting");
   }
   return message.empty() ? std::to_string(code) : message;
+}
+
+// For the log: Telegram's errors are codes (CHAT_WRITE_FORBIDDEN), but TDLib's own texts quote what the user gave
+// (URL 'https://...' is invalid, Character '_' is reserved...): the quoted part goes.
+[[nodiscard]] inline std::string LoggedErrorText(const std::string &message) {
+  auto result = std::string();
+  auto i = std::size_t();
+  while (i < message.size()) {
+    const auto quote = message[i];
+    // An apostrophe in a word (Can't) opens nothing.
+    if ((quote != '\'' && quote != '"') || (i && message[i - 1] != ' ')) {
+      result += message[i++];
+      continue;
+    }
+    auto end = i + 1;
+    while (end < message.size()
+           && !(message[end] == quote && (end + 1 == message.size() || !g_ascii_isalnum(message[end + 1])))) {
+      ++end;
+    }
+    result += quote;
+    result += "...";
+    if (end < message.size()) result += quote;
+    i = end + 1;
+  }
+  return result;
 }
 
 }  // namespace Contrail::Td

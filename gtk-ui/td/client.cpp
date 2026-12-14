@@ -2,6 +2,7 @@
 #include "debug_perf.hpp"
 #include "media/worker_thread.hpp"
 #include "scroll_helpers.hpp"
+#include "td/request_errors.hpp"
 
 #include <td/telegram/Client.h>
 
@@ -193,7 +194,7 @@ void Client::subscribe(UpdateHandler handler, const Lifetime &lifetime) {
 
 void Client::reportError(api::error &error) {
   if (_errorHandler) _errorHandler(error);
-  else g_warning("TDLib error %d: %s", int(error.code_), error.message_.c_str());
+  else g_warning("TDLib error %d: %s", int(error.code_), LoggedErrorText(error.message_).c_str());
 }
 
 void Client::received(std::uint64_t id, ObjectPtr object) {

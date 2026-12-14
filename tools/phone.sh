@@ -55,7 +55,7 @@ DESKTOP
   td-run)
     rsh "pkill -f '[c]ontrail-td-app/contrail'; true"  # On its own: the command below contains the same path.
     sleep 1
-    rsh "$ENV; CONTRAIL_DEBUG=1 nohup ~/.local/share/contrail-td-app/contrail > /tmp/contrail-td.log 2>&1 &" ;;
+    rsh "$ENV; CONTRAIL_DEBUG=1 CONTRAIL_TD_VERBOSITY=2 nohup ~/.local/share/contrail-td-app/contrail > /tmp/contrail-td.log 2>&1 &" ;;
   td-mem-run)
     shift
     rsh "pkill -f '[c]ontrail-td-app/contrail'; true"

@@ -79,7 +79,7 @@ std::string UniquePath(const std::string &directory, const char *prefix, const c
 bool SaveJpeg(GdkPixbuf *pixbuf, const std::string &path, const char *quality) {
   auto *error = static_cast<GError *>(nullptr);
   if (gdk_pixbuf_save(pixbuf, path.c_str(), "jpeg", &error, "quality", quality, nullptr)) return true;
-  g_warning("Attach: %s not written: %s", path.c_str(), error ? error->message : "?");
+  g_warning("Attach: a JPEG not written: %s", error ? error->message : "?");
   g_clear_error(&error);
   return false;
 }

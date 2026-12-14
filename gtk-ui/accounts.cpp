@@ -315,7 +315,8 @@ void Accounts::closed(Account &account, bool lost) {
 }
 
 void Accounts::requestFailed(const Account &account, const api::error &error) {
-  g_message("accounts: slot %d request error %d: %s", account.slot(), int(error.code_), error.message_.c_str());
+  g_message("accounts: slot %d request error %d: %s", account.slot(), int(error.code_),
+            Td::LoggedErrorText(error.message_).c_str());
   auto text = Td::RequestErrorText(error.code_, error.message_);
   if (text.empty()) return;
   if (const auto name = account.name(); &account != _active && !name.empty()) text = name + ": " + text;
