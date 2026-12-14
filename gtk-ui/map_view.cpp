@@ -417,6 +417,13 @@ std::string FormatCoordinates(double lat, double lon) {
   return FormatNumber(lat, 5, false) + ", " + FormatNumber(lon, 5, false);
 }
 
+std::string FormatCoarseCoordinates(double lat, double lon) {
+  char latText[G_ASCII_DTOSTR_BUF_SIZE];
+  char lonText[G_ASCII_DTOSTR_BUF_SIZE];
+  return std::string(g_ascii_formatd(latText, sizeof(latText), "%.2f", lat)) + ", "
+         + g_ascii_formatd(lonText, sizeof(lonText), "%.2f", lon);
+}
+
 std::string FormatDistance(double meters) {
   if (meters < 1000.) {
     return std::to_string(std::lround(meters)) + ' ' + Translated("m", "м", "м");

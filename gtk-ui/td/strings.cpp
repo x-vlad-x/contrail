@@ -1,6 +1,7 @@
 #include "td/strings.hpp"
 
 #include "td/client.hpp"
+#include "td/request_errors.hpp"
 
 #include <glib.h>
 
@@ -155,7 +156,7 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
         done();
       },
       [done](api::error &error) {
-        g_warning("Strings: %s", error.message_.c_str());
+        g_warning("Strings: %s", Td::LoggedErrorText(error.message_).c_str());
         done();
       });
 }

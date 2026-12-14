@@ -2,12 +2,15 @@
 
 #include "contrail_api.h"
 #include "contrail_app.h"
+#include "td/request_errors.hpp"
 
 #include <td/telegram/Client.h>
 
 #include <glib.h>
 #include <glib/gstdio.h>
 
+#include <cerrno>
+#include <cstdint>
 #include <string>
 
 namespace Contrail::Td {
@@ -42,6 +45,19 @@ std::string SystemVersion() {
   return result;
 }
 
+// Errors only: TDLib's warnings and more carry links, numbers and requests of the user. CONTRAIL_TD_VERBOSITY=N sets
+// another level for a bug report: 2 also says why TDLib lost a session (and wiped its database: the log lives beside
+// it), 3 and more every request.
+int LogVerbosity() {
+  if (const auto value = g_getenv("CONTRAIL_TD_VERBOSITY")) {
+    auto *end = static_cast<gchar *>(nullptr);
+    const auto level = g_ascii_strtoll(value, &end, 10);
+    if (end != value && !*end && level >= 0 && level <= 1023) return int(level);
+    g_warning("CONTRAIL_TD_VERBOSITY=%s isn't a level from 0 to 1023", value);
+  }
+  return 1;
+}
+
 }  // namespace
 
 // CONTRAIL_TEST_DC=1: Telegram's test servers, for checking the app with accounts made for it (99966XYYYY,
@@ -66,13 +82,32 @@ std::string AccountDirectory(int slot) {
 }
 
 void SetUpLog(const std::string &directory) {
-  // TDLib says why it lost a session only from level 2, and wipes its database then: the log lives beside it.
+  const auto verbosity = LogVerbosity();
+  // Errors are rare and short; a raised level writes much more. TDLib keeps two files of this size: the log and the
+  // one before it.
+  const auto limit = std::int64_t(verbosity > 1 ? 16 : 1) * 1024 * 1024;
   auto *parent = g_path_get_dirname(directory.c_str());
   g_mkdir_with_parents(parent, 0700);
   g_free(parent);
-  td::ClientManager::execute(api::make_object<api::setLogStream>(
-      api::make_object<api::logStreamFile>(directory + ".log", 16 * 1024 * 1024, false)));
-  td::ClientManager::execute(api::make_object<api::setLogVerbosityLevel>(2));
+  // A larger file was written at a raised level or by a version that logged warnings: it goes now, not only when
+  // the next error makes TDLib start a new one.
+  const auto path = directory + ".log";
+  for (const auto &file : {path, path + ".old"}) {
+    GStatBuf info;
+    if (g_stat(file.c_str(), &info) == 0 && info.st_size > limit && g_remove(file.c_str()) != 0) {
+      const auto *which = file == path ? "the log" : "the one before it";
+      g_warning("TDLib log: %s not removed: %s", which, g_strerror(errno));
+    }
+  }
+  const auto stream = td::ClientManager::execute(
+      api::make_object<api::setLogStream>(api::make_object<api::logStreamFile>(path, limit, false)));
+  if (stream && stream->get_id() == api::error::ID) {
+    // Nowhere rather than TDLib's default, the journal.
+    g_warning("TDLib log: off, %s", LoggedErrorText(static_cast<const api::error &>(*stream).message_).c_str());
+    const auto off = td::ClientManager::execute(api::make_object<api::setLogStream>(api::make_object<api::logStreamEmpty>()));
+    if (off && off->get_id() == api::error::ID) g_warning("TDLib log: still in the journal");
+  }
+  td::ClientManager::execute(api::make_object<api::setLogVerbosityLevel>(verbosity));
 }
 
 Session::Session(std::unique_ptr<Transport> transport, SessionConfig config)

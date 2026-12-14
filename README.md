@@ -288,7 +288,8 @@ tools/phone.sh td-cmd state
 ```
 
 The commands are listed at the top of `gtk-ui/debug.cpp`. `tools/phone-touch.py` injects touchscreen
-gestures. TDLib writes to `~/.local/share/contrail-td/app.log`.
+gestures. TDLib writes only its errors to `~/.local/share/contrail-td/app.log`; `CONTRAIL_TD_VERBOSITY=2`
+adds its warnings (why a session was lost, as `td-run` starts it), 3 and up every request.
 
 ### Tests
 

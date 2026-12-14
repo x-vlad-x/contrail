@@ -48,6 +48,8 @@ void MapOnCenterChanged(GtkWidget *map, std::function<void()> moved);
 void OpenInMapsApp(double lat, double lon);
 // 55.75580, 37.61730
 [[nodiscard]] std::string FormatCoordinates(double lat, double lon);
+// 55.76, 37.62: about a kilometre, for a debug log (the city, not the house).
+[[nodiscard]] std::string FormatCoarseCoordinates(double lat, double lon);
 // 120 m, 2.4 km
 [[nodiscard]] std::string FormatDistance(double meters);
 // With the language's decimal separator, or always a dot (`localized` false; only 5 or 6 decimals then).

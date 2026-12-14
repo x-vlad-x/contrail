@@ -669,8 +669,8 @@ void LocationPicker::requestVenues() {
 void LocationPicker::sendVenuesRequest() {
   if (!_venuesAt) return;
   _venuesLifetime.reset();
-  g_message("Location picker: places near %s \"%s\"", FormatCoordinates(_venuesAt->first, _venuesAt->second).c_str(),
-            _venuesQuery.c_str());
+  g_debug("Location picker: places near %s%s", FormatCoarseCoordinates(_venuesAt->first, _venuesAt->second).c_str(),
+          _venuesQuery.empty() ? "" : " (searched by name)");
   _store.client().request<api::inlineQueryResults>(
       api::make_object<api::getInlineQueryResults>(
           _venuesBot, _target.chat, api::make_object<api::location>(_venuesAt->first, _venuesAt->second, 0.),
@@ -714,14 +714,14 @@ void LocationPicker::showVenues(std::vector<Venue> venues, bool failed) {
 
 void LocationPicker::sendPoint(double lat, double lon) {
   if (_done) return;
-  g_message("Location picker: sending %s", FormatCoordinates(lat, lon).c_str());
+  g_debug("Location picker: sending %s", FormatCoarseCoordinates(lat, lon).c_str());
   _target.send(api::make_object<api::inputMessageLocation>(api::make_object<api::location>(lat, lon, 0.)));
   done();
 }
 
 void LocationPicker::sendVenue(const Venue &venue) {
   if (_done) return;
-  g_message("Location picker: sending the place \"%s\"", venue.title.c_str());
+  g_debug("Location picker: sending a place");
   _target.send(api::make_object<api::inputMessageVenue>(api::make_object<api::venue>(
       api::make_object<api::location>(venue.lat, venue.lon, 0.), venue.title, venue.address, venue.provider, venue.id,
       venue.type)));
@@ -909,7 +909,7 @@ LocationViewer::LocationViewer(MainWindow &window, const api::message &message)
   Live(_store).onChanged([this] { refresh(); }, _lifetime);
   refresh();
   MapCenterOn(_map, _lat, _lon, kPlaceZoom, false);
-  g_message("Location viewer: %s", FormatCoordinates(_lat, _lon).c_str());
+  g_debug("Location viewer: %s", FormatCoarseCoordinates(_lat, _lon).c_str());
 }
 
 LocationViewer::~LocationViewer() {

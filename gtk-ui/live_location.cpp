@@ -274,8 +274,8 @@ void LiveLocations::update(Share &share, const GeoFix &fix) {
   share.sent = SentOf(fix);
   const auto chat = share.chat;
   const auto id = share.id;
-  g_message("Live locations: %lld/%lld goes to %s", (long long)chat, (long long)(id >> 20),
-            FormatCoordinates(fix.lat, fix.lon).c_str());
+  g_debug("Live locations: %lld/%lld goes to %s", (long long)chat, (long long)(id >> 20),
+          FormatCoarseCoordinates(fix.lat, fix.lon).c_str());
   _store->client().request<api::message>(
       api::make_object<api::editMessageLiveLocation>(
           chat, id, nullptr, api::make_object<api::liveLocation>(Point(fix), 0, Heading(fix), 0)),

@@ -11,6 +11,9 @@
 
 #include <chrono>
 #include <deque>
+#include <string>
+#include <utility>
+#include <vector>
 
 namespace Contrail {
 namespace {
@@ -139,6 +142,23 @@ void RequestErrorTexts() {
   g_assert_true(RequestErrorText(400, "MESSAGE_NOT_MODIFIED").empty());
 }
 
+// What goes to the log of an error: Telegram's codes and TDLib's texts, without what the user gave them.
+void LoggedErrorTexts() {
+  const auto cases = std::vector<std::pair<std::string, std::string>>{
+      {"CHAT_WRITE_FORBIDDEN", "CHAT_WRITE_FORBIDDEN"},
+      {"Can't find end of a URL at byte offset 5", "Can't find end of a URL at byte offset 5"},
+      {"URL 'https://example.org/it's?a=b' is invalid: Wrong port", "URL '...' is invalid: Wrong port"},
+      {"Character '_' is reserved and must be escaped with the preceding '\\'",
+       "Character '...' is reserved and must be escaped with the preceding '...'"},
+      {"Date \"12.13\" has wrong length", "Date \"...\" has wrong length"},
+      {"URL 'unfinished", "URL '..."},
+  };
+  for (const auto &[message, logged] : cases) {
+    const auto result = Td::LoggedErrorText(message);
+    g_assert_cmpstr(result.c_str(), ==, logged.c_str());
+  }
+}
+
 void UpdatesFollowTheirSubscribers() {
   auto state = ScriptedTransport::State();
   auto client = Td::Client(std::make_unique<ScriptedTransport>(state));
@@ -257,6 +277,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/client/errors", ErrorsGoToTheirHandler);
   g_test_add_func("/client/actions", ActionsWithoutAnswerTellTheirErrors);
   g_test_add_func("/client/error-texts", RequestErrorTexts);
+  g_test_add_func("/client/logged-error-texts", LoggedErrorTexts);
   g_test_add_func("/client/updates", UpdatesFollowTheirSubscribers);
   g_test_add_func("/session/lost", SessionAsksForTheParametersAndTellsALoss);
   g_test_add_func("/session/logout", LoggingOutOnPurposeIsNotALoss);
