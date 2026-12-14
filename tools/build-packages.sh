@@ -142,6 +142,7 @@ build_target() {
     -DCONTRAIL_COMMAND="$COMMAND" -DCONTRAIL_BUNDLE_RPATH=ON -DCONTRAIL_TESTS=OFF -DCONTRAIL_CALLS:BOOL="$CALLS" \
     -DCONTRAIL_CALL_DEPS="/src/$deps/prefix" -DCONTRAIL_TGCALLS_DIR="$TGCALLS" >/dev/null
   in_container "$image" none ninja -C "$build" -j"$JOBS" contrail
+  in_container "$image" none tools/check-hardening.sh "$build/contrail"
   log "Packages ($arch)"
   python3 tools/package.py --arch "$arch" --container "$image" --api "$API_KIND" --tdlib-commit "$TDLIB_COMMIT" \
     --flavour "$FLAVOUR" ${CONTRAIL_FORMATS:+--formats "$CONTRAIL_FORMATS"}
