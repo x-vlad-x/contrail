@@ -1,4 +1,5 @@
 #include "call_media.hpp"
+#include "main_loop_wait.hpp"
 
 #include "media/openal_adm.hpp"
 #include "video_frame.hpp"
@@ -259,7 +260,7 @@ class TgcallsMedia final : public Media {
       Post([retired] {
         retired->reset();
         kLastStopped = std::chrono::steady_clock::now();
-        --kStopping;
+        if (--kStopping == 0) WakeMainLoopWaits();
       });
     });
   }
@@ -310,10 +311,9 @@ std::vector<Camera> Cameras() {
 }
 
 void WaitForStoppedMedia() {
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-  while (kStopping && std::chrono::steady_clock::now() < deadline) {
-    g_main_context_iteration(nullptr, FALSE);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  // The final callbacks come through the main loop (Post), so this thread runs it while it waits.
+  if (!WaitOnMainLoop([] { return kStopping == 0; }, std::chrono::seconds(10))) {
+    g_warning("calls: %d stopped calls did not finish", kStopping.load());
   }
   // WebRTC posts transport destruction after the wrapper's final callback. Keep its static pools alive then too.
   if (kLastStopped != std::chrono::steady_clock::time_point()) {

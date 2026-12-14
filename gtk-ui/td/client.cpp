@@ -1,5 +1,6 @@
 #include "td/client.hpp"
 #include "debug_perf.hpp"
+#include "media/worker_thread.hpp"
 #include "scroll_helpers.hpp"
 
 #include <td/telegram/Client.h>
@@ -7,11 +8,11 @@
 #include <glib.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <deque>
 #include <mutex>
 #include <optional>
-#include <thread>
 #include <tuple>
 
 namespace Contrail::Td {
@@ -25,6 +26,9 @@ constexpr auto kInteractiveDispatchMicroseconds = gint64(2500);
 constexpr auto kCoalesceLookahead = 16;
 // For the transport's own requests. TDLib ignores a request with id 0, and the Client's ids count up from 1.
 constexpr auto kInternalRequest = ~std::uint64_t(0);
+// How long the main thread waits for TDLib to close a client. TDLib keeps its databases safe if the program ends
+// before that; a hang here would leave the program running without a window.
+constexpr auto kCloseTimeout = std::chrono::seconds(15);
 
 using UpdateKey = std::tuple<int, std::int64_t, std::int64_t>;
 
@@ -47,8 +51,9 @@ class TdTransport final : public Transport {
  public:
   ~TdTransport() override {
     // The thread leaves on authorizationStateClosed; a close sent here wakes it if nothing closed the client yet.
-    _manager.send(_client, kInternalRequest, api::make_object<api::close>());
-    if (_thread.joinable()) _thread.join();
+    _manager->send(_client, kInternalRequest, api::make_object<api::close>());
+    // A thread that doesn't get there in time is left to end by itself: it owns the manager and the queue.
+    _thread.release(kCloseTimeout, "TDLib's thread");
     auto lock = std::lock_guard(_shared->mutex);
     _shared->sink = nullptr;
     _shared->queue.clear();
@@ -56,13 +61,13 @@ class TdTransport final : public Transport {
 
   void start(Sink sink) override {
     _shared->sink = std::move(sink);
-    _client = _manager.create_client_id();
+    _client = _manager->create_client_id();
     // A client only starts working after its first request.
-    _manager.send(_client, kInternalRequest, api::make_object<api::getOption>("version"));
-    _thread = std::thread([this] { receive(); });
+    _manager->send(_client, kInternalRequest, api::make_object<api::getOption>("version"));
+    _thread = WorkerThread([manager = _manager, shared = _shared] { Receive(*manager, shared); });
   }
 
-  void send(std::uint64_t id, FunctionPtr function) override { _manager.send(_client, id, std::move(function)); }
+  void send(std::uint64_t id, FunctionPtr function) override { _manager->send(_client, id, std::move(function)); }
 
  private:
   struct Item {
@@ -77,24 +82,27 @@ class TdTransport final : public Transport {
     Sink sink;
   };
 
-  void receive() {
+  // On the thread. It uses only what it owns, so it may outlive the transport (see the destructor).
+  static void Receive(td::ClientManager &manager, const std::shared_ptr<Shared> &shared) {
     while (true) {
-      auto response = _manager.receive(kReceiveTimeout);
+      auto response = manager.receive(kReceiveTimeout);
       if (!response.object) continue;
       const auto closed = response.object->get_id() == api::updateAuthorizationState::ID
           && static_cast<api::updateAuthorizationState &>(*response.object).authorization_state_->get_id()
               == api::authorizationStateClosed::ID;
-      post(response.request_id, std::move(response.object));
+      Post(shared, response.request_id, std::move(response.object));
       if (closed) return;
     }
   }
 
-  void post(std::uint64_t id, ObjectPtr object) {
-    auto lock = std::lock_guard(_shared->mutex);
-    _shared->queue.push_back({id, std::move(object)});
-    if (_shared->scheduled) return;
-    _shared->scheduled = true;
-    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, &Dispatch, new std::shared_ptr<Shared>(_shared),
+  static void Post(const std::shared_ptr<Shared> &shared, std::uint64_t id, ObjectPtr object) {
+    auto lock = std::lock_guard(shared->mutex);
+    // The transport is gone and this thread was left behind: nobody takes what it receives any more.
+    if (!shared->sink) return;
+    shared->queue.push_back({id, std::move(object)});
+    if (shared->scheduled) return;
+    shared->scheduled = true;
+    g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, &Dispatch, new std::shared_ptr<Shared>(shared),
                     [](gpointer data) { delete static_cast<std::shared_ptr<Shared> *>(data); });
   }
 
@@ -151,10 +159,10 @@ class TdTransport final : public Transport {
     return result;
   }
 
-  td::ClientManager _manager;
+  std::shared_ptr<td::ClientManager> _manager = std::make_shared<td::ClientManager>();
   td::ClientManager::ClientId _client = 0;
   std::shared_ptr<Shared> _shared = std::make_shared<Shared>();
-  std::thread _thread;
+  WorkerThread _thread;
 };
 
 }  // namespace

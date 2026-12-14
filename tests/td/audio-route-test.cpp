@@ -1,7 +1,9 @@
 #include "audio_route.hpp"
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <chrono>
 #include <filesystem>
+#include <memory>
 #include <sys/stat.h>
 
 using namespace Contrail;
@@ -60,6 +62,10 @@ if args == ['--format=json', 'info']:
 elif args == ['--format=json', 'list', 'sinks']:
     print(json.dumps(state))
 else:
+    if os.path.exists(root + '/hang'):
+        open(root + '/hung.pid', 'w').write(str(os.getpid()))
+        import time
+        time.sleep(600)
     if args[0] == 'set-sink-port': state[0]['active_port'] = args[2]
     elif args[0] == 'set-sink-volume': state[0]['volume']['mono']['value'] = int(args[2])
     else: sys.exit(1)
@@ -104,6 +110,45 @@ else:
     const auto restored = Read(directory + "/state.json");
     g_assert_true(restored.find("\"active_port\": \"output-speaker\"") != std::string::npos);
     g_assert_true(restored.find("15000") != std::string::npos);
+  }
+  // Destroyed in a call, as at quit: the port and volume come back before the destructor returns, right after
+  // pactl is done.
+  {
+    auto route = std::make_unique<AudioRoute>([] {}, directory + "/volumes.ini");
+    route->begin(false);
+    Wait([&] { return !route->busy() && route->current() && route->current()->kind == AudioRoute::Kind::Earpiece; });
+    g_assert_true(Read(directory + "/state.json").find("output-earpiece") != std::string::npos);
+    const auto start = std::chrono::steady_clock::now();
+    route = nullptr;
+    const auto took = std::chrono::steady_clock::now() - start;
+    g_assert_cmpint(std::chrono::duration_cast<std::chrono::milliseconds>(took).count(), <, 3000);
+    const auto restored = Read(directory + "/state.json");
+    g_assert_true(restored.find("\"active_port\": \"output-speaker\"") != std::string::npos);
+    g_assert_true(restored.find("15000") != std::string::npos);
+  }
+  // pactl hangs while putting them back: the destructor gives up at its deadline and kills it.
+  {
+    auto route = std::make_unique<AudioRoute>([] {}, directory + "/volumes.ini");
+    route->begin(false);
+    Wait([&] { return !route->busy() && route->current() && route->current()->kind == AudioRoute::Kind::Earpiece; });
+    g_assert_true(g_file_set_contents((directory + "/hang").c_str(), "", 0, nullptr));
+    g_test_expect_message(nullptr, G_LOG_LEVEL_WARNING, "audio route: pactl did not finish");
+    const auto start = std::chrono::steady_clock::now();
+    route = nullptr;
+    g_test_assert_expected_messages();
+    const auto took = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start);
+    g_test_message("a hanging pactl held the destructor for %lld ms", static_cast<long long>(took.count()));
+    g_assert_cmpint(took.count(), >=, 4900);
+    g_assert_cmpint(took.count(), <, 7000);
+    const auto pid = Read(directory + "/hung.pid");
+    g_assert_false(pid.empty());
+    // Killed: gone, or a zombie until GLib reaps it.
+    Wait([&] {
+      const auto stat = Read("/proc/" + pid + "/stat");
+      const auto state = stat.rfind(')');
+      return stat.empty() || (state != std::string::npos && stat.compare(state, 3, ") Z") == 0);
+    });
+    g_unlink((directory + "/hang").c_str());
   }
   std::filesystem::remove_all(directory);
   g_print("audio-route-test: PASS\n");

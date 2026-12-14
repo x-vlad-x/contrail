@@ -201,6 +201,8 @@ if (CONTRAIL_TESTS)
   target_link_libraries(saved-name-test PRIVATE contrail_core)
   target_compile_options(saved-name-test PRIVATE -UNDEBUG)
   # The sound threads' stop: a stuck thread doesn't hold up the main one.
+  add_executable(main-loop-wait-test ${ROOT}/tests/main-loop-wait.cpp)
+  target_link_libraries(main-loop-wait-test PRIVATE contrail_core)
   add_executable(worker-thread-test ${ROOT}/tests/worker-thread.cpp)
   target_link_libraries(worker-thread-test PRIVATE contrail_core)
   target_compile_options(worker-thread-test PRIVATE -UNDEBUG)

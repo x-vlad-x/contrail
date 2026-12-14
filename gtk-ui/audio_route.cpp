@@ -1,8 +1,8 @@
 #include "audio_route.hpp"
+#include "main_loop_wait.hpp"
 
 #include <json-glib/json-glib.h>
 #include <chrono>
-#include <thread>
 #include <filesystem>
 #include <algorithm>
 
@@ -24,6 +24,8 @@ bool WiredPort(const std::string &port) {
 constexpr auto kNormalVolume = 65536;
 constexpr auto kEarpieceVolume = kNormalVolume * 4 / 5;
 constexpr auto kVolumesGroup = "call-volume";
+// How long the destructor waits for pactl to put the port and volume back.
+constexpr auto kFinishTimeout = std::chrono::milliseconds(5000);
 
 std::string String(JsonObject *object, const char *key) {
   auto *node = object ? json_object_get_member(object, key) : nullptr;
@@ -56,12 +58,9 @@ AudioRoute::AudioRoute(Changed changed, std::string volumesFile)
 AudioRoute::~AudioRoute() {
   _changed = nullptr;
   end();
-  // Finish restoring the media port and volume while callbacks can still reach this object.
-  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (busy() && std::chrono::steady_clock::now() < deadline) {
-    g_main_context_iteration(nullptr, FALSE);
-    std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  }
+  // Finish restoring the media port and volume while callbacks can still reach this object. A pactl that
+  // hangs is killed below after the deadline.
+  if (!WaitOnMainLoop([this] { return !busy(); }, kFinishTimeout)) g_warning("audio route: pactl did not finish");
   _alive.reset();
   g_cancellable_cancel(_cancel);
   if (_process) { g_subprocess_force_exit(_process); g_clear_object(&_process); }
@@ -109,6 +108,7 @@ void AudioRoute::next() {
           g_clear_object(&self->_process);
           if (command.done) command.done(code, output ? output : "");
           self->next();
+          if (!self->busy()) WakeMainLoopWaits();
         }
         g_free(output);
       }, new Pending(this, _alive));

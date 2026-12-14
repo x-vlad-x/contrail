@@ -15,7 +15,8 @@ namespace Contrail {
 
 // The sound threads open OpenAL devices, and an opening can hang in a driver or in OpenAL's own first setup. The
 // main thread waits for such a thread only so long; a thread still busy then is left to end by itself, with
-// everything it uses owned by its body (shared pointers, never the object that started it).
+// everything it uses owned by its body (shared pointers, never the object that started it). TDLib's receiving
+// thread (td/client.cpp) goes the same way if a client doesn't close.
 class WorkerThread final {
  public:
   WorkerThread() = default;
@@ -46,8 +47,8 @@ class WorkerThread final {
   [[nodiscard]] bool running() const { return _thread.joinable(); }
 
   // Waits up to `wait` for the body to return and joins the thread: true. A body still running then is left to end
-  // by itself: false. The body has to have been asked to stop before.
-  bool release(std::chrono::milliseconds wait = kDefaultWait) {
+  // by itself: false. The body has to have been asked to stop before. `what` names the thread in the warning.
+  bool release(std::chrono::milliseconds wait = kDefaultWait, const char *what = "A sound thread") {
     if (!_thread.joinable()) return true;
     auto finished = false;
     {
@@ -57,7 +58,7 @@ class WorkerThread final {
     if (finished) {
       _thread.join();
     } else {
-      g_warning("A sound thread didn't stop in %d ms: left to end by itself", int(wait.count()));
+      g_warning("%s didn't stop in %d ms: left to end by itself", what, int(wait.count()));
       _thread.detach();
     }
     _done = nullptr;
