@@ -19,6 +19,19 @@ if (CONTRAIL_SANITIZE)
     -fno-omit-frame-pointer)
   add_link_options(-fsanitize=address,undefined)
 endif()
+# Debian's hardening (dpkg-buildflags) for everything built here, tgcalls included; TDLib and WebRTC stay as they
+# were built. The compiler makes position-independent executables already. FORTIFY_SOURCE needs optimisation and
+# is left to ASan under it; -U drops a level the compiler or the environment may set. tools/check-hardening.sh
+# checks the program.
+add_compile_options(-fstack-protector-strong)
+if (CMAKE_SYSTEM_PROCESSOR STREQUAL aarch64)
+  add_compile_options(-mbranch-protection=standard)
+endif()
+if (NOT CONTRAIL_SANITIZE AND NOT CMAKE_BUILD_TYPE STREQUAL Debug)
+  add_compile_options(-U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=3)
+  set(_fortify ON)
+endif()
+add_link_options(LINKER:-z,relro LINKER:-z,now)
 
 set(CONTRAIL_TD_DIR "" CACHE PATH "deps-td from build-env/build-tdlib.sh")
 set(TELEGRAM_API_ID "" CACHE STRING "From my.telegram.org")
@@ -270,6 +283,10 @@ if (CONTRAIL_TESTS)
     endif()
   endforeach()
   set_tests_properties(paste-test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
+  # The program's hardening (above), where it has all of it.
+  if (_fortify)
+    add_test(NAME hardening COMMAND ${ROOT}/tools/check-hardening.sh $<TARGET_FILE:contrail>)
+  endif()
 endif()
 # What the packages install (tools/package.py).
 include(${ROOT}/packaging/install.cmake)
