@@ -38,6 +38,14 @@ class MetadataTest(unittest.TestCase):
         self.assertEqual(releases[0], package.deb_version(VERSION).removesuffix("-1"))
         self.assertIn("Telegram API", "".join(root.find("description").itertext()))
 
+    def test_metainfo_is_valid(self):
+        if not shutil.which("appstreamcli"):
+            self.skipTest("appstreamcli is not installed")
+        # Errors and warnings fail; --pedantic also prints the minor notes. No network: CI must not depend on it.
+        result = subprocess.run(["appstreamcli", "validate", "--pedantic", "--no-net", "--explain",
+                                 str(ROOT / f"packaging/{APP_ID}.metainfo.xml")], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_desktop_entry_is_relocatable(self):
         entry = (ROOT / f"packaging/{APP_ID}.desktop").read_text()
         self.assertNotIn("@HOME@", entry)
