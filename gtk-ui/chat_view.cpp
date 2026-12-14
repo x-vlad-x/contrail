@@ -25,6 +25,7 @@
 #include "td/dates.hpp"
 #include "td/message_text.hpp"
 #include "td/strings.hpp"
+#include "test_hooks.hpp"
 #include "text.hpp"
 #include "userpics.hpp"
 
@@ -2171,7 +2172,7 @@ void ChatView::trimRows() {
     sync();
     if (const auto freed = heightBefore - listHeight(); freed > 0) setTopReserve(_topReserve + freed, 0);
   }
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("History trimmed: rows=%zu reserve=%d", _rows.size(), _topReserve);
+  if (DebugMode()) g_message("History trimmed: rows=%zu reserve=%d", _rows.size(), _topReserve);
 }
 
 // --- replies -------------------------------------------------------------------
@@ -2668,7 +2669,7 @@ void ChatView::jumpToUnread(Unread kind) {
         for (const auto &message : found.messages_) {
           if (message && message->id_ < oldest) oldest = message->id_;
         }
-        if (g_getenv("CONTRAIL_DEBUG")) {
+        if (DebugMode()) {
           g_message("chat jump: %s found=%zu of %d oldest=%lld", mentions ? "mentions" : "reactions",
                     found.messages_.size(), found.total_count_, (long long)(oldest == kNoMessage ? 0 : oldest >> 20));
         }

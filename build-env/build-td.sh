@@ -25,6 +25,8 @@ if [[ ${2:-} == test ]]; then
 fi
 # CONTRAIL_SANITIZE=ON: built with ASan and UBSan, to run the tests under them.
 ARGS+=(-DCONTRAIL_SANITIZE="${CONTRAIL_SANITIZE:-OFF}")
+# The debug actions and the scripted transport: what the tests and tools/phone.sh drive it with.
+ARGS+=(-DCONTRAIL_TEST_HOOKS=ON)
 cmake -S gtk-ui -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCONTRAIL_TD_DIR=/src/deps-td \
   -DTELEGRAM_API_ID="$TELEGRAM_API_ID" -DTELEGRAM_API_HASH="$TELEGRAM_API_HASH" "${ARGS[@]}" >/dev/null
 ninja -C "$BUILD"

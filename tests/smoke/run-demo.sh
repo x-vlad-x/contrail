@@ -4,8 +4,12 @@
 # account, nothing reaches Telegram's servers) with a temporary data directory, goes through the chats and the
 # settings, and saves what is on the screen.
 #   run-demo.sh OUTPUT_DIR APP_ID COMMAND...      e.g. run-demo.sh /out io.github.x_vlad_x.Contrail.Devel contrail-td
+# SMOKE_HOOKS=absent is for the release, built without the debug actions and the scripted transport: started with
+# the variables that would switch them on, it must show no debug action, come up on TDLib (its database made; the
+# script runs off the network, tools/smoke-test.sh), and quit cleanly.
 set -eu
 # A session bus of its own (the program registers its application ID and debug actions on it).
+HOOKS=${SMOKE_HOOKS:-present}
 if [ -z "${SMOKE_IN_SESSION:-}" ]; then
   SMOKE_IN_SESSION=1 exec dbus-run-session -- "$0" "$@"
 fi
@@ -16,6 +20,11 @@ export HOME="$(mktemp -d)" LANG=C.UTF-8 LC_ALL=C.UTF-8 LANGUAGE=en GTK_A11Y=none
 export XDG_RUNTIME_DIR="$HOME/runtime"
 [ -z "${SMOKE_DARK:-}" ] || export ADW_DEBUG_COLOR_SCHEME=prefer-dark
 mkdir -m 700 "$XDG_RUNTIME_DIR"
+# The release reaches for Telegram: no way out but the loopback's unreachable routes.
+if [ "$HOOKS" = absent ] && { tail -n +2 /proc/net/route | grep -q . || awk '$10 != "lo"' /proc/net/ipv6_route | grep -q .; }; then
+  echo "The network is reachable" >&2
+  exit 1
+fi
 
 "$@" --version | tee "$OUT/version.txt"
 [ -s "$OUT/version.txt" ]
@@ -69,6 +78,44 @@ until gdbus introspect --session --dest "$APP_ID" --object-path "$OBJECT" 2>/dev
   sleep 1
 done
 sleep "${SMOKE_SETTLE:-5}"
+if [ "$HOOKS" = absent ]; then
+  gdbus call --session --dest "$APP_ID" --object-path "$OBJECT" --method org.gtk.Actions.List > "$OUT/actions.txt"
+  cat "$OUT/actions.txt"
+  if grep -q "'debug'" "$OUT/actions.txt"; then echo "The release has the debug action" >&2; exit 1; fi
+  # TDLib's database, which the scripted transport never makes (on the phone TDLib can take a while to start).
+  i=0
+  until find "$HOME" -path '*contrail*' -name td.binlog > "$OUT/tdlib.txt" && [ -s "$OUT/tdlib.txt" ] || [ $i -gt 60 ]; do
+    i=$((i + 1))
+    sleep 1
+  done
+  if [ ! -s "$OUT/tdlib.txt" ]; then
+    echo "Not on TDLib: the scripted transport? Its home:" >&2
+    find "$HOME" -path "$XDG_RUNTIME_DIR" -prune -o -type f -print >&2
+    exit 1
+  fi
+  echo "On TDLib after $i s"
+  shot 1-start
+  # To the program itself: Flatpak's bwrap runs it as a grandchild of COMMAND, which then quits as it did.
+  pids=$APP program=
+  while [ -n "$pids" ] && [ -z "$program" ]; do
+    for pid in $pids; do [ "$(cat /proc/$pid/comm 2>/dev/null)" = contrail ] && program=$pid && break; done
+    pids=$(for pid in $pids; do pgrep -P $pid || true; done)
+  done
+  if [ -z "$program" ]; then echo "No contrail process under $APP" >&2; exit 1; fi
+  kill -TERM $program
+  i=0
+  while kill -0 $APP 2>/dev/null; do
+    i=$((i + 1))
+    if [ $i -gt 60 ]; then echo "Contrail did not quit" >&2; kill -KILL $APP; exit 1; fi
+    sleep 1
+  done
+  status=0
+  wait $APP || status=$?
+  kill $XVFB 2>/dev/null || true
+  if [ $status != 0 ]; then echo "Contrail quit with $status" >&2; exit 1; fi
+  if grep -E "CRITICAL" "$OUT/contrail.log"; then exit 1; fi
+  exit 0
+fi
 shown '"Friend 1"'
 shot 1-chats
 cmd "chat 0" 4

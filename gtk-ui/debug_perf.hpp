@@ -1,15 +1,14 @@
 #pragma once
 
+#include "test_hooks.hpp"
+
 #include <glib.h>
 
 typedef struct _GtkWidget GtkWidget;
 
 namespace Contrail {
 
-inline bool DebugPerfEnabled() {
-  static const auto enabled = g_getenv("CONTRAIL_DEBUG") != nullptr;
-  return enabled;
-}
+inline bool DebugPerfEnabled() { return DebugMode(); }
 
 void AttachDebugFrameProbe(GtkWidget *window);
 void ReportDebugPerf(GtkWidget *window, bool raw);

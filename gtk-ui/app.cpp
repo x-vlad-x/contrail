@@ -4,6 +4,7 @@
 #include "main_window.hpp"
 #include "style_css.h"
 #include "td/strings.hpp"
+#include "test_hooks.hpp"
 
 #include <cerrno>
 #include <malloc.h>
@@ -108,9 +109,9 @@ void LaunchFailed(GError *error) {
 }  // namespace
 
 void OpenUri(const std::string &uri) {
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("open: %s", uri.c_str());
+  if (DebugMode()) g_message("open: %s", uri.c_str());
   // The scenario has no account and no network: what would open is only told.
-  if (g_getenv("CONTRAIL_SCENARIO")) return;
+  if (ScenarioMode()) return;
   auto *launcher = gtk_uri_launcher_new(uri.c_str());
   gtk_uri_launcher_launch(launcher, LaunchParent(), nullptr, +[](GObject *source, GAsyncResult *result, gpointer) {
     GError *error = nullptr;
@@ -124,13 +125,13 @@ void OpenUri(const std::string &uri) {
 // portal doesn't take file: URIs from a sandbox (nothing opened, nothing said), while a file goes through OpenFile
 // with its descriptor, which the portal hands to the program that opens it.
 void OpenPath(const std::string &path) {
-  if (g_getenv("CONTRAIL_DEBUG")) {
+  if (DebugMode()) {
     if (auto *uri = g_filename_to_uri(path.c_str(), nullptr, nullptr)) {
       g_message("open: %s", uri);
       g_free(uri);
     }
   }
-  if (g_getenv("CONTRAIL_SCENARIO")) return;
+  if (ScenarioMode()) return;
   auto *file = g_file_new_for_path(path.c_str());
   auto *launcher = gtk_file_launcher_new(file);
   g_object_unref(file);

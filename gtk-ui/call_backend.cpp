@@ -1,6 +1,7 @@
 #include "call_backend.hpp"
 #include "call_camera.hpp"
 #include "td/session.hpp"
+#include "test_hooks.hpp"
 
 #include <algorithm>
 #include <glib.h>
@@ -38,13 +39,13 @@ std::string CallBackend::soundStats() const { return _media ? _media->soundStats
 api::object_ptr<api::callProtocol> CallBackend::protocol() const {
   auto versions = Calls::Versions();
   // A scenario also works in a build without the optional media library.
-  if (versions.empty() && g_getenv("CONTRAIL_SCENARIO")) versions = {"13.0.0"};
+  if (versions.empty() && ScenarioMode()) versions = {"13.0.0"};
   return api::make_object<api::callProtocol>(true, true, 65, Calls::MaxLayer(), std::move(versions));
 }
 
 void CallBackend::start(std::int64_t user, bool video) {
   if (active() || !user || (_canStart && !_canStart())) return;
-  if (Calls::Versions().empty() && !g_getenv("CONTRAIL_SCENARIO")) {
+  if (Calls::Versions().empty() && !ScenarioMode()) {
     fail("This build has no call media support.");
     return;
   }
@@ -220,7 +221,7 @@ void CallBackend::ready(const api::callStateReady &ready) {
       .outgoing = _call.outgoing, .allowP2p = ready.allow_p2p_, .maxLayer = ready.protocol_->max_layer_,
       .customParameters = ready.custom_parameters_, .video = _call.video,
       .connectTimeout = _connectTimeout, .packetTimeout = _packetTimeout};
-  if (g_getenv("CONTRAIL_DEBUG") && !g_getenv("CONTRAIL_SCENARIO")) {
+  if (DebugMode() && !ScenarioMode()) {
     const auto directory = Td::DataDirectory();
     if (g_mkdir_with_parents(directory.c_str(), 0700) == 0) {
       const auto path = directory + "/last-call.json";
@@ -247,7 +248,7 @@ void CallBackend::ready(const api::callStateReady &ready) {
   _call.emojis.clear();
   for (const auto &emoji : ready.emojis_) { if (!_call.emojis.empty()) _call.emojis += ' '; _call.emojis += emoji; }
   if (_call.video) {
-    if (g_getenv("CONTRAIL_SCENARIO")) parameters.camera = _call.camera = "scenario-front";
+    if (ScenarioMode()) parameters.camera = _call.camera = "scenario-front";
     else {
       const auto cameras = Calls::Cameras();
       parameters.camera = _call.camera = PreferredCallCamera(cameras);

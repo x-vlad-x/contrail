@@ -3,6 +3,7 @@
 #include "accounts.hpp"
 #include "scroll_helpers.hpp"
 #include "calls.hpp"
+#include "test_hooks.hpp"
 
 #include "chat_list.hpp"
 #include "chat_view.hpp"
@@ -343,7 +344,7 @@ void MainWindow::present() {
 }
 
 void MainWindow::showToast(const std::string &text, const std::string &button, std::function<void()> clicked) {
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("toast: %s", text.c_str());
+  if (DebugMode()) g_message("toast: %s", text.c_str());
   if (!_toasts) return;
   auto *toast = adw_toast_new(text.c_str());
   // Errors from the server and bots' answers are plain text.
@@ -1037,7 +1038,7 @@ void MainWindow::scheduleRestart(int seconds) {
 const char *MainWindow::restartBlocker() const {
   const auto chosen = g_getenv("CONTRAIL_BACKGROUND_RESTART");
   // The scenario's account lives in the process: it would start from the beginning.
-  if (chosen ? std::string(chosen) == "0" : g_getenv("CONTRAIL_SCENARIO") != nullptr) return "off";
+  if (chosen ? std::string(chosen) == "0" : ScenarioMode()) return "off";
   if (_window) return "window";
   if (!Settings().background) return "foreground";
   if (!SurfacesUsed()) return "no-gpu";

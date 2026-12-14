@@ -98,7 +98,6 @@ add_library(contrail_core STATIC
   chat_list.cpp
   chat_live_locations.cpp
   chat_view.cpp
-  debug.cpp
   debug_perf.cpp
   device_scale.cpp
   dialogs.cpp
@@ -122,7 +121,6 @@ add_library(contrail_core STATIC
   td/client.cpp
   td/dates.cpp
   td/message_text.cpp
-  td/scenario.cpp
   td/session.cpp
   td/store.cpp
   td/strings.cpp
@@ -133,7 +131,6 @@ add_library(contrail_core STATIC
   zoom_view.cpp)
 # Settings and the app in the background: notifications, the tray icon, memory, the proxy.
 target_sources(contrail_core PRIVATE
-  background_debug.cpp
   memory_guard.cpp
   network.cpp
   notifications.cpp
@@ -142,6 +139,14 @@ target_sources(contrail_core PRIVATE
   tray.cpp)
 
 target_include_directories(contrail_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${GENERATED})
+# What testing switches on (test_hooks.hpp): the debug actions on the session bus and the debug log
+# (CONTRAIL_DEBUG=1), the scripted transport (CONTRAIL_SCENARIO). build-env/build-td.sh and the test packages build
+# them in; the stable packages leave them out (tools/build-packages.sh, checked by tools/check-test-hooks.sh).
+option(CONTRAIL_TEST_HOOKS "Build in the debug actions and the scripted transport" OFF)
+if (CONTRAIL_TEST_HOOKS)
+  target_compile_definitions(contrail_core PUBLIC CONTRAIL_TEST_HOOKS)
+  target_sources(contrail_core PRIVATE background_debug.cpp debug.cpp td/scenario.cpp)
+endif()
 target_link_libraries(contrail_core PUBLIC tdlib PkgConfig::CONTRAIL_GTK_DEPS PkgConfig::CONTRAIL_IMAGE_DEPS)
 # Optional: maps for locations (picking a place, following a live location). Without it a location opens in
 # the system's map application.
@@ -174,6 +179,9 @@ if (CONTRAIL_PACK_RELOCS)
 endif()
 
 option(CONTRAIL_TESTS "Build the tests of the scripted transport" OFF)
+if (CONTRAIL_TESTS AND NOT CONTRAIL_TEST_HOOKS)
+  message(FATAL_ERROR "CONTRAIL_TESTS needs CONTRAIL_TEST_HOOKS")
+endif()
 if (CONTRAIL_TESTS)
   add_executable(gesture-velocity-test ${ROOT}/tests/gesture-velocity.cpp)
   target_include_directories(gesture-velocity-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
@@ -234,8 +242,11 @@ if (CONTRAIL_TESTS)
 endif()
 
 # Section calls: signaling and the scripted media also build without WebRTC.
-target_sources(contrail_core PRIVATE call_backend.cpp call_camera.cpp call_media_scenario.cpp calls.cpp
+target_sources(contrail_core PRIVATE call_backend.cpp call_camera.cpp calls.cpp
   audio_route.cpp proximity.cpp call_shell.cpp call_notification.cpp call_lockscreen.cpp)
+if (CONTRAIL_TEST_HOOKS)
+  target_sources(contrail_core PRIVATE call_media_scenario.cpp)
+endif()
 pkg_check_modules(CONTRAIL_CALL_SHELL REQUIRED IMPORTED_TARGET json-glib-1.0)
 target_link_libraries(contrail_core PUBLIC PkgConfig::CONTRAIL_CALL_SHELL)
 pkg_check_modules(CONTRAIL_LAYER_SHELL QUIET IMPORTED_TARGET gtk4-layer-shell-0)
@@ -291,6 +302,8 @@ if (CONTRAIL_TESTS)
   if (_fortify)
     add_test(NAME hardening COMMAND ${ROOT}/tools/check-hardening.sh $<TARGET_FILE:contrail>)
   endif()
+  # The hooks are found where they are built in: what the stable packages are checked for is still there to find.
+  add_test(NAME test-hooks COMMAND ${ROOT}/tools/check-test-hooks.sh $<TARGET_FILE:contrail> present)
 endif()
 # What the packages install (tools/package.py).
 include(${ROOT}/packaging/install.cmake)

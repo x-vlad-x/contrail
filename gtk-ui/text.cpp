@@ -6,6 +6,7 @@
 #include "proxy.hpp"
 #include "scroll_helpers.hpp"
 #include "td/strings.hpp"
+#include "test_hooks.hpp"
 
 #include <algorithm>
 #include <memory>
@@ -230,7 +231,7 @@ void OpenInvite(MainWindow &window, const std::string &link, const api::chatInvi
       }
     });
   });
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("invite: title=\"%s\" body=\"%s\" join=\"%s\"", info.title_.c_str(),
+  if (DebugMode()) g_message("invite: title=\"%s\" body=\"%s\" join=\"%s\"", info.title_.c_str(),
                                             body.c_str(), join.c_str());
   adw_dialog_present(ADW_DIALOG(dialog), window.widget());
 }

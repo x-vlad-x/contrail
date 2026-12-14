@@ -7,6 +7,7 @@
 #include "notifications.hpp"
 #include "td/session.hpp"
 #include "td/strings.hpp"
+#include "test_hooks.hpp"
 
 #include <glib-unix.h>
 #include <unistd.h>
@@ -56,7 +57,9 @@ void Activate(GApplication *) {
     Td::SetUpLog(Td::DataDirectory());
     program.window = std::make_unique<MainWindow>(GTK_APPLICATION(program.application));
     GetApp().window = program.window.get();
-    if (g_getenv("CONTRAIL_DEBUG")) RegisterDebugActions(G_APPLICATION(program.application), *program.window);
+#ifdef CONTRAIL_TEST_HOOKS
+    if (DebugMode()) RegisterDebugActions(G_APPLICATION(program.application), *program.window);
+#endif
     StartAccounts();
     if (const auto chat = std::exchange(program.restartedChat, std::nullopt)) {
       // Before GTK has put anything on the screen: the GPU's driver isn't set up at all.
