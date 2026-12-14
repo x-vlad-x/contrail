@@ -4,8 +4,11 @@
 #include "td/session.hpp"
 #include "td/strings.hpp"
 
+#include <td/telegram/Client.h>
+
 #include <glib.h>
 
+#include <chrono>
 #include <deque>
 
 namespace Contrail {
@@ -169,6 +172,31 @@ void LoginErrors() {
   g_assert_true(ClassifyLoginError(500, "Something") == LoginError::Other);
 }
 
+// TDLib's own transport goes in bounded time: the close it sends ends the receiving thread, which the
+// destructor waits for (with a deadline, td/client.cpp). A client that never closes is left behind instead
+// (tests/worker-thread.cpp has that case).
+void TdTransportClosesQuickly() {
+  td::ClientManager::execute(api::make_object<api::setLogVerbosityLevel>(1));
+  auto updates = 0;
+  auto transport = Td::MakeTdTransport();
+  transport->start([&](std::uint64_t, Td::ObjectPtr) { ++updates; });
+  // TDLib asks for its parameters first: the client is up and idle.
+  auto late = false;
+  const auto guard = g_timeout_add_seconds(10, +[](gpointer data) -> gboolean {
+    *static_cast<bool *>(data) = true;
+    return G_SOURCE_REMOVE;
+  }, &late);
+  while (!updates && !late) g_main_context_iteration(nullptr, TRUE);
+  g_assert_cmpint(updates, >, 0);
+  g_source_remove(guard);
+  const auto start = std::chrono::steady_clock::now();
+  transport = nullptr;
+  const auto took = std::chrono::steady_clock::now() - start;
+  g_test_message("TDLib transport closed in %lld ms",
+                 static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(took).count()));
+  g_assert_cmpint(std::chrono::duration_cast<std::chrono::milliseconds>(took).count(), <, 5000);
+}
+
 }  // namespace
 }  // namespace Contrail
 
@@ -185,5 +213,6 @@ int main(int argc, char **argv) {
   g_test_add_func("/strings/plurals", PluralRules);
   g_test_add_func("/strings/built-in", BuiltInStrings);
   g_test_add_func("/login/errors", LoginErrors);
+  g_test_add_func("/transport/close", TdTransportClosesQuickly);
   return g_test_run();
 }
