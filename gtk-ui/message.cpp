@@ -1695,11 +1695,13 @@ GtkWidget *MessageWidget::buildWebPage(MessageItem *item) {
     gtk_box_append(GTK_BOX(box), buildPhoto(addCell(item), *photo, kMaxPhotoWidth - 20, true));
   }
   auto *click = gtk_gesture_click_new();
+  // A preview of a link the text doesn't show (under a text link saying something else) asks before it opens.
+  const auto hidden = !message->text_ || !LinkShownIn(*message->text_, page->url_);
   _signals.connect<void(GtkGestureClick *, int, double, double)>(
       click, "released", [=, url = page->url_](GtkGestureClick *, int, double x, double y) {
         // Taps on the photo open the viewer, the rest opens the page.
         if (TapAllowed() && !url.empty() && !GTK_IS_PICTURE(gtk_widget_pick(box, x, y, GTK_PICK_DEFAULT))) {
-          HandleLink(url);
+          OpenWebLink(url, hidden);
         }
       });
   gtk_widget_add_controller(box, GTK_EVENT_CONTROLLER(click));
@@ -1745,10 +1747,10 @@ GtkWidget *MessageWidget::buildSponsored(MessageItem *item) {
     gtk_box_append(GTK_BOX(box), media);
   }
   const auto url = sponsored.sponsor_ ? sponsored.sponsor_->url_ : std::string();
-  // HandleLink() may open another chat, and this row goes: the report comes first.
+  // Opening may open another chat, and this row goes: the report comes first. The button doesn't show the address.
   const auto open = [this, item, url] {
     _chat.sponsoredClicked(*item, false);
-    HandleLink(url);
+    OpenWebLink(url, true);
   };
   if (!url.empty()) {
     auto *button = gtk_button_new_with_label(

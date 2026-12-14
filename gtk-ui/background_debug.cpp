@@ -70,9 +70,12 @@ bool RunBackgroundCommand(MainWindow &window, const std::string &name, const std
       notifier->debugAction(std::atoll(rest.c_str()), action.substr(0, space),
                             space == std::string::npos ? std::string() : action.substr(space + 1));
     }
-  } else if (name == "proxy-link" || name == "link") {
+  } else if (name == "proxy-link") {
     // As a tap on the link in a message.
     OpenTelegramLink(rest);
+  } else if (name == "link") {
+    // As a tap on a text link to it saying something else: a web address asks first.
+    OpenWebLink(rest, true);
   } else if (name == "proxy") {
     window.openProxy();
   } else if (name.starts_with("proxy-")) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "app.hpp"
+#include "links.hpp"
 #include "td/client.hpp"
 
 #include <cstddef>
@@ -24,13 +25,19 @@ namespace Contrail {
 GtkWidget *MakeTextLabel(const Td::api::formattedText &text);
 GtkWidget *MakeTextLabel(const std::string &text);
 
-// Opens a link from a message: web links in the browser, mentions in the app.
+// Opens a link from a message: web links as OpenWebLink() does, mentions in the app, a bot command into the field.
 void HandleLink(const std::string &href);
 
-// Telegram's own links (t.me, tg://) that a message has: the chats and messages they lead to open here, the rest in
-// the browser. The whole set of Telegram's links (invites, stickers, proxies, settings...) comes with their routing
-// later: this is where it goes.
-[[nodiscard]] bool IsTelegramLink(const std::string &href);
+// A link out of the app (a web page, mail, a phone number) or to Telegram's own (t.me, tg://). Telegram's own open
+// here at once. Any other asks first with its whole address when the user hasn't seen where it leads: `hidden` (a
+// text link saying something else, a bot's button or answer), or an address that only looks like another.
+void OpenWebLink(const std::string &url, bool hidden);
+// A link preview's address is one of the text's links that show their address.
+[[nodiscard]] bool LinkShownIn(const Td::api::formattedText &text, const std::string &url);
+
+// Telegram's own links (t.me, tg://, IsTelegramLink()) that a message has: the chats and messages they lead to open
+// here, the rest in the browser. The whole set of Telegram's links (invites, stickers, proxies, settings...) comes
+// with their routing later: this is where it goes.
 void OpenTelegramLink(const std::string &href);
 
 // For the debug commands: a tap on the link or the spoiler of a message's label whose text has `part`, as a finger

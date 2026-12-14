@@ -47,7 +47,7 @@
 //   mem-guard (its state) | mem-simulate low|critical | notify-state | notify-do CHAT open|read|reply TEXT (as its
 //   buttons) | proxy (opens the list, over the settings or the login) | proxy-state | proxy-add TYPE SERVER PORT [SECRET | USER
 //   PASSWORD] (through the dialog; TYPE socks5, http or mtproto) | proxy-edit N TYPE ... | proxy-use 0|1
-//   proxy-enable N | proxy-remove N | proxy-link URL | link URL (as a tap on it) | net-state | net-simulate none|mobile|wifi (as if the network changed)
+//   proxy-enable N | proxy-remove N | proxy-link URL | link URL (as a tap on a text link to it) | net-state | net-simulate none|mobile|wifi (as if the network changed)
 //   viewer-state (the photo viewer: the size shown, its zoom, textures alive) | viewer-save | viewer-close | viewer-pinch SCALE
 //   viewer-pan DX DY | viewer-double X Y | viewer-wheel DY (Ctrl+wheel; tap N on a photo opens the viewer)
 //   viewer-previous | viewer-next | viewer-tap | viewer-swipe DX DY
@@ -149,6 +149,12 @@ void DialogCommand(MainWindow &window, const std::string &name, const std::strin
     const auto label = check ? gtk_check_button_get_label(check) : nullptr;
     g_message("dialog: heading=\"%s\" body=\"%s\" check=\"%s\" checked=%d", heading ? heading : "", body ? body : "",
               label ? label : "", check ? int(gtk_check_button_get_active(check)) : -1);
+    // A text of its own under the heading (a link's address).
+    for (auto *widget = extra; widget && !check; widget = gtk_widget_get_first_child(widget)) {
+      if (!GTK_IS_LABEL(widget)) continue;
+      g_message("dialog text: \"%s\"", gtk_label_get_text(GTK_LABEL(widget)));
+      break;
+    }
   }
 }
 

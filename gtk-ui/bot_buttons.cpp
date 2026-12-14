@@ -36,7 +36,7 @@ void ShowAlert(ChatView &chat, const std::string &text) {
   adw_dialog_present(ADW_DIALOG(dialog), chat.window().widget());
 }
 
-// callbackQueryAnswer: a toast or an alert with its text, a link to open (games), nothing at all.
+// callbackQueryAnswer: a toast or an alert with its text, a link to open (games) once asked, nothing at all.
 void Callback(ChatView &chat, std::int64_t message, const std::string &data, GtkWidget *button) {
   gtk_widget_set_sensitive(button, FALSE);
   const auto slot = std::weak_ptr<GtkWidget *>(SlotOf(button));
@@ -53,7 +53,7 @@ void Callback(ChatView &chat, std::int64_t message, const std::string &data, Gtk
           if (answer.show_alert_) ShowAlert(chat, answer.text_);
           else ShowToast(answer.text_);
         }
-        if (!answer.url_.empty()) OpenUri(answer.url_);
+        if (!answer.url_.empty()) OpenWebLink(answer.url_, true);
       },
       [release](api::error &error) {
         release();
@@ -77,7 +77,8 @@ void LoginUrl(ChatView &chat, std::int64_t message, const api::inlineKeyboardBut
           return;
         }
         if (const auto open = Cast<api::loginUrlInfoOpen>(info.get())) {
-          OpenUri(open->url_);
+          // Telegram tells when the address needs no question (a domain it trusts).
+          OpenWebLink(open->url_, !open->skip_confirmation_);
           return;
         }
         const auto confirm = Cast<api::loginUrlInfoRequestConfirmation>(info.get());
@@ -101,15 +102,17 @@ void LoginUrl(ChatView &chat, std::int64_t message, const api::inlineKeyboardBut
         adw_alert_dialog_set_default_response(ADW_ALERT_DIALOG(dialog), "open");
         const auto token = chat.lifetime().token();
         const auto url = fallback;
+        const auto asked = confirm->url_;
         Connect<void(AdwAlertDialog *, const char *)>(
-            dialog, "response", [&chat, token, allow, message, buttonId, url](AdwAlertDialog *, const char *response) {
+            dialog, "response", [&chat, token, allow, message, buttonId, url, asked](AdwAlertDialog *, const char *response) {
               if (token.expired() || g_strcmp0(response, "open") != 0) return;
               const auto write = allow && gtk_check_button_get_active(allow);
               chat.store().client().request<api::httpUrl>(
                   api::make_object<api::getLoginUrl>(chat.chat(), message, buttonId, write), chat.lifetime(),
                   [](api::httpUrl &result) { OpenUri(result.url_); },
-                  // Telegram couldn't sign the link: the plain one opens, as the phone apps do.
-                  [url](api::error &) { OpenUri(url); });
+                  // Telegram couldn't sign the link: the plain one opens, as the phone apps do; asked about if it
+                  // isn't the one the question showed.
+                  [url, asked](api::error &) { OpenWebLink(url, url != asked); });
             });
         chat.holdDialog(ADW_DIALOG(dialog));
         adw_dialog_present(ADW_DIALOG(dialog), chat.window().widget());
@@ -128,10 +131,10 @@ std::function<void()> ActionOf(ChatView &chat, const MessageItem &item, const ap
   const auto type = button.type_.get();
   const auto message = item.id();
   if (const auto url = Cast<api::inlineKeyboardButtonTypeUrl>(type)) {
-    return [link = url->url_] { HandleLink(link); };
+    return [link = url->url_] { OpenWebLink(link, true); };
   } else if (const auto app = Cast<api::inlineKeyboardButtonTypeWebApp>(type)) {
     // This interface has no web view: the browser shows the app, without the account's data.
-    return [link = app->url_] { OpenUri(link); };
+    return [link = app->url_] { OpenWebLink(link, true); };
   } else if (const auto login = Cast<api::inlineKeyboardButtonTypeLoginUrl>(type)) {
     return [&chat, message, id = login->id_, url = login->url_] {
       auto type = api::inlineKeyboardButtonTypeLoginUrl(url, id, std::string());
