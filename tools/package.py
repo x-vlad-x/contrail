@@ -428,7 +428,8 @@ License: BSD-3-clause
 
 DESCRIPTION = """Contrail is an unofficial client that uses the Telegram API. It is built on
 TDLib, Telegram's library for clients, with an adaptive GTK4 and libadwaita
-interface made for Linux phones (Phosh) and usable on desktops.
+interface made for Linux phones (Phosh): FuriOS on the FuriPhone FLX1s,
+ARM64 only.
 The package carries the libraries it needs.
 
 Contrail is not affiliated with or endorsed by Telegram."""
