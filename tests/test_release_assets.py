@@ -1,8 +1,10 @@
 """Release metadata and tooling: consistent versions and names, source classification, archive splitting."""
 from pathlib import Path
 import hashlib
+import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -221,6 +223,54 @@ class SplitTest(unittest.TestCase):
             self.assertEqual(hashlib.sha256(joined).hexdigest(), writer.hash.hexdigest())
             with tarfile.open(fileobj=_io.BytesIO(joined)) as archive:
                 self.assertEqual(archive.extractfile("a/b.bin").read(), data)
+
+
+class PackageModesTest(unittest.TestCase):
+    """The packages' modes don't depend on the umask of whoever builds them."""
+
+    def setUp(self):
+        self.addCleanup(os.umask, os.umask(0o077))
+        self.temp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.temp)
+
+    def tree(self, name):
+        root = self.temp / name
+        (root / "DEBIAN").mkdir(parents=True)
+        (root / "DEBIAN/control").write_text("Package: modes-test\nVersion: 1\nArchitecture: all\n"
+                                             "Maintainer: Test <test@example.org>\nDescription: test\n")
+        (root / "usr/bin").mkdir(parents=True)
+        (root / "usr/bin/tool").write_text("#!/bin/sh\n")
+        (root / "usr/bin/tool").chmod(0o700)
+        (root / "usr/bin/link").symlink_to("tool")
+        (root / "usr/share/doc/modes-test").mkdir(parents=True)
+        (root / "usr/share/doc/modes-test/copyright").write_text("test\n")
+        return root
+
+    def build(self, root):
+        if not shutil.which("dpkg-deb"):
+            self.skipTest("dpkg-deb is not installed")
+        deb = root.with_suffix(".deb")
+        subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", root, deb], check=True, capture_output=True)
+        return deb
+
+    def test_normalize_modes(self):
+        root = self.tree("root")
+        package.normalize_modes(root)
+        modes = {path.relative_to(root).as_posix(): stat.S_IMODE(path.stat().st_mode)
+                 for path in (root, *root.rglob("*")) if not path.is_symlink()}
+        files = {"DEBIAN/control": 0o644, "usr/bin/tool": 0o755, "usr/share/doc/modes-test/copyright": 0o644}
+        self.assertEqual(modes, {**{name: 0o755 for name in modes if name not in files}, **files})
+        self.assertEqual(len(modes), 10)
+
+    def test_check_deb_modes(self):
+        root = self.tree("good")
+        package.normalize_modes(root)
+        package.check_deb_modes(self.build(root))
+        root = self.tree("bad")
+        package.normalize_modes(root)
+        (root / "usr/share/doc/modes-test/copyright").chmod(0o600)
+        with self.assertRaisesRegex(RuntimeError, r"data\.tar\.\w+: \./usr/share/doc/modes-test/copyright 0600"):
+            package.check_deb_modes(self.build(root))
 
 
 if __name__ == "__main__":
