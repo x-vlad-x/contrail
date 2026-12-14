@@ -1283,9 +1283,7 @@ void ChatView::confirmPin(std::int64_t id) {
     if (g_strcmp0(response, "pin") != 0) return;
     const auto silent = notify && !gtk_check_button_get_active(GTK_CHECK_BUTTON(notify));
     const auto onlyForSelf = forPeer && !gtk_check_button_get_active(GTK_CHECK_BUTTON(forPeer));
-    client.send(api::make_object<api::pinChatMessage>(chat, id, silent, onlyForSelf), [](Td::ObjectPtr object) {
-      if (object && object->get_id() == api::error::ID) ShowToast(static_cast<api::error &>(*object).message_);
-    });
+    client.perform(api::make_object<api::pinChatMessage>(chat, id, silent, onlyForSelf));
   });
   adw_dialog_present(ADW_DIALOG(dialog), _window.widget());
 }
@@ -1300,9 +1298,7 @@ void ChatView::confirmUnpin(std::int64_t id) {
   const auto chat = _chat;
   Connect<void(AdwAlertDialog *, const char *)>(dialog, "response", [=, &client](AdwAlertDialog *, const char *response) {
     if (g_strcmp0(response, "unpin") != 0) return;
-    client.send(api::make_object<api::unpinChatMessage>(chat, id), [](Td::ObjectPtr object) {
-      if (object && object->get_id() == api::error::ID) ShowToast(static_cast<api::error &>(*object).message_);
-    });
+    client.perform(api::make_object<api::unpinChatMessage>(chat, id));
   });
   adw_dialog_present(ADW_DIALOG(dialog), _window.widget());
 }
@@ -1320,9 +1316,7 @@ void ChatView::confirmUnpinAll() {
     if (g_strcmp0(response, "unpin") != 0) return;
     auto function = topic ? Td::FunctionPtr(api::make_object<api::unpinAllForumTopicMessages>(chat, topic))
                           : Td::FunctionPtr(api::make_object<api::unpinAllChatMessages>(chat));
-    client.send(std::move(function), [](Td::ObjectPtr object) {
-      if (object && object->get_id() == api::error::ID) ShowToast(static_cast<api::error &>(*object).message_);
-    });
+    client.perform(std::move(function));
   });
   adw_dialog_present(ADW_DIALOG(dialog), _window.widget());
 }
@@ -2857,7 +2851,7 @@ void ChatView::buildComposer() {
     const auto known = _store.chat(_chat);
     const auto group = known ? _store.group(*known) : nullptr;
     if (group && !group->member) {
-      _store.client().send(api::make_object<api::joinChat>(_chat));
+      _store.client().perform(api::make_object<api::joinChat>(_chat));
     } else {
       if (known) _store.setMuted(_chat, !known->muted);
     }
@@ -3199,8 +3193,8 @@ void ChatView::send() {
     return;
   }
   // The comment goes first, then the messages to forward.
-  _store.client().send(api::make_object<api::sendMessage>(_chat, topicObject(), ReplyTo(_replyToId), nullptr, nullptr,
-                                                          InputText(text)));
+  _store.client().perform(api::make_object<api::sendMessage>(_chat, topicObject(), ReplyTo(_replyToId), nullptr,
+                                                             nullptr, InputText(text)));
   sendForward();
   setComposerText(std::string());
   _draftTimer.cancel();
@@ -3216,7 +3210,8 @@ void ChatView::send() {
 void ChatView::sendText(const std::string &text) {
   const auto known = _store.chat(_chat);
   if (!known || !_store.canWrite(*known) || text.empty()) return;
-  _store.client().send(api::make_object<api::sendMessage>(_chat, topicObject(), nullptr, nullptr, nullptr, InputText(text)));
+  _store.client().perform(
+      api::make_object<api::sendMessage>(_chat, topicObject(), nullptr, nullptr, nullptr, InputText(text)));
   if (_reachedBottom) scrollToBottom();
   else reload(0);
 }
@@ -3307,7 +3302,7 @@ void ChatView::showMessageMenu(const MessageItem &item, GtkWidget *widget, doubl
       g_object_unref(action);
     };
     add("retry", [this, id] {
-      _store.client().send(
+      _store.client().perform(
           api::make_object<api::resendMessages>(_chat, std::vector<std::int64_t>{id}, nullptr, 0));
     });
     add("reply", [this, id] {
@@ -3419,7 +3414,7 @@ void ChatView::confirmDelete(std::int64_t id, bool forAll, bool onlyForSelf) {
     if (g_strcmp0(response, "delete") != 0) return;
     // Channels and supergroups: deletion is always for everyone.
     const auto all = revoke ? bool(gtk_check_button_get_active(GTK_CHECK_BUTTON(revoke))) : forAll;
-    client.send(api::make_object<api::deleteMessages>(chat, std::vector<std::int64_t>{id}, all));
+    client.perform(api::make_object<api::deleteMessages>(chat, std::vector<std::int64_t>{id}, all));
   });
   adw_dialog_present(ADW_DIALOG(dialog), _window.widget());
 }
@@ -3536,12 +3531,9 @@ void ChatView::sendForward() {
   if (!draft) return;
   // Without the senders' names they go as copies, with their captions, as Telegram Desktop sends them. The answer
   // may come after the chat is closed: an error is told anyway.
-  _store.client().send(
+  _store.client().perform(
       api::make_object<api::forwardMessages>(_chat, topicObject(), draft->from, std::vector<std::int64_t>(draft->ids),
-                                             nullptr, !draft->names, false),
-      [](Td::ObjectPtr object) {
-        if (object && object->get_id() == api::error::ID) ShowToast(static_cast<api::error &>(*object).message_);
-      });
+                                             nullptr, !draft->names, false));
   cancelForward();
 }
 
@@ -3849,7 +3841,7 @@ void ChatView::debugEditLast() {
 
 void ChatView::debugDelete() {
   if (const auto newest = newestId()) {
-    _store.client().send(api::make_object<api::deleteMessages>(_chat, std::vector<std::int64_t>{newest}, true));
+    _store.client().perform(api::make_object<api::deleteMessages>(_chat, std::vector<std::int64_t>{newest}, true));
   }
 }
 
@@ -4203,8 +4195,8 @@ void ChatView::chooseLocation() {
 }
 
 void ChatView::sendContent(api::object_ptr<api::InputMessageContent> content) {
-  _store.client().send(api::make_object<api::sendMessage>(_chat, topicObject(), ReplyTo(_replyToId), nullptr, nullptr,
-                                                          std::move(content)));
+  _store.client().perform(api::make_object<api::sendMessage>(_chat, topicObject(), ReplyTo(_replyToId), nullptr,
+                                                             nullptr, std::move(content)));
   if (_replyToId) cancelReplyOrEdit();
   if (_reachedBottom) scrollToBottom();
   else reload(0);
@@ -4365,11 +4357,11 @@ bool ChatView::sendAttachments(const std::vector<AttachFile> &files, bool compre
       contents.push_back(AttachContent(files[i], compress, withCaption ? caption : std::string()));
     }
     if (contents.size() > 1) {
-      _store.client().send(api::make_object<api::sendMessageAlbum>(_chat, topicObject(), ReplyTo(replyTo), nullptr,
-                                                                   std::move(contents)));
+      _store.client().perform(api::make_object<api::sendMessageAlbum>(_chat, topicObject(), ReplyTo(replyTo), nullptr,
+                                                                      std::move(contents)));
     } else {
-      _store.client().send(api::make_object<api::sendMessage>(_chat, topicObject(), ReplyTo(replyTo), nullptr, nullptr,
-                                                              std::move(contents.front())));
+      _store.client().perform(api::make_object<api::sendMessage>(_chat, topicObject(), ReplyTo(replyTo), nullptr,
+                                                                 nullptr, std::move(contents.front())));
     }
   }
   // The caption came from the message field.
@@ -4384,7 +4376,7 @@ bool ChatView::sendAttachments(const std::vector<AttachFile> &files, bool compre
 
 void ChatView::cancelUpload(const MessageItem &item) {
   if (!item.data || !item.local()) return;
-  _store.client().send(api::make_object<api::deleteMessages>(_chat, std::vector<std::int64_t>{item.id()}, true));
+  _store.client().perform(api::make_object<api::deleteMessages>(_chat, std::vector<std::int64_t>{item.id()}, true));
 }
 
 void ChatView::debugAttach(const std::string &action) {

@@ -9,6 +9,7 @@
 #include "network.hpp"
 #include "notifications.hpp"
 #include "td/message_text.hpp"
+#include "td/request_errors.hpp"
 #include "td/scenario.hpp"
 #include "td/strings.hpp"
 
@@ -18,6 +19,9 @@ namespace Contrail {
 namespace {
 
 namespace api = Td::api;
+
+// As long as a toast stays up.
+constexpr auto kErrorRepeat = 5 * G_USEC_PER_SEC;
 
 std::unique_ptr<Td::Transport> MakeTransport() {
   return g_getenv("CONTRAIL_SCENARIO") ? Td::MakeScenarioTransport() : Td::MakeTdTransport();
@@ -46,8 +50,17 @@ Account::Account(Accounts &owner, int slot, const std::string &language)
     return !other || other == _call.get();
   });
   _callBackend->setChanged([this] { callChanged(); });
+  // Errors of requests that nothing else handles, and of messages that failed to go (the message shows that it
+  // failed, this says why): a toast in the window, with this account's name when another one is shown.
+  _session->client().setErrorHandler([this](api::error &error) { _owner.requestFailed(*this, error); });
   // The tray icon's badge: chats with unread messages that aren't muted, as Telegram Desktop counts them.
   _session->client().subscribe([this](api::Update &update) {
+    if (update.get_id() == api::updateMessageSendFailed::ID) {
+      if (const auto &error = static_cast<api::updateMessageSendFailed &>(update).error_) {
+        _owner.requestFailed(*this, *error);
+      }
+      return;
+    }
     if (update.get_id() != api::updateUnreadChatCount::ID) return;
     auto &data = static_cast<api::updateUnreadChatCount &>(update);
     if (!data.chat_list_ || data.chat_list_->get_id() != api::chatListMain::ID) return;
@@ -299,6 +312,19 @@ void Accounts::closed(Account &account, bool lost) {
                 + (_active->display().name.empty() ? _active->name() : _active->display().name));
     }
   });
+}
+
+void Accounts::requestFailed(const Account &account, const api::error &error) {
+  g_message("accounts: slot %d request error %d: %s", account.slot(), int(error.code_), error.message_.c_str());
+  auto text = Td::RequestErrorText(error.code_, error.message_);
+  if (text.empty()) return;
+  if (const auto name = account.name(); &account != _active && !name.empty()) text = name + ": " + text;
+  // The same error again while its toast is still up (an album, taps in a row) is the same toast.
+  const auto now = g_get_monotonic_time();
+  if (text == _lastError && now - _lastErrorTime < kErrorRepeat) return;
+  _lastError = text;
+  _lastErrorTime = now;
+  _window.showToast(text);
 }
 
 void Accounts::unreadChanged() {

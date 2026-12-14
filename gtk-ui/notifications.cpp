@@ -446,8 +446,8 @@ void Notifier::reply(const Group &group, const std::string &text) {
       : api::make_object<api::inputMessageReplyToMessage>(newest.message, nullptr, 0, std::string());
   auto content = api::make_object<api::inputMessageText>(
       api::make_object<api::formattedText>(text, std::vector<api::object_ptr<api::textEntity>>()), nullptr, false);
-  _store.client().send(api::make_object<api::sendMessage>(group.chat, std::move(topic), std::move(replyTo), nullptr,
-                                                          nullptr, std::move(content)));
+  _store.client().perform(api::make_object<api::sendMessage>(group.chat, std::move(topic), std::move(replyTo), nullptr,
+                                                             nullptr, std::move(content)));
   g_message("notify: replied chat=%lld", static_cast<long long>(group.chat));
   markRead(group);
 }

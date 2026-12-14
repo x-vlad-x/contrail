@@ -437,7 +437,7 @@ bool VoiceRecorder::complete(Pending &pending, bool send) {
                      : nullptr;
     auto voice = api::make_object<api::inputVoiceNote>(api::make_object<api::inputFileLocal>(pending.path), seconds,
                                                        waveform);
-    _store.client().send(api::make_object<api::sendMessage>(
+    _store.client().perform(api::make_object<api::sendMessage>(
         pending.chat, std::move(topic), std::move(reply), nullptr, nullptr,
         api::make_object<api::inputMessageVoiceNote>(std::move(voice), nullptr, nullptr)));
     _lastSent = "sent=" + std::to_string(seconds) + "s waveform=" + std::to_string(waveform.size());

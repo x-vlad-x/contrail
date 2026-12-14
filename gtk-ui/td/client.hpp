@@ -53,6 +53,13 @@ class Client final {
   // The answer comes on the main thread, unless the lifetime has ended by then. An error is an api::error.
   void send(FunctionPtr function, Handler handler, const Lifetime &lifetime);
   void send(FunctionPtr function, Handler handler = nullptr);
+  // What the user asked for when nothing waits for the answer: an error still goes to the error handler, even after
+  // the view that asked has closed.
+  void perform(FunctionPtr function) {
+    send(std::move(function), [this](ObjectPtr object) {
+      if (object && object->get_id() == api::error::ID) reportError(static_cast<api::error &>(*object));
+    });
+  }
 
   // Typed answer: `done` gets the object, `failed` (optional) the error, with FLOOD_WAIT and the like already told
   // to the error handler set by setErrorHandler() when `failed` is empty.
@@ -104,7 +111,7 @@ class Client final {
   std::function<void(api::error &)> _errorHandler;
 };
 
-// The number of seconds of a FLOOD_WAIT_n error, 0 for any other.
+// The number of seconds of a FLOOD_WAIT_n error or TDLib's "Too Many Requests: retry after n", 0 for any other.
 [[nodiscard]] int FloodWaitSeconds(const std::string &message);
 
 }  // namespace Contrail::Td

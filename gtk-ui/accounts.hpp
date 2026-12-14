@@ -9,6 +9,7 @@
 #include "td/session.hpp"
 #include "td/store.hpp"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
@@ -120,6 +121,7 @@ class Accounts final {
  private:
   friend class Account;
   void closed(Account &account, bool lost);
+  void requestFailed(const Account &account, const Td::api::error &error);
   void unreadChanged();
   Account &start(int slot);
   void activate(Account &account);
@@ -134,6 +136,8 @@ class Accounts final {
   Account *_active = nullptr;
   int _previousSlot = 0;  // The account shown before the active one: where a given-up sign-in leads back.
   int _duplicateSlot = 0;  // Signed out as the same user as another account: said already, no second toast.
+  std::string _lastError;  // The last error's toast, and when it was shown.
+  std::int64_t _lastErrorTime = 0;
   const std::shared_ptr<char> _alive = std::make_shared<char>();
 };
 

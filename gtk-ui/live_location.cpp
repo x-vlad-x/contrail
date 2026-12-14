@@ -141,7 +141,7 @@ void LiveLocations::stop(Td::ChatId chat, std::int64_t id) {
   forget(chat, id);
   g_message("Live locations: stopping %lld/%lld", (long long)chat, (long long)(id >> 20));
   // Without a location: the server ends it, and the message stays where it was last.
-  _store->client().send(api::make_object<api::editMessageLiveLocation>(chat, id, nullptr, nullptr));
+  _store->client().perform(api::make_object<api::editMessageLiveLocation>(chat, id, nullptr, nullptr));
 }
 
 void LiveLocations::stopAll() {
