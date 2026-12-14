@@ -47,7 +47,9 @@ class OpenAlAudioDevice : public webrtc::AudioDeviceModule {
   ~OpenAlAudioDevice() override;
 
   // Empty means the system's default. Applied by SetPlayoutDevice and SetRecordingDevice, or the next open.
-  void setPlayoutDeviceId(std::string id);
+  // The output is the sound server's description of it: OpenAL's id for it is looked up on the thread that opens
+  // the device, never on the caller's (the first OpenAL call can hang in OpenAL's own setup, #29).
+  void setPlayoutDescription(std::string description);
   void setRecordingDeviceId(std::string id);
 
   // Test only: the queue as it was before it could grow, to show what the growth is worth.
@@ -190,7 +192,7 @@ class OpenAlAudioDevice : public webrtc::AudioDeviceModule {
   std::shared_ptr<Data> _data;
 
   mutable std::mutex _deviceIdsMutex;
-  std::string _playoutDeviceId;
+  std::string _playoutDescription;
   std::string _recordingDeviceId;
   int _fixedPlayoutQueue = 0;
 

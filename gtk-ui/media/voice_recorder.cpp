@@ -32,6 +32,7 @@ struct VoiceRecorder::Shared {
   int level = 0;
   std::vector<std::uint16_t> peaks;  // Read once the thread is done.
   bool failed = false;
+  bool opened = false;  // The microphone and the file are open: there is a recording to finish.
   bool done = false;  // The thread has nothing more to do with the file.
   // Set by the main thread when it gave up waiting: the thread deletes the file it may still write.
   bool abandoned = false;
@@ -263,6 +264,10 @@ void RecordInto(const std::shared_ptr<VoiceRecorder::Shared> &shared, const std:
     failed();
     return;
   }
+  {
+    std::lock_guard lock(shared->mutex);
+    shared->opened = true;
+  }
   auto chunk = std::vector<std::int16_t>();
   auto peaks = std::vector<std::uint16_t>();
   auto peak = 0;
@@ -378,7 +383,13 @@ bool VoiceRecorder::start(Td::ChatId chat, std::int32_t topic, std::int64_t repl
 
 bool VoiceRecorder::finish(bool send) {
   if (!_shared) return true;
-  const auto ended = stopThread(send ? kFinishWait : WorkerThread::kDefaultWait);
+  // A microphone still opening (OpenAL can hang in its first setup) has nothing to finish yet: no long wait for it.
+  auto opened = false;
+  {
+    std::lock_guard lock(_shared->mutex);
+    opened = _shared->opened;
+  }
+  const auto ended = stopThread(send && opened ? kFinishWait : WorkerThread::kDefaultWait);
   auto pending = Pending{std::exchange(_shared, nullptr), _path, _chat, _topic, _replyTo,
                          g_get_monotonic_time() + kPendingWait};
   chatAction(false);

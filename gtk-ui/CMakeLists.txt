@@ -191,6 +191,8 @@ if (CONTRAIL_TESTS)
   add_executable(worker-thread-test ${ROOT}/tests/worker-thread.cpp)
   target_link_libraries(worker-thread-test PRIVATE contrail_core)
   target_compile_options(worker-thread-test PRIVATE -UNDEBUG)
+  # OpenAL stuck in its first setup, for tools/td-ui-test.sh.
+  add_library(openal-hang SHARED ${ROOT}/tests/openal-hang.c)
   target_compile_definitions(td-message-text-test PRIVATE
     TD_API_TL="${ROOT}/deps-td/src/td/generate/scheme/td_api.tl")
 endif()
