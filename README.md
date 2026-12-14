@@ -293,10 +293,16 @@ gestures. TDLib writes to `~/.local/share/contrail-td/app.log`.
 ### Tests
 
 Build the test executables by passing `test` to `build-env/build-td.sh x86_64` in the desktop build
-container. Run the scripted UI suite on an Xvfb display with ImageMagick and FFmpeg.
+container, with `CONTRAIL_SANITIZE=ON` in its environment to build them with ASan and UBSan, and run
+them with `ctest` (`paste-test` needs a display: run `ctest` under `xvfb-run -a`). Run the scripted UI
+suite on an Xvfb display with ImageMagick and FFmpeg. GitHub Actions does both for every pull request
+(`.github/workflows/ci.yml`); `tools/ci-local.sh` runs the same in podman, on the committed HEAD, before
+a push (`asan` or `ui` for one of its two jobs).
 
 ```bash
+ctest --test-dir build-td/x86_64 --output-on-failure
 tools/td-ui-test.sh build-td/x86_64/contrail
+tools/ci-local.sh
 ```
 
 The launcher, the migration from the SSH install, the release metadata and the release tooling have their

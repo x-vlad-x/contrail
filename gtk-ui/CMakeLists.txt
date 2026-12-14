@@ -10,6 +10,15 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 if (NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE RelWithDebInfo)
 endif()
+# AddressSanitizer and UndefinedBehaviorSanitizer for everything built here (TDLib stays as it was built);
+# undefined behaviour stops the program, as a memory error does. TDLib and WebRTC are built without RTTI,
+# which UBSan's check of virtual calls (vptr) needs.
+option(CONTRAIL_SANITIZE "Build with ASan and UBSan" OFF)
+if (CONTRAIL_SANITIZE)
+  add_compile_options(-fsanitize=address,undefined -fno-sanitize=vptr -fno-sanitize-recover=undefined
+    -fno-omit-frame-pointer)
+  add_link_options(-fsanitize=address,undefined)
+endif()
 
 set(CONTRAIL_TD_DIR "" CACHE PATH "deps-td from build-env/build-tdlib.sh")
 set(TELEGRAM_API_ID "" CACHE STRING "From my.telegram.org")
@@ -248,6 +257,19 @@ endif()
 if (CONTRAIL_TESTS)
   add_executable(call-shell-test ${ROOT}/tests/td/call-shell-test.cpp)
   target_link_libraries(call-shell-test PRIVATE contrail_core)
+endif()
+# ctest runs every test built here. paste-test needs a display: without one it is skipped (77). With one, the
+# display's libraries (Mesa, fontconfig) keep memory they never free: no leak check there, as in test-gtk.sh.
+if (CONTRAIL_TESTS)
+  enable_testing()
+  get_property(_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+  foreach(_target IN LISTS _targets)
+    get_target_property(_type ${_target} TYPE)
+    if (_type STREQUAL EXECUTABLE AND NOT _target STREQUAL contrail)
+      add_test(NAME ${_target} COMMAND ${_target})
+    endif()
+  endforeach()
+  set_tests_properties(paste-test PROPERTIES SKIP_RETURN_CODE 77 ENVIRONMENT ASAN_OPTIONS=detect_leaks=0)
 endif()
 # What the packages install (tools/package.py).
 include(${ROOT}/packaging/install.cmake)

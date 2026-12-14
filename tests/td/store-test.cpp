@@ -241,7 +241,9 @@ void UnreadChatsReachTheList() {
 
 void ListDates() {
   const auto now = Td::Now();
-  g_assert_cmpstr(Td::FormatListDate(now).c_str(), ==, Td::FormatTime(now).c_str());
+  const auto today = Td::FormatListDate(now);
+  const auto time = Td::FormatTime(now);
+  g_assert_cmpstr(today.c_str(), ==, time.c_str());
   // Three days back it is a weekday, a month back a date with digits.
   const auto weekday = Td::FormatListDate(now - 3 * 86400);
   g_assert_cmpuint(weekday.size(), ==, 3);

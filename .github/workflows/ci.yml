@@ -1,0 +1,121 @@
+# Builds Contrail on x86_64 in the Debian of the release containers and runs its tests: the unit tests with
+# ASan and UBSan, and the chat behaviour on the scenario transport (tools/td-ui-test.sh) without them.
+# Calls are built without sound and video (no WebRTC here), so call-media-test is not built.
+# tools/ci-local.sh runs the same in podman before a push.
+name: CI
+
+# Changes to the README, docs/ and screenshots/ alone don't run it: nothing built or tested reads them.
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['README.md', 'docs/**', 'screenshots/**']
+  pull_request:
+    branches: [main]
+    paths-ignore: ['README.md', 'docs/**', 'screenshots/**']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tdlib:
+    name: TDLib
+    runs-on: ubuntu-24.04
+    container: docker.io/library/debian:trixie-20261005
+    outputs:
+      key: ${{ steps.key.outputs.key }}
+    steps:
+      - name: Install the build tools
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build gperf git ca-certificates libssl-dev zlib1g-dev
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # TDLib's pinned commit, the rest of build-env/build-tdlib.sh (its flags) and the image above decide the build.
+      - id: key
+        name: Cache key
+        run: |
+          commit=$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' build-env/build-tdlib.sh)
+          echo "key=tdlib-x86_64-$commit-${{ hashFiles('build-env/build-tdlib.sh') }}-trixie-20261005" >> "$GITHUB_OUTPUT"
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps-td
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - name: Build TDLib
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          ln -s "$GITHUB_WORKSPACE" /src
+          build-env/build-tdlib.sh x86_64
+          # Kept: the libraries, the headers and the generated sources.
+          rm -rf deps-td/host
+          find deps-td/x86_64 \( -name '*.o' -o -name CMakeFiles \) -prune -exec rm -rf {} +
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps-td
+          key: ${{ steps.key.outputs.key }}
+
+  test:
+    name: ${{ matrix.sanitize == 'ON' && 'Tests with ASan and UBSan' || 'Tests and the UI suite' }}
+    needs: tdlib
+    runs-on: ubuntu-24.04
+    container: docker.io/library/debian:trixie-20261005
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitize: ['ON', 'OFF']
+    steps:
+      - name: Install the build and test dependencies
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkgconf git ca-certificates python3 libssl-dev zlib1g-dev \
+            libgtk-4-dev libadwaita-1-dev libjpeg-dev libpng-dev libjson-glib-dev libshumate-dev \
+            libgtk4-layer-shell-dev libavformat-dev libavcodec-dev libswresample-dev libswscale-dev \
+            libavutil-dev libopenal-dev \
+            xvfb xauth dbus-daemon libglib2.0-bin imagemagick ffmpeg python3-xlib \
+            python3-gi adwaita-icon-theme librsvg2-common fonts-noto-core
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: deps-td
+          key: ${{ needs.tdlib.outputs.key }}
+          fail-on-cache-miss: true
+      - name: Build
+        env:
+          BUILD_DIR: build-td/ci
+          CONTRAIL_SANITIZE: ${{ matrix.sanitize }}
+        run: |
+          ln -s "$GITHUB_WORKSPACE" /src
+          # The scenario transport never reaches Telegram: placeholders do for the API credentials.
+          printf 'TELEGRAM_API_ID=1\nTELEGRAM_API_HASH=placeholder\n' > api-credentials.env
+          build-env/build-td.sh x86_64 test
+      - name: Unit tests
+        run: xvfb-run -a ctest --test-dir build-td/ci --output-on-failure --no-tests=error
+      - name: Host tests (tools/test-gtk.sh)
+        if: matrix.sanitize == 'ON'
+        # GTK warns without a session bus and the accessibility bus, and the tests stop at a warning.
+        run: GTK_A11Y=none dbus-run-session -- xvfb-run -a tools/test-gtk.sh
+      - name: Python tests
+        if: matrix.sanitize == 'OFF'
+        # The checkout belongs to the runner's user, not to root: git lists its files once told it is safe.
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          python3 -m unittest discover -v tests
+      - name: UI suite (tools/td-ui-test.sh)
+        if: matrix.sanitize == 'OFF'
+        # A failure keeps its log and screenshots in TMPDIR, uploaded below.
+        run: |
+          mkdir ui-work
+          TMPDIR=$PWD/ui-work tools/td-ui-test.sh build-td/ci/contrail
+      - if: failure() && matrix.sanitize == 'OFF'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-suite
+          path: ui-work
+          if-no-files-found: ignore

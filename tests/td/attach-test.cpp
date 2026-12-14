@@ -79,11 +79,14 @@ AttachFile Of(AttachType type, const char *name = "f", bool ogg = false) {
 }
 
 void TestRefusal() {
-  g_assert_cmpstr(AttachRefusal(Text("note.txt", "hello"), false).c_str(), ==, "");
+  const auto text = AttachRefusal(Text("note.txt", "hello"), false);
+  g_assert_cmpstr(text.c_str(), ==, "");
   const auto empty = AttachRefusal(Text("empty.txt", ""), false);
   g_assert_true(empty.find("empty.txt") != std::string::npos && empty.find("empty") != std::string::npos);
-  g_assert_cmpstr(AttachRefusal(Directory(), false).c_str(), !=, "");
-  g_assert_cmpstr(AttachRefusal(PathOf("missing.txt"), false).c_str(), !=, "");
+  const auto directory = AttachRefusal(Directory(), false);
+  g_assert_cmpstr(directory.c_str(), !=, "");
+  const auto missing = AttachRefusal(PathOf("missing.txt"), false);
+  g_assert_cmpstr(missing.c_str(), !=, "");
 }
 
 void TestPhoto() {
