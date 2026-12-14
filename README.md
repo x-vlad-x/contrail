@@ -280,7 +280,9 @@ Telegram Desktop settings, if there are any (`gtk-ui/legacy_settings.cpp`).
 ### Testing on the phone
 
 Start the development build with `CONTRAIL_DEBUG=1 contrail-td` from a terminal on the phone.
-On the build machine, `tools/phone.sh` sends commands to it over D-Bus.
+On the build machine, `tools/phone.sh` sends commands to it over D-Bus. Only the development and test
+builds have these debug actions and the scripted transport (`CONTRAIL_SCENARIO`): the release packages
+are built without them (`CONTRAIL_TEST_HOOKS` in `gtk-ui/CMakeLists.txt`).
 
 ```bash
 tools/phone.sh td-cmd 'list-do 0 saved'

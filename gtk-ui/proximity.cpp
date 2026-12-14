@@ -1,5 +1,6 @@
 #include "proximity.hpp"
 #include "app.hpp"
+#include "test_hooks.hpp"
 
 namespace Contrail {
 namespace {
@@ -17,7 +18,7 @@ bool Property(GDBusProxy *proxy, const char *name) {
 
 bool Cancelled(GError *error) {
   const auto result = g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED);
-  if (error && !result && g_getenv("CONTRAIL_DEBUG")) g_message("Proximity: %s", error->message);
+  if (error && !result && DebugMode()) g_message("Proximity: %s", error->message);
   return result;
 }
 
@@ -98,7 +99,7 @@ void Proximity::claimed(bool success) {
     release();
     return;
   }
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("Proximity sensor claimed");
+  if (DebugMode()) g_message("Proximity sensor claimed");
   setNear(Property(_sensor, "ProximityNear"));
 }
 
@@ -118,7 +119,7 @@ void Proximity::propertiesChanged(GVariant *changed) {
 void Proximity::setNear(bool near) {
   if (_near == near) return;
   _near = near;
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("Proximity: %s", near ? "near" : "far");
+  if (DebugMode()) g_message("Proximity: %s", near ? "near" : "far");
   _changed(near);
 }
 

@@ -1,4 +1,5 @@
 #include "location.hpp"
+#include "test_hooks.hpp"
 
 #include <gio/gio.h>
 
@@ -391,7 +392,7 @@ void LocationService::release(int id) {
 
 void LocationService::start() {
   // The scenario transport has no device to ask: positions come from the debug command loc-fix.
-  if (g_getenv("CONTRAIL_SCENARIO")) {
+  if (ScenarioMode()) {
     _scripted = true;
     g_message("Location: started (scenario)");
     return;

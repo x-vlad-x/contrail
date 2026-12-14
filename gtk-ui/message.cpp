@@ -1,5 +1,6 @@
 #include "message.hpp"
 
+#include "test_hooks.hpp"
 #include "touch_actions.hpp"
 
 #include "bot_buttons.hpp"
@@ -347,7 +348,7 @@ void DecodeInPool(gpointer data, gpointer lane) {
   auto &counter = inLarge ? DecodesInLarge : DecodesInPool;
   if (!g_task_return_error_if_cancelled(task)) {
     auto &decode = DecodeOf(task);
-    static const auto debug = g_getenv("CONTRAIL_DEBUG") != nullptr;
+    static const auto debug = DebugMode();
     const auto start = debug ? g_get_monotonic_time() : 0;
     auto deferred = false;
     auto *pixbuf = DecodePictureFile(decode.path.c_str(), decode.width, decode.height,
@@ -1933,7 +1934,7 @@ void MessageWidget::setPicturesNear(bool near) {
     if (near) {
       LoadPicture(cell->picture, cell->sourcePath, PictureQuality(cell->sourceQuality));
     } else {
-      if (g_getenv("CONTRAIL_DEBUG")) g_debug("Picture: dropped %s", cell->sourcePath.c_str());
+      if (DebugMode()) g_debug("Picture: dropped %s", cell->sourcePath.c_str());
       DropPicture(cell->picture);
     }
   }

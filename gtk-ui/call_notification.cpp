@@ -1,6 +1,7 @@
 #include "call_notification.hpp"
 
 #include "app.hpp"
+#include "test_hooks.hpp"
 
 #include "td/strings.hpp"
 
@@ -174,7 +175,7 @@ void CallNotification::sent(guint32 id) {
 
 void CallNotification::invoked(guint32 id, const char *action) {
   if (!id || id != _id || !action) return;
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("Call notification: %s", action);
+  if (DebugMode()) g_message("Call notification: %s", action);
   const auto is = [&](const char *name) { return g_strcmp0(action, name) == 0; };
   // Not within the signal: answering or hanging up replaces or closes this notification.
   if (is(kAccept) && _callbacks.accept) _callbacks.accept();

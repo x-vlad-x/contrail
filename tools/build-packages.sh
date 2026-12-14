@@ -9,7 +9,8 @@
 # for development and tests is build-env/build-td.sh.
 # CONTRAIL_FLAVOUR=devel (default) makes the test version on TDLib, which installs next to the stable Contrail
 # ("Contrail TDLib", io.github.x_vlad_x.Contrail.Devel, the package contrail-td); CONTRAIL_FLAVOUR=stable makes it
-# under Contrail's own ID and names.
+# under Contrail's own ID and names. Only the test version has the debug actions and the scripted transport
+# (CONTRAIL_DEBUG, CONTRAIL_SCENARIO; tools/smoke-test.sh drives it with them): the release leaves them out.
 # TDLib is pinned in build-env/build-tdlib.sh; its sources are in deps-td/src (cloned there when missing; TD_DIR
 # names another deps-td, for example the main checkout's from a git worktree). It is built in the package
 # container, into deps-td-pkg/.
@@ -35,10 +36,11 @@ case "$TARGET" in aarch64|all) ;; *) sed -n '2,28p' "$0" >&2; exit 2 ;; esac
 
 FLAVOUR="${CONTRAIL_FLAVOUR:-devel}"
 case "$FLAVOUR" in
-  devel) APP_ID=io.github.x_vlad_x.Contrail.Devel APP_NAME="Contrail TDLib" DATA_NAME=contrail-td/app COMMAND=contrail-td ;;
+  devel) APP_ID=io.github.x_vlad_x.Contrail.Devel APP_NAME="Contrail TDLib" DATA_NAME=contrail-td/app COMMAND=contrail-td
+    TEST_HOOKS=ON ;;
   # The account of the version on TDLib lives beside 0.3's Telegram Desktop data (contrail-data/tdata), which
   # stays for going back.
-  stable) APP_ID=io.github.x_vlad_x.Contrail APP_NAME=Contrail DATA_NAME=contrail-data/td COMMAND=contrail ;;
+  stable) APP_ID=io.github.x_vlad_x.Contrail APP_NAME=Contrail DATA_NAME=contrail-data/td COMMAND=contrail TEST_HOOKS=OFF ;;
   *) echo "CONTRAIL_FLAVOUR is devel or stable" >&2; exit 2 ;;
 esac
 TDLIB_COMMIT=$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' build-env/build-tdlib.sh)
@@ -140,9 +142,11 @@ build_target() {
     -DTELEGRAM_API_ID="$TELEGRAM_API_ID" -DTELEGRAM_API_HASH="$TELEGRAM_API_HASH" \
     -DCONTRAIL_APP_ID="$APP_ID" -DCONTRAIL_APP_NAME="$APP_NAME" -DCONTRAIL_DATA_NAME="$DATA_NAME" \
     -DCONTRAIL_COMMAND="$COMMAND" -DCONTRAIL_BUNDLE_RPATH=ON -DCONTRAIL_TESTS=OFF -DCONTRAIL_CALLS:BOOL="$CALLS" \
+    -DCONTRAIL_TEST_HOOKS="$TEST_HOOKS" \
     -DCONTRAIL_CALL_DEPS="/src/$deps/prefix" -DCONTRAIL_TGCALLS_DIR="$TGCALLS" >/dev/null
   in_container "$image" none ninja -C "$build" -j"$JOBS" contrail
   in_container "$image" none tools/check-hardening.sh "$build/contrail"
+  tools/check-test-hooks.sh "$build/contrail" "$([[ $TEST_HOOKS == ON ]] && echo present || echo absent)"
   log "Packages ($arch)"
   python3 tools/package.py --arch "$arch" --container "$image" --api "$API_KIND" --tdlib-commit "$TDLIB_COMMIT" \
     --flavour "$FLAVOUR" ${CONTRAIL_FORMATS:+--formats "$CONTRAIL_FORMATS"}

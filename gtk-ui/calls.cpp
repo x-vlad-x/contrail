@@ -1,6 +1,7 @@
 #include "calls.hpp"
 #include "accounts.hpp"
 #include "call_camera.hpp"
+#include "test_hooks.hpp"
 
 #include "main_window.hpp"
 #include "layout.hpp"
@@ -60,7 +61,7 @@ std::string CallErrorText(const std::string &error, const std::string &user) {
 }
 
 std::vector<Calls::Camera> Cameras() {
-  if (g_getenv("CONTRAIL_SCENARIO")) return {{"scenario-front", "Front"}, {"scenario-back", "Back"}};
+  if (ScenarioMode()) return {{"scenario-front", "Front"}, {"scenario-back", "Back"}};
   return Calls::Cameras();
 }
 } // namespace
@@ -464,7 +465,7 @@ void CallView::updateLockScreen() {
 void CallView::updateTone() {
   const auto &call = _backend.snapshot();
   if (call.stage == S::Incoming && _toneStage != S::Incoming) _systemRinger = SystemRingtone();
-  if (_tones && !g_getenv("CONTRAIL_SCENARIO")) {
+  if (_tones && !ScenarioMode()) {
     using Tone = Calls::Tone;
     const auto wasWaiting = _toneStage == S::Incoming || _toneStage == S::Requesting || _toneStage == S::Ringing;
     const auto waiting = call.stage == S::Incoming || call.stage == S::Requesting || call.stage == S::Ringing;
@@ -548,7 +549,7 @@ void CallView::debug(const std::string &action, const std::string &argument) {
     for (const auto &output : _audio.outputs()) g_message("call-output: id=%s kind=%d device=%s", output.id.c_str(),
         int(output.kind), output.device.c_str());
   } else if (action == "rate") _backend.rate(std::atoi(argument.c_str()), "Scenario feedback");
-  else if (g_getenv("CONTRAIL_SCENARIO") && action != "state") {
+  else if (ScenarioMode() && action != "state") {
     _store.client().send(Td::api::make_object<Td::api::getOption>("contrail_call_" + action));
   }
   const auto &call = _backend.snapshot();

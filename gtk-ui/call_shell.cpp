@@ -1,6 +1,7 @@
 #include "call_shell.hpp"
 
 #include "app.hpp"
+#include "test_hooks.hpp"
 
 namespace Contrail {
 namespace {
@@ -73,7 +74,7 @@ void ScreenLock::watch(const char *session) {
 void ScreenLock::set(bool locked) {
   if (_locked == locked) return;
   _locked = locked;
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("Screen %s", locked ? "locked" : "unlocked");
+  if (DebugMode()) g_message("Screen %s", locked ? "locked" : "unlocked");
   if (_changed) _changed(locked);
 }
 

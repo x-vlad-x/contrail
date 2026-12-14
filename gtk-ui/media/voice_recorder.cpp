@@ -1,6 +1,7 @@
 #include "media/voice_recorder.hpp"
 
 #include "td/session.hpp"
+#include "test_hooks.hpp"
 
 extern "C" {
 #include <libavcodec/avcodec.h>
@@ -60,7 +61,7 @@ constexpr auto kKeepFiles = gint64(7) * 24 * 3600 * G_USEC_PER_SEC;
 
 // The scenario's microphone (CONTRAIL_SCENARIO_MICROPHONE=1): a tone that swells, at the pace a microphone gives.
 bool ScenarioMicrophone() {
-  static const auto result = g_getenv("CONTRAIL_SCENARIO_MICROPHONE") != nullptr;
+  static const auto result = ScenarioMode() && g_getenv("CONTRAIL_SCENARIO_MICROPHONE") != nullptr;
   return result;
 }
 

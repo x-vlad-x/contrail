@@ -12,6 +12,7 @@
 #include "td/request_errors.hpp"
 #include "td/scenario.hpp"
 #include "td/strings.hpp"
+#include "test_hooks.hpp"
 
 #include <algorithm>
 
@@ -24,7 +25,18 @@ namespace api = Td::api;
 constexpr auto kErrorRepeat = 5 * G_USEC_PER_SEC;
 
 std::unique_ptr<Td::Transport> MakeTransport() {
-  return g_getenv("CONTRAIL_SCENARIO") ? Td::MakeScenarioTransport() : Td::MakeTdTransport();
+#ifdef CONTRAIL_TEST_HOOKS
+  if (ScenarioMode()) return Td::MakeScenarioTransport();
+#endif
+  return Td::MakeTdTransport();
+}
+
+// The scenario's calls have sound and pictures of their own.
+CallBackend::Factory MediaFactory() {
+#ifdef CONTRAIL_TEST_HOOKS
+  if (ScenarioMode()) return Calls::MakeScenarioMedia;
+#endif
+  return Calls::StartMedia;
 }
 
 }  // namespace
@@ -43,8 +55,7 @@ Account::Account(Accounts &owner, int slot, const std::string &language)
   _network = std::make_unique<NetworkWatch>(_session->client());
   _live = std::make_unique<LiveLocations>();
   _live->setStore(_store.get());
-  _callBackend = std::make_unique<CallBackend>(_session->client(),
-      g_getenv("CONTRAIL_SCENARIO") ? Calls::MakeScenarioMedia : Calls::StartMedia);
+  _callBackend = std::make_unique<CallBackend>(_session->client(), MediaFactory());
   _callBackend->setCanStart([this] {
     const auto other = _owner.activeCall();
     return !other || other == _call.get();

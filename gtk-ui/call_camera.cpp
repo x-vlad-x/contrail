@@ -1,5 +1,6 @@
 #include "call_camera.hpp"
 #include "td/session.hpp"
+#include "test_hooks.hpp"
 #include <glib.h>
 #include <algorithm>
 
@@ -17,7 +18,7 @@ std::string Lower(const std::string &value) {
 std::string PreferredCallCamera(const std::vector<Calls::Camera> &cameras) {
   if (cameras.empty()) return {};
   auto saved = std::string();
-  if (!g_getenv("CONTRAIL_SCENARIO")) {
+  if (!ScenarioMode()) {
     auto *settings = g_key_file_new();
     if (g_key_file_load_from_file(settings, CameraFile().c_str(), G_KEY_FILE_NONE, nullptr)) {
       auto *id = g_key_file_get_string(settings, "camera", "device", nullptr);
@@ -45,7 +46,7 @@ std::string NextCallCamera(const std::vector<Calls::Camera> &cameras, const std:
 }
 
 void RememberCallCamera(const std::string &id) {
-  if (id.empty() || g_getenv("CONTRAIL_SCENARIO")) return;
+  if (id.empty() || ScenarioMode()) return;
   if (g_mkdir_with_parents(Td::DataDirectory().c_str(), 0700) != 0) return;
   auto *settings = g_key_file_new();
   g_key_file_set_string(settings, "camera", "device", id.c_str());

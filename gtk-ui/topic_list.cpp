@@ -2,6 +2,7 @@
 
 #include "main_window.hpp"
 #include "scroll_helpers.hpp"
+#include "test_hooks.hpp"
 #include "touch_actions.hpp"
 #include "td/chat_row.hpp"
 #include "td/dates.hpp"
@@ -292,7 +293,7 @@ void TopicList::refresh() {
   setCurrent(_current);
   const auto loaded = _store.topicsLoaded(_chat) || !_rows.empty();
   gtk_stack_set_visible_child_name(GTK_STACK(_stack), loaded ? "list" : "loading");
-  if (g_getenv("CONTRAIL_DEBUG")) g_message("Topics: %d", int(_rows.size()));
+  if (DebugMode()) g_message("Topics: %d", int(_rows.size()));
 }
 
 void TopicList::chatChanged() {

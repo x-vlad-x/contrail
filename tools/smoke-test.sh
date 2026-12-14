@@ -3,7 +3,10 @@
 # "furios", reached over SSH), the way users install them. The program runs on the scripted transport (a made-up
 # account, nothing reaches Telegram), on a virtual X display, with a session bus and a home of its own: the screen,
 # the account and the data of the Contrail already on the phone stay as they are.
-# CONTRAIL_FLAVOUR (devel by default, as in tools/build-packages.sh) picks the packages.
+# CONTRAIL_FLAVOUR (devel by default, as in tools/build-packages.sh) picks the packages. The release
+# (CONTRAIL_FLAVOUR=stable) has no debug actions and no scripted transport: it is started with the variables that
+# would switch them on, without network, and must show no debug action and quit cleanly (SMOKE_HOOKS=absent in
+# tests/smoke/run-demo.sh); the test version, the same program otherwise, goes through the screens.
 #
 #   tools/smoke-test.sh deb       installed with apt (sudo) with the dependencies it declares, checked, then removed
 #                                 with what it brought in, unless it was installed before
@@ -28,6 +31,9 @@ print(package.package_file(sys.argv[2], 'aarch64', package.package_version(sys.a
 }
 rsh() { ssh -o BatchMode=yes -o ConnectTimeout=10 "$PHONE" "$@"; }
 REMOTE=.cache/contrail-smoke
+# The release runs on TDLib: the whole run goes into a network namespace of its own (the same user), off the network.
+HOOKS=present OFFLINE=
+if [[ $FLAVOUR == stable ]]; then HOOKS=absent OFFLINE="unshare --map-current-user --net"; fi
 
 prepare() {
   rsh "mkdir -p $REMOTE && rm -rf $REMOTE/out && mkdir -p $REMOTE/out"
@@ -39,7 +45,8 @@ prepare() {
 demo() {
   local out=$1; shift
   local status=0
-  rsh "SMOKE_DARK='${SMOKE_DARK:-}' SMOKE_SETTLE='${SMOKE_SETTLE:-8}' sh $REMOTE/run-demo.sh $REMOTE/out/$out $APP_ID $*" \
+  rsh "SMOKE_HOOKS=$HOOKS SMOKE_DARK='${SMOKE_DARK:-}' SMOKE_SETTLE='${SMOKE_SETTLE:-8}' \
+    $OFFLINE sh $REMOTE/run-demo.sh $REMOTE/out/$out $APP_ID $*" \
     < /dev/null || status=$?
   rm -rf "out/smoke/$out" && mkdir -p out/smoke
   scp -q -r "$PHONE:$REMOTE/out/$out" out/smoke/ || true
@@ -96,7 +103,9 @@ smoke_flatpak() {
     echo "No launcher in the exported desktop entry" >&2
     status=1
   else
-    demo "$out" "$fp run --socket=x11 --nosocket=wayland --env=GDK_BACKEND=x11 --command=$launcher $APP_ID" || status=$?
+    # The release is given the variables as the test version is, in so many words.
+    demo "$out" "$fp run --socket=x11 --nosocket=wayland --env=GDK_BACKEND=x11 \
+      ${OFFLINE:+--env=CONTRAIL_DEBUG=1 --env=CONTRAIL_SCENARIO=1} --command=$launcher $APP_ID" || status=$?
   fi
   [[ -z $isolated ]] || rsh "rm -rf $REMOTE/flatpak-user"
   return $status
