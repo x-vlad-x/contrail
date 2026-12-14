@@ -50,6 +50,8 @@
 #      Back to the number typed, a proxy's link asked about at once, the same list after the sign-in; an account
 #      added starts with them and keeps its own, its sign-in given up with them open; a server with markup in its
 #      name shown as it is; the proxy button on the code, password and name pages, Back from the proxies to them.
+#   17g. failed sends and requests: a toast says why, in the language pack's words (FLOOD_WAIT with its time), once
+#      for the same error in a row, with the account's name when another account is shown; nothing left as sending.
 #   17f. sound stuck in OpenAL's first setup (tests/openal-hang.c, as in the Flatpak on FuriOS): a voice message,
 #      a recording, call tones and account switches while they hang leave the interface answering, and the
 #      interface asks OpenAL nothing itself.
@@ -1712,6 +1714,49 @@ section_account_recording() {
   echo "   ok"
 }
 section_account_recording
+
+# Errors of what the user did that nothing else answers (#39): a toast in the language pack's words, once for the same
+# error in a row, with the account's name when another one is shown; a send that fails isn't left as being sent.
+section_request_errors() {
+  echo "17g. Failed sends and requests told as toasts"
+  start 120
+  told() { grep -cF "toast: $1" "$WORK/log.txt" || true; }
+  local flood='Too many tries. Please try again later.'
+  c 'chat 0' 3
+  local messages
+  messages=$(state messages)
+  # Refused at once: no message is left behind, the toast says why, and the same again in a row says it once.
+  c 'send /reject FLOOD_WAIT_30' 1
+  (( $(told "$flood (30 seconds)") == 1 )) || fail "no toast for a refused send: $(grep 'toast:' "$WORK/log.txt" | tail -1)"
+  (( $(state messages) == messages )) || fail "a refused send left a message"
+  c 'send /reject FLOOD_WAIT_30' 1
+  (( $(told "$flood (30 seconds)") == 1 )) || fail "the same error twice in a row, two toasts"
+  c 'send /reject CHAT_WRITE_FORBIDDEN' 1
+  (( $(told 'CHAT_WRITE_FORBIDDEN') == 1 )) || fail "no toast with TDLib's message"
+  # Failed later: shown as failed, not as being sent, and told.
+  c 'send /flood flooded message' 2.5
+  local line
+  line=$(asked 'chat media:' 'media 0')
+  [[ $line == *'local=1 failed=1 '*'status=dialog-error-symbolic'* ]] || fail "the flooded send: $line"
+  (( $(told "$flood (3 minutes)") == 1 )) || fail "no toast for the flood: $(grep 'toast:' "$WORK/log.txt" | tail -1)"
+  c 'send /fail broken message' 1
+  [[ $(asked 'chat media:' 'media 0') == *'local=1 failed=1 '* ]] || fail "the failed send"
+  (( $(told 'Scenario: not sent') == 1 )) || fail "no toast for the failed send"
+  # Another account shown when the error comes: the toast says whose it is, and the message waits there as failed.
+  c account-add 2.5
+  c 'account-switch 1' 1.5
+  c 'chat 0' 3
+  c 'send /flood sent before the switch' 0.2
+  c 'account-switch 2' 2.5
+  (( $(told "Vlad: $flood (3 minutes)") == 1 )) || fail "no account in the toast: $(grep 'toast:' "$WORK/log.txt" | tail -1)"
+  c 'account-switch 1' 1.5
+  c 'chat 0' 3
+  line=$(asked 'chat media:' 'media 0')
+  [[ $line == *'local=1 failed=1 '*'status=dialog-error-symbolic'* ]] || fail "after the switch: $line"
+  stop
+  echo "   ok"
+}
+section_request_errors
 
 # OpenAL stuck in its first setup, as OpenAL Soft's PipeWire probe in the Flatpak on FuriOS (#29): the sound threads
 # hang in tests/openal-hang.c, and an OpenAL call on the main thread aborts the program.

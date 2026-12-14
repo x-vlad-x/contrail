@@ -210,9 +210,14 @@ void Client::received(std::uint64_t id, ObjectPtr object) {
 }
 
 int FloodWaitSeconds(const std::string &message) {
-  constexpr std::string_view prefix = "FLOOD_WAIT_";
-  if (!message.starts_with(prefix)) return 0;
-  return std::atoi(message.c_str() + prefix.size());
+  // As long as TDLib itself waits at most.
+  constexpr auto kLongest = 14 * 24 * 3600;
+  for (const std::string_view prefix : {"FLOOD_WAIT_", "Too Many Requests: retry after "}) {
+    if (message.starts_with(prefix)) {
+      return int(std::clamp(std::strtol(message.c_str() + prefix.size(), nullptr, 10), 0L, long(kLongest)));
+    }
+  }
+  return 0;
 }
 
 }  // namespace Contrail::Td

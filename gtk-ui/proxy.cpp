@@ -472,7 +472,8 @@ void ConfirmAddProxy(GtkWidget *parent, api::object_ptr<api::proxy> proxy,
 void ConfirmAddProxy(MainWindow &window, api::object_ptr<api::proxy> proxy) {
   if (!window.store()) return;
   ConfirmAddProxy(window.widget(), std::move(proxy), [action = window.accountAction()](api::object_ptr<api::proxy> proxy) {
-    action.send(api::make_object<api::addProxy>(std::move(proxy), true, ""));
+    action.request<api::addedProxy>(api::make_object<api::addProxy>(std::move(proxy), true, ""),
+                                    [](api::addedProxy &) {});
   });
 }
 

@@ -72,8 +72,9 @@ constexpr auto kReactionBurstMs = 150u;
 // A channel below the reactions one with a post of every kind the chat shows: text with entities among emoji, a
 // video, a GIF, a sticker, polls, a contact, a link preview with a picture, a file, a photo, service messages; and a
 // sponsored message after the newest post. Its video, GIF and file come in steps once asked for
-// (cancelDownloadFile stops them). Anywhere, sending "/fail text" fails and can be sent again, "/slow text" is
-// confirmed after a while. Friend 3's newest message has a bot command and a mention.
+// (cancelDownloadFile stops them). Anywhere, sending "/fail text" fails and can be sent again, "/flood text" fails
+// later with a long FLOOD_WAIT, "/reject error" is refused at once with that error, "/slow text" is confirmed after a
+// while. Friend 3's newest message has a bot command and a mention.
 constexpr auto kShowcaseId = std::int64_t(-600);
 constexpr auto kShowcaseGroupId = std::int64_t(600);
 constexpr auto kShowcaseOrder = std::int64_t(1) << 29;
@@ -1048,6 +1049,12 @@ class ScenarioTransport final : public Transport {
     newest -= request.offset_;
     if (request.offset_ == 0) --newest;
     if (newest > count + _sentExtra[chatId]) newest = count + _sentExtra[chatId];
+    // Messages that failed to go stay at the end of the chat, as TDLib keeps them, until they are sent again.
+    if (!request.from_message_id_) {
+      for (auto it = _failed.rbegin(); it != _failed.rend() && int(result->messages_.size()) < request.limit_; ++it) {
+        if (it->first.first == chatId) result->messages_.push_back(failedMessage(chatId, it->first.second, it->second));
+      }
+    }
     for (auto index = newest; index >= 1 && int(result->messages_.size()) < request.limit_; --index) {
       result->messages_.push_back(messageAt(chatId, index));
     }
@@ -1068,13 +1075,20 @@ class ScenarioTransport final : public Transport {
     if (request.input_message_content_) {
       if (auto entry = fileEntry(*request.input_message_content_, 0)) return uploading(request.chat_id_, *entry);
     }
-    if (text.starts_with("/fail ")) return failing(request.chat_id_, text.substr(6));
+    if (text.starts_with("/fail ")) return failing(request.chat_id_, text.substr(6), 400, "Scenario: not sent");
+    // As TDLib tells a long FLOOD_WAIT; later than /fail, with time to switch accounts before it comes.
+    if (text.starts_with("/flood ")) {
+      return failing(request.chat_id_, text.substr(7), 429, "Too Many Requests: retry after 125", kSlowSendMs);
+    }
+    // Refused at once, with this error.
+    if (text.starts_with("/reject ")) return api::make_object<api::error>(400, text.substr(8));
     if (text.starts_with("/slow ")) return outgoing(request.chat_id_, Entry{.text = text.substr(6)}, kSlowSendMs);
     return outgoing(request.chat_id_, Entry{.text = text});
   }
 
   // A message that fails to be sent, a moment after it was: it stays with its error until it is sent again.
-  api::object_ptr<api::message> failing(std::int64_t chatId, const std::string &text) {
+  api::object_ptr<api::message> failing(std::int64_t chatId, const std::string &text, std::int32_t code,
+                                        const std::string &error, unsigned delay = 300) {
     const auto temporary = (Count(chatId) + _sentExtra[chatId] + 1) * kIdStep + 1 + 2 * (++_failures);
     const auto pending = [=] {
       auto message = MakeMessage(chatId, temporary, kSelfId, kNow, text);
@@ -1082,17 +1096,27 @@ class ScenarioTransport final : public Transport {
       return message;
     };
     update(api::make_object<api::updateNewMessage>(pending()));
-    later(300, [this, chatId, temporary, text] {
-      auto failed = MakeMessage(chatId, temporary + 1, kSelfId, kNow, text);
-      auto state = api::make_object<api::messageSendingStateFailed>();
-      state->error_ = api::make_object<api::error>(400, "Scenario: not sent");
-      state->can_retry_ = true;
-      failed->sending_state_ = std::move(state);
-      _failed[{chatId, temporary + 1}] = text;
-      update(api::make_object<api::updateMessageSendFailed>(std::move(failed), temporary,
-                                                            api::make_object<api::error>(400, "Scenario: not sent")));
+    later(delay, [this, chatId, temporary, failure = Failure{text, code, error}] {
+      _failed[{chatId, temporary + 1}] = failure;
+      update(api::make_object<api::updateMessageSendFailed>(failedMessage(chatId, temporary + 1, failure), temporary,
+                                                            api::make_object<api::error>(failure.code, failure.error)));
     });
     return pending();
+  }
+
+  struct Failure {
+    std::string text;
+    std::int32_t code = 0;
+    std::string error;
+  };
+
+  static api::object_ptr<api::message> failedMessage(std::int64_t chatId, std::int64_t id, const Failure &failure) {
+    auto message = MakeMessage(chatId, id, kSelfId, kNow, failure.text);
+    auto state = api::make_object<api::messageSendingStateFailed>();
+    state->error_ = api::make_object<api::error>(failure.code, failure.error);
+    state->can_retry_ = true;
+    message->sending_state_ = std::move(state);
+    return message;
   }
 
   // As TDLib does: the failed message goes, and a new one is sent in its place.
@@ -1101,7 +1125,7 @@ class ScenarioTransport final : public Transport {
     for (const auto id : request.message_ids_) {
       const auto it = _failed.find({request.chat_id_, id});
       if (it == _failed.end()) continue;
-      const auto text = it->second;
+      const auto text = it->second.text;
       _failed.erase(it);
       update(api::make_object<api::updateDeleteMessages>(request.chat_id_, std::vector<std::int64_t>{id}, true, false));
       result->messages_.push_back(outgoing(request.chat_id_, Entry{.text = text}));
@@ -3917,7 +3941,7 @@ class ScenarioTransport final : public Transport {
   };
   std::map<std::int32_t, Download> _downloads;  // The showcase's files asked for.
   guint _downloadTicker = 0;
-  std::map<std::pair<std::int64_t, std::int64_t>, std::string> _failed;  // Not sent, by chat and message id.
+  std::map<std::pair<std::int64_t, std::int64_t>, Failure> _failed;  // Not sent, by chat and message id.
   int _failures = 0;
   std::set<Later *> _later;
   guint _burst = 0;

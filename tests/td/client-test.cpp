@@ -1,6 +1,7 @@
 // The client, strings and login rules on a scripted transport: no network, no account.
 #include "td/client.hpp"
 #include "td/login_errors.hpp"
+#include "td/request_errors.hpp"
 #include "td/session.hpp"
 #include "td/strings.hpp"
 
@@ -86,6 +87,53 @@ void ErrorsGoToTheirHandler() {
   g_assert_cmpstr(general.c_str(), ==, "FLOOD_WAIT_30");
   g_assert_cmpint(Td::FloodWaitSeconds(general), ==, 30);
   g_assert_cmpint(Td::FloodWaitSeconds("PHONE_CODE_INVALID"), ==, 0);
+  g_assert_cmpint(Td::FloodWaitSeconds("Too Many Requests: retry after 125"), ==, 125);
+  g_assert_cmpint(Td::FloodWaitSeconds("FLOOD_WAIT_99999999999999999999"), ==, 14 * 24 * 3600);
+  g_assert_cmpint(Td::FloodWaitSeconds("FLOOD_WAIT_-5"), ==, 0);
+}
+
+// An action nothing waits for (a message sent, deleted, forwarded): its error still reaches the handler, even
+// with no view left to take the answer; its success says nothing.
+void ActionsWithoutAnswerTellTheirErrors() {
+  auto state = ScriptedTransport::State();
+  auto client = Td::Client(std::make_unique<ScriptedTransport>(state));
+  auto told = std::vector<std::string>();
+  client.setErrorHandler([&](api::error &error) { told.push_back(error.message_); });
+  client.perform(api::make_object<api::getCountryCode>());
+  client.perform(api::make_object<api::getCountryCode>());
+  g_assert_cmpuint(state.sent.size(), ==, 2);
+  state.sink(state.sent[0].first, Text("fine"));
+  state.sink(state.sent[1].first, api::make_object<api::error>(400, "CHAT_WRITE_FORBIDDEN"));
+  g_assert_cmpuint(told.size(), ==, 1);
+  g_assert_cmpstr(told[0].c_str(), ==, "CHAT_WRITE_FORBIDDEN");
+  // A request with no failure callback of its own and an answer of the wrong type: told too, nothing hangs.
+  auto lifetime = Td::Lifetime();
+  client.request<api::text>(api::make_object<api::getCountryCode>(), lifetime, [](api::text &) { g_assert_not_reached(); });
+  state.sink(state.sent[2].first, api::make_object<api::ok>());
+  g_assert_cmpuint(told.size(), ==, 2);
+  g_assert_true(told[1] == "Unexpected answer " + std::to_string(api::ok::ID));
+}
+
+void RequestErrorTexts() {
+  using Td::RequestErrorText;
+  // In variables: g_assert_cmpstr would keep the pointer of a temporary past its end.
+  const auto flood = RequestErrorText(429, "Too Many Requests: retry after 125");
+  const auto seconds = RequestErrorText(420, "FLOOD_WAIT_30");
+  const auto hours = RequestErrorText(429, "Too Many Requests: retry after 7200");
+  const auto plain = RequestErrorText(429, "Too Many Requests");
+  const auto timeout = RequestErrorText(500, "Request timeout exceeded");
+  const auto other = RequestErrorText(400, "CHAT_WRITE_FORBIDDEN");
+  g_assert_cmpstr(flood.c_str(), ==, "Too many tries. Please try again later. (3 minutes)");
+  g_assert_cmpstr(seconds.c_str(), ==, "Too many tries. Please try again later. (30 seconds)");
+  g_assert_cmpstr(hours.c_str(), ==, "Too many tries. Please try again later. (2 hours)");
+  g_assert_cmpstr(plain.c_str(), ==, "Too many tries. Please try again later.");
+  g_assert_cmpstr(timeout.c_str(), ==, "Connecting...");
+  g_assert_cmpstr(other.c_str(), ==, "CHAT_WRITE_FORBIDDEN");
+  // Nothing to tell: the client closing, the session gone, what Telegram asks not to show, an edit to the same.
+  g_assert_true(RequestErrorText(500, "Request aborted").empty());
+  g_assert_true(RequestErrorText(401, "Unauthorized").empty());
+  g_assert_true(RequestErrorText(406, "UPDATE_APP_TO_LOGIN").empty());
+  g_assert_true(RequestErrorText(400, "MESSAGE_NOT_MODIFIED").empty());
 }
 
 void UpdatesFollowTheirSubscribers() {
@@ -179,6 +227,8 @@ int main(int argc, char **argv) {
   g_test_add_func("/client/closed-view", AnswerAfterTheViewClosedIsDropped);
   g_test_add_func("/client/reset", ResetDropsWhatWasAskedBefore);
   g_test_add_func("/client/errors", ErrorsGoToTheirHandler);
+  g_test_add_func("/client/actions", ActionsWithoutAnswerTellTheirErrors);
+  g_test_add_func("/client/error-texts", RequestErrorTexts);
   g_test_add_func("/client/updates", UpdatesFollowTheirSubscribers);
   g_test_add_func("/session/lost", SessionAsksForTheParametersAndTellsALoss);
   g_test_add_func("/session/logout", LoggingOutOnPurposeIsNotALoss);
