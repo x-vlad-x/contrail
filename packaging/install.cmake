@@ -5,6 +5,7 @@
 #   bin/contrail-migrate-launcher     replaces a user launcher left by the SSH install (run by the user; only
 #                                     under the stable application ID)
 #   libexec/contrail/contrail         the program: the GTK interface with TDLib compiled in
+#   libexec/contrail/alsoft.conf      OpenAL Soft's settings, read beside the program: PulseAudio first
 #   share/contrail/icons/             the interface's own symbolic icons
 #   share/applications, share/icons/hicolor, share/metainfo, share/doc/contrail
 #
@@ -46,6 +47,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${CONTRAIL_ROOT}/
   ${CONTRAIL_ROOT}/packaging/${CONTRAIL_STABLE_ID}.metainfo.xml)
 
 install(TARGETS contrail RUNTIME DESTINATION libexec/contrail COMPONENT ${CONTRAIL_COMPONENT})
+install(FILES ${CONTRAIL_ROOT}/packaging/alsoft.conf DESTINATION libexec/contrail COMPONENT ${CONTRAIL_COMPONENT})
 install(PROGRAMS ${CONTRAIL_ROOT}/packaging/contrail DESTINATION bin COMPONENT ${CONTRAIL_COMPONENT})
 if (CONTRAIL_APP_ID STREQUAL CONTRAIL_STABLE_ID)
   install(PROGRAMS ${CONTRAIL_ROOT}/packaging/contrail-migrate-launcher DESTINATION bin COMPONENT ${CONTRAIL_COMPONENT})
