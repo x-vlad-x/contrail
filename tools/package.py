@@ -19,11 +19,13 @@ land in out/packages/.
 import argparse
 import gzip
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import time
@@ -367,13 +369,46 @@ def system_tree(bundle, root):
     # The migration helper looks for the system's desktop entry next to its own prefix (/usr).
     if (target / "bin/contrail-migrate-launcher").exists():
         shutil.move(target / "bin/contrail-migrate-launcher", root / "usr/bin/contrail-migrate-launcher")
-    for path in root.rglob("*"):
-        if path.is_symlink():
-            continue
-        if path.is_dir():
+
+
+def normalize_modes(root):
+    """The modes packages expect, whatever the umask of whoever built them: directories 0755, files 0644, or 0755
+    when executable."""
+    for path in (root, *root.rglob("*")):
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
             path.chmod(0o755)
-        elif path.is_file():
-            path.chmod(0o755 if os.access(path, os.X_OK) else 0o644)
+        elif stat.S_ISREG(mode):
+            path.chmod(0o755 if mode & 0o111 else 0o644)
+
+
+def deb_members(deb):
+    """The members of a DEB (an ar archive): name and contents."""
+    with open(deb, "rb") as stream:
+        if stream.read(8) != b"!<arch>\n":
+            raise RuntimeError(f"Not a Debian package: {deb}")
+        while header := stream.read(60):
+            size = int(header[48:58])
+            yield header[:16].decode().strip().rstrip("/"), stream.read(size)
+            stream.read(size % 2)
+
+
+def check_deb_modes(deb):
+    """Every directory in the DEB's control and data parts is 0755, every file 0644 or 0755, all owned by root."""
+    wrong, parts = [], set()
+    for name, data in deb_members(deb):
+        if not name.startswith(("control.tar", "data.tar")):
+            continue
+        parts.add(name.split(".")[0])
+        with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+            for member in archive:
+                allowed = {0o755} if member.isdir() else {0o644, 0o755} if member.isfile() else None
+                if (allowed is not None and member.mode not in allowed) or member.uid or member.gid:
+                    wrong.append(f"{name}: {member.name} {member.mode:04o} {member.uid}:{member.gid}")
+    if parts != {"control", "data"}:
+        raise RuntimeError(f"{deb} lacks its control or data part")
+    if wrong:
+        raise RuntimeError(f"Wrong modes or owners in {deb}:\n" + "\n".join(wrong))
 
 
 # What is compiled in with TDLib and must carry its notice (packaging/install.cmake installs them).
@@ -514,9 +549,11 @@ def build_deb(args, bundle, version, info):
         if path.is_file() and not path.is_symlink() and not path.is_relative_to(control):
             sums.append(f"{hashlib.md5(path.read_bytes()).hexdigest()}  {path.relative_to(root).as_posix()}\n")
     (control / "md5sums").write_text("".join(sums))
+    normalize_modes(root)
     output = ROOT / "out/packages" / package_file("deb", args.arch, version)
     execute(args.container, ["dpkg-deb", "--root-owner-group", "-Zxz", "--build", container_path(root),
                              container_path(output)])
+    check_deb_modes(output)
     print(execute(args.container, ["dpkg-deb", "--info", container_path(output)], capture=True).stdout)
     return output
 
