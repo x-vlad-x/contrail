@@ -724,6 +724,25 @@ void ExtremeValuesStayInRange() {
   }
 }
 
+// A reply's quote has no links to tap (#57): not even a text link to nowhere.
+void QuotesHaveNoLinks() {
+  const auto quote = [](const char *url) {
+    return ToMarkup(OneEntity("<=<", 2, 1, api::make_object<api::textEntityTypeTextUrl>(url)), false, false);
+  };
+  CHECK_TEXT(quote(""), "&lt;=&lt;");
+  CHECK_TEXT(quote("https://example.org"), "&lt;=&lt;");
+  const auto mention = ToMarkup(OneEntity("hi @anna", 3, 5, api::make_object<api::textEntityTypeMention>()), false, false);
+  CHECK_TEXT(mention, "hi @anna");
+  // A spoiler stays hidden in a quote, without a link to reveal it.
+  const auto spoiler = ToMarkup(OneEntity("a secret", 2, 6, api::make_object<api::textEntityTypeSpoiler>()), false, false);
+  g_assert_true(spoiler.find("<a ") == std::string::npos);
+  g_assert_true(spoiler.find("<span ") != std::string::npos);
+  // With links on, a link to nowhere stays a link that asks before it opens anything.
+  const auto link = ToMarkup(OneEntity("<=<", 2, 1, api::make_object<api::textEntityTypeTextUrl>("")));
+  CHECK_TEXT(link, "&lt;=<a href=\"\">&lt;</a>");
+  g_assert_true(LinkNeedsQuestion("", false));
+}
+
 }  // namespace
 }  // namespace Contrail
 
@@ -745,5 +764,6 @@ int main(int argc, char **argv) {
   g_test_add_func("/message-text/today", TodayIsToday);
   g_test_add_func("/message-text/links", LinksAskWhenTheyHideWhereTheyLead);
   g_test_add_func("/message-text/extreme-values", ExtremeValuesStayInRange);
+  g_test_add_func("/message-text/quote-links", QuotesHaveNoLinks);
   return g_test_run();
 }

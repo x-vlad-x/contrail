@@ -99,7 +99,7 @@ std::vector<Tag> CollectTags(const api::formattedText &text) {
 
 std::vector<Tag> ShownTags(std::vector<Tag> tags, bool revealSpoilers, bool links) {
   std::erase_if(tags, [&](const Tag &tag) {
-    return tag.spoiler ? revealSpoilers : (!links && !tag.href.empty());
+    return tag.spoiler ? revealSpoilers : (!links && tag.open.starts_with("<a "));
   });
   if (links) {
     for (auto &tag : tags) {
