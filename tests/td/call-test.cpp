@@ -17,6 +17,9 @@ struct Script final : Td::Transport {
   int ratings = 0;
   std::string comment;
   bool muted = false;
+  bool proxyEnabled = true;
+  bool proxyFails = false;
+  int proxyRequests = 0;
   void start(Sink value) override { sink = std::move(value); }
   void send(std::uint64_t id, Td::FunctionPtr function) override {
     switch (function->get_id()) {
@@ -30,9 +33,11 @@ struct Script final : Td::Transport {
         sink(id, api::make_object<api::ok>());
         break;
       case api::getProxies::ID: {
+        if (proxyFails) { sink(id, api::make_object<api::error>(500, "Request aborted")); break; }
         auto list = api::make_object<api::addedProxies>();
+        ++proxyRequests;
         auto proxy = api::make_object<api::addedProxy>();
-        proxy->is_enabled_ = true;
+        proxy->is_enabled_ = proxyEnabled;
         proxy->proxy_ = api::make_object<api::proxy>("localhost", 1080,
             api::make_object<api::proxyTypeSocks5>("user", "password"));
         list->proxies_.push_back(std::move(proxy));
@@ -59,7 +64,39 @@ struct Script final : Td::Transport {
   }
 };
 
+api::object_ptr<api::addedProxies> Proxies(api::object_ptr<api::ProxyType> type, bool enabled) {
+  auto list = api::make_object<api::addedProxies>();
+  auto proxy = api::make_object<api::addedProxy>();
+  proxy->is_enabled_ = enabled;
+  proxy->proxy_ = api::make_object<api::proxy>("proxy.example", 443, std::move(type));
+  list->proxies_.push_back(std::move(proxy));
+  return list;
+}
+
+// No proxy type can carry the media: with any of them on the call is relayed, and the window says so.
+void TestCallRoute() {
+  const auto socks = Proxies(api::make_object<api::proxyTypeSocks5>("user", "password"), true);
+  const auto http = Proxies(api::make_object<api::proxyTypeHttp>("user", "password", false), true);
+  const auto mtproto = Proxies(api::make_object<api::proxyTypeMtproto>("dd0123456789abcdef"), true);
+  for (const auto *list : {socks.get(), http.get(), mtproto.get()}) {
+    const auto route = ChooseCallRoute(*list, true, false);
+    assert(!route.allowP2p && route.proxyBypassed);
+    assert(!ChooseCallRoute(*list, false, true).allowP2p);
+  }
+  const auto off = Proxies(api::make_object<api::proxyTypeMtproto>("dd0123456789abcdef"), false);
+  auto route = ChooseCallRoute(*off, true, false);
+  assert(route.allowP2p && !route.proxyBypassed);
+  const auto none = api::make_object<api::addedProxies>();
+  route = ChooseCallRoute(*none, true, false);
+  assert(route.allowP2p && !route.proxyBypassed);
+  // Both sides' privacy settings and CONTRAIL_CALL_RELAY only narrow it.
+  assert(!ChooseCallRoute(*none, false, false).allowP2p);
+  route = ChooseCallRoute(*none, true, true);
+  assert(!route.allowP2p && !route.proxyBypassed);
+}
+
 int main() {
+  TestCallRoute();
   g_unsetenv("CONTRAIL_SCENARIO");
   auto *directory = g_dir_make_tmp("contrail-camera-test-XXXXXX", nullptr);
   g_assert_nonnull(directory);
@@ -88,6 +125,8 @@ int main() {
   backend.start(2);
   assert(backend.snapshot().id == 10);
   assert(backend.snapshot().stage == S::Ringing);
+  // Known before the other side answers.
+  assert(backend.snapshot().proxyBypassed && raw->proxyRequests == 1);
   raw->update(11, false, api::make_object<api::callStatePending>(true, true));
   assert(raw->discarded == 1 && raw->discardId == 11);
   assert(backend.snapshot().id == 10);
@@ -98,7 +137,7 @@ int main() {
       api::make_object<api::callDiscardReasonHungUp>(), false, false, false));
   assert(!backend.active());
   raw->update(12, false, api::make_object<api::callStatePending>(true, true));
-  assert(backend.snapshot().stage == S::Incoming);
+  assert(backend.snapshot().stage == S::Incoming && backend.snapshot().proxyBypassed);
   backend.accept();
   assert(backend.snapshot().stage == S::Exchanging);
   raw->sink(0, api::make_object<api::updateOption>("call_connect_timeout_ms",
@@ -109,12 +148,13 @@ int main() {
   ready->servers_.push_back(api::make_object<api::callServer>(42, "127.0.0.1", "::1", 3478,
       api::make_object<api::callServerTypeTelegramReflector>(std::string(16, 't'), true)));
   ready->emojis_ = {"😀", "🍀", "🚀", "🐾"};
+  ready->allow_p2p_ = true;
   raw->sink(0, api::make_object<api::updateNewCallSignalingData>(12, "remote-muted"));
   raw->update(12, false, std::move(ready));
   assert(backend.snapshot().stage == S::Connecting);
   assert(negotiated.connectTimeout == 15.);
-  assert(negotiated.proxy.host == "localhost" && negotiated.proxy.port == 1080);
-  assert(negotiated.proxy.username == "user");
+  // The SOCKS5 proxy on: relays only, though both sides allow P2P.
+  assert(!negotiated.allowP2p && backend.snapshot().proxyBypassed);
   assert(backend.snapshot().remoteMuted);
   assert(negotiated.key == std::string(256, 'a'));
   assert(negotiated.servers.size() == 1 && negotiated.servers[0].tcp);
@@ -134,11 +174,16 @@ int main() {
   assert(backend.snapshot().stage == S::Established);
   raw->sink(0, api::make_object<api::updateAuthorizationState>(api::make_object<api::authorizationStateClosed>()));
   assert(!backend.active() && backend.snapshot().stage == S::Ended);
+  // The proxy turned off between the call's start and Ready: Ready's answer decides, the notice goes.
   raw->update(14, false, api::make_object<api::callStatePending>(true, true));
+  assert(backend.snapshot().proxyBypassed);
+  raw->proxyEnabled = false;
   auto failureReady = api::make_object<api::callStateReady>();
   failureReady->protocol_ = api::make_object<api::callProtocol>(true, true, 65, 92, std::vector<std::string>{"13.0.0"});
   failureReady->encryption_key_ = std::string(256, 'b');
+  failureReady->allow_p2p_ = true;
   raw->update(14, false, std::move(failureReady));
+  assert(negotiated.allowP2p && !backend.snapshot().proxyBypassed);
   raw->sink(0, api::make_object<api::updateNewCallSignalingData>(14, "failed"));
   assert(!backend.active() && backend.snapshot().stage == S::Failed);
   raw->update(14, false, api::make_object<api::callStateDiscarded>(
@@ -179,6 +224,24 @@ int main() {
   another->update(20, false, std::move(immediateReady));
   assert(!immediateFailure.active() && immediateFailure.snapshot().stage == S::Failed);
   assert(immediateFailure.soundStats().empty());
+  // Without the list of proxies there is no knowing whether one is on: the call fails rather than start.
+  auto unknownScript = std::make_unique<Script>();
+  auto *unknown = unknownScript.get();
+  unknown->proxyFails = true;
+  Td::Client unknownClient(std::move(unknownScript));
+  auto unknownStarted = false;
+  CallBackend unknownProxy(unknownClient, [&](Calls::Parameters parameters, Calls::Callbacks callbacks) {
+    unknownStarted = true;
+    return Calls::MakeScenarioMedia(std::move(parameters), std::move(callbacks));
+  });
+  unknown->update(30, false, api::make_object<api::callStatePending>(true, true));
+  assert(unknownProxy.snapshot().stage == S::Incoming && !unknownProxy.snapshot().proxyBypassed);
+  auto unknownReady = api::make_object<api::callStateReady>();
+  unknownReady->protocol_ = api::make_object<api::callProtocol>(true, true, 65, 92, std::vector<std::string>{"13.0.0"});
+  unknownReady->encryption_key_ = std::string(256, 'e');
+  unknownReady->allow_p2p_ = true;
+  unknown->update(30, false, std::move(unknownReady));
+  assert(!unknownStarted && unknownProxy.snapshot().stage == S::Failed);
   // Cancelling before createCall has returned must discard the call once its id is known.
   backend.setChanged([&] {
     if (backend.snapshot().stage == S::Requesting && !backend.snapshot().id) backend.hangup();

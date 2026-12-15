@@ -31,6 +31,7 @@ struct ScenarioState {
 class ScenarioMedia final : public Media {
  public:
   ScenarioMedia(Parameters parameters, Callbacks callbacks) : _state(std::make_shared<ScenarioState>()) {
+    g_message("call-media: scenario p2p=%d", parameters.allowP2p);
     _state->callbacks = std::move(callbacks);
     _state->camera = std::move(parameters.camera);
     _state->remoteVideo = parameters.video;

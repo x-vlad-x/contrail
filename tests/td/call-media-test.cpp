@@ -166,6 +166,29 @@ int Pair(const std::string &version, int seconds, bool video, bool switchCamera)
   return connected[0] && connected[1] && !failed ? 0 : 1;
 }
 
+// Without P2P and with no relay to go through, two peers on one machine must never reach each other: neither may
+// offer an address of its own, over UDP or TCP (protocols 2.7.7 and 5.0.0 would offer TCP ones with allowTCP).
+int RelayOnly(const std::string &version) {
+  auto media = std::array<std::unique_ptr<Calls::Media>, 2>();
+  auto connected = false;
+  for (auto side = 0; side != 2; ++side) {
+    media[side] = Calls::StartMedia({.version = version, .key = std::string(256, 'k'), .outgoing = side == 0,
+        .allowP2p = false, .maxLayer = Calls::MaxLayer()}, {
+        .state = [&](Calls::State state) { connected = connected || state == Calls::State::Established; },
+        .signaling = [&, side](std::string data) { if (media[1 - side]) media[1 - side]->receiveSignaling(data); }});
+    g_assert_nonnull(media[side].get());
+    media[side]->setMuted(true);
+  }
+  auto *loop = g_main_loop_new(nullptr, FALSE);
+  g_timeout_add_seconds_once(8, +[](gpointer loop) { g_main_loop_quit(static_cast<GMainLoop *>(loop)); }, loop);
+  g_main_loop_run(loop);
+  g_main_loop_unref(loop);
+  for (auto &peer : media) { peer->stop(); peer.reset(); }
+  Calls::WaitForStoppedMedia();
+  std::printf("relay-only pair %s: %s\n", version.c_str(), connected ? "FAIL (connected directly)" : "PASS");
+  return connected ? 1 : 0;
+}
+
 int main(int argc, char **argv) {
   const auto versions = Calls::Versions();
   g_assert_false(versions.empty());
@@ -174,5 +197,6 @@ int main(int argc, char **argv) {
   Conversion();
   Tones();
   if (argc > 1 && std::string(argv[1]) == "tone") return TonePlayback();
+  if (argc > 2 && std::string(argv[1]) == "relay") return RelayOnly(argv[2]);
   return argc > 1 ? Pair(argv[1], argc > 2 ? std::max(1, std::atoi(argv[2])) : 1, argc > 3, argc > 4) : 0;
 }

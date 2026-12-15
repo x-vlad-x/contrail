@@ -126,7 +126,8 @@ class TgcallsMedia final : public Media {
     auto descriptor = tgcalls::Descriptor{
         .version = parameters.version,
         .config = {.initializationTimeout = parameters.connectTimeout, .receiveTimeout = parameters.packetTimeout,
-            .enableP2P = parameters.allowP2p && !g_getenv("CONTRAIL_CALL_RELAY"), .allowTCP = true,
+            // Without P2P no candidate of this device's own: protocol 2.7.7/5.0.0 would still offer its TCP ones.
+            .enableP2P = parameters.allowP2p, .allowTCP = parameters.allowP2p,
             .enableAEC = false, .enableNS = true, .enableAGC = true, .enableVolumeControl = true,
             .statsLogPath = {.data = parameters.statsLogPath}, .maxApiLayer = parameters.maxLayer,
             .customParameters = parameters.customParameters},
@@ -188,11 +189,6 @@ class TgcallsMedia final : public Media {
               .password = server.password, .isTurn = true});
         }
       }
-    }
-    if (!parameters.proxy.host.empty() && parameters.proxy.port > 0 && parameters.proxy.port <= 65535) {
-      descriptor.proxy = std::make_unique<tgcalls::Proxy>(tgcalls::Proxy{.host = parameters.proxy.host,
-          .port = static_cast<std::uint16_t>(parameters.proxy.port), .login = parameters.proxy.username,
-          .password = parameters.proxy.password});
     }
     _instance = tgcalls::Meta::Create(parameters.version, std::move(descriptor));
     if (!_instance) return false;

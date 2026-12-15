@@ -26,17 +26,12 @@ struct Server {
   std::string password;
 };
 
-struct Proxy {
-  std::string host;
-  int port = 0;
-  std::string username;
-  std::string password;
-};
-
 struct Parameters {
   std::string version;      // The protocol both sides chose (callStateReady.protocol.library_versions[0]).
   std::string key;          // 256 bytes.
   bool outgoing = false;
+  // Off: only Telegram's relays, so the other side never learns this device's address. No proxy is given: tg_owt
+  // has no SOCKS5 client and the newer protocols ignore one, so the media can't go through any (ChooseCallRoute).
   bool allowP2p = true;
   int maxLayer = 92;
   std::vector<Server> servers;
@@ -46,7 +41,6 @@ struct Parameters {
   std::string statsLogPath;      // tgcalls writes the call's routes there when it stops.
   double connectTimeout = 30.;
   double packetTimeout = 10.;
-  Proxy proxy;
 };
 
 enum class State { Connecting, Established, Reconnecting, Failed };

@@ -49,6 +49,7 @@ class CallView final {
   GtkWidget *_name = nullptr;
   GtkWidget *_account = nullptr;  // Which account the call is on, with several signed in (UX-088).
   GtkWidget *_status = nullptr;
+  GtkWidget *_proxyNotice = nullptr;
   GtkWidget *_fingerprint = nullptr;
   GtkWidget *_remoteMuted = nullptr;
   GtkWidget *_video = nullptr;

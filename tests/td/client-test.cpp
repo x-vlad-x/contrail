@@ -226,6 +226,9 @@ void BuiltInStrings() {
   g_assert_cmpstr(plain.c_str(), ==, "Cancel");
   g_assert_cmpstr(unknown.c_str(), ==, "lng_no_such_key_at_all");
   g_assert_cmpstr(formatted.c_str(), ==, "Hint: cat");
+  // Contrail's own, in English until a language is set.
+  const auto own = Tr("contrail_call_proxy_bypassed");
+  g_assert_cmpstr(own.c_str(), ==, "Through Telegram's servers, not the proxy");
 }
 
 void LoginErrors() {

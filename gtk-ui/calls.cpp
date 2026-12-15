@@ -123,6 +123,14 @@ CallView::CallView(MainWindow &window, Td::Store &store, CallBackend &backend)
   ConfigureMessageWrapping(GTK_LABEL(_status));
   gtk_label_set_justify(GTK_LABEL(_status), GTK_JUSTIFY_CENTER);
   gtk_box_append(GTK_BOX(info), _status);
+  // A proxy is on, and the call doesn't go through it (ChooseCallRoute).
+  _proxyNotice = gtk_label_new(Tr("contrail_call_proxy_bypassed").c_str());
+  gtk_widget_add_css_class(_proxyNotice, "caption");
+  gtk_widget_add_css_class(_proxyNotice, "dim-label");
+  ConfigureMessageWrapping(GTK_LABEL(_proxyNotice));
+  gtk_label_set_justify(GTK_LABEL(_proxyNotice), GTK_JUSTIFY_CENTER);
+  gtk_widget_set_visible(_proxyNotice, FALSE);
+  gtk_box_append(GTK_BOX(info), _proxyNotice);
   _fingerprint = gtk_label_new("");
   gtk_widget_add_css_class(_fingerprint, "title-2");
   gtk_box_append(GTK_BOX(info), _fingerprint);
@@ -277,6 +285,7 @@ void CallView::refresh() {
   gtk_label_set_text(GTK_LABEL(_status), text.c_str());
   gtk_label_set_text(GTK_LABEL(_fingerprint), call.emojis.c_str());
   gtk_widget_set_visible(_fingerprint, !call.emojis.empty() && !finishing);
+  gtk_widget_set_visible(_proxyNotice, call.proxyBypassed && !finishing);
   gtk_widget_set_tooltip_text(_fingerprint, Tr("lng_call_fingerprint_tooltip", {{"user", name()}}).c_str());
   gtk_widget_set_visible(_remoteMuted, call.remoteMuted && !finishing);
   gtk_label_set_text(GTK_LABEL(_remoteMuted), Tr("lng_call_microphone_off", {{"user", name()}}).c_str());
@@ -554,10 +563,10 @@ void CallView::debug(const std::string &action, const std::string &argument) {
   }
   const auto &call = _backend.snapshot();
   g_message("call-state: id=%d user=%lld stage=%d active=%d incoming=%d muted=%d camera=%s remote=%d local=%d "
-      "visible=%d shield=%d locked=%d notification=%u ringing=%u tone=%d emojis=\"%s\" status=\"%s\" account=\"%s\" sound=%s",
+      "visible=%d proxy-notice=%d shield=%d locked=%d notification=%u ringing=%u tone=%d emojis=\"%s\" status=\"%s\" account=\"%s\" sound=%s",
       call.id, (long long)call.user,
       int(call.stage), _backend.active(), call.stage == S::Incoming, call.muted, call.camera.c_str(),
-      _remoteWidth, _localWidth, gtk_widget_get_visible(_window), gtk_widget_get_visible(_shield), _lockScreen.shown(), _notification.id(), _ringer.eventId(), _tones ? int(_tones->current()) : 0,
+      _remoteWidth, _localWidth, gtk_widget_get_visible(_window), gtk_widget_get_visible(_proxyNotice), gtk_widget_get_visible(_shield), _lockScreen.shown(), _notification.id(), _ringer.eventId(), _tones ? int(_tones->current()) : 0,
       call.emojis.c_str(), status().c_str(), accountName().c_str(), _backend.soundStats().c_str());
 }
 
