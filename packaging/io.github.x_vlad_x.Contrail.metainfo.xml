@@ -70,6 +70,14 @@
     <content_attribute id="social-location">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.6.0" date="2026-12-15" type="stable">
+      <description>
+        <p>Proxies can be set before signing in. With a proxy on, calls go through Telegram's servers, so the
+          other person doesn't see your IP address. Links that hide their address ask before they open. A failed
+          send or action says why. Rich messages show as text, on TDLib 1.8.72. Sound works in the Flatpak on
+          FuriOS, quitting can't hang, and the system log keeps no places or searches.</p>
+      </description>
+    </release>
     <release version="0.5.1" date="2026-12-12" type="stable">
       <description>
         <p>Security and stability fixes: safer names for saved files, call notification buttons answered only by

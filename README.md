@@ -34,7 +34,7 @@ chat list and the chat side by side on a wider screen. It supports touch gesture
 and accent color. It has no Qt and no Telegram Desktop inside, and with the window closed it takes about 70 MiB of
 memory (see [Memory and speed](#memory-and-speed)).
 
-The current version is **0.5.1**; 0.4 was the first on TDLib. Coming from 0.3: sign in once, see
+The current version is **0.6.0**; 0.4 was the first on TDLib. Coming from 0.3: sign in once, see
 [Updating from 0.3](#updating-from-03).
 
 Contrail has its own [Flatpak repository](#from-the-flatpak-repository): add it once, and new versions come
@@ -117,9 +117,12 @@ release for x86_64 and the last one as an RPM or an AppImage. Its files stay on 
   recorded, a call, playback and downloads go on.
 - **Memory kept in check**: a chat keeps only the messages near the screen, and when the system runs short of
   memory Contrail lets go of what isn't on the screen.
-- **Proxies**: SOCKS5, HTTP and MTProto proxies in the settings, added, edited, checked and switched, and proxy
-  links, which ask first.
-- `tg://` and `t.me` links (invite links too), chat info, contacts, Saved Messages, settings.
+- **Proxies**: SOCKS5, HTTP and MTProto proxies in the settings and on the sign-in pages, added, edited, checked
+  and switched, and proxy links, which ask first. Calls don't go through a proxy: with one on, they go through
+  Telegram's servers only, so the other person doesn't see your IP address.
+- `tg://` and `t.me` links (invite links too), chat info, contacts, Saved Messages, settings. A link that hides
+  its address shows the whole address and asks before it opens.
+- **Errors said plainly**: a message that couldn't be sent or an action that failed says why.
 - **Every language Telegram is translated into**: Telegram's own translations; on the first start the language
   follows the system.
 
