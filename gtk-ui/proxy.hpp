@@ -59,6 +59,7 @@ class ProxyView final {
   AdwNavigationPage *_page = nullptr;
   GtkWidget *_use = nullptr;
   GtkWidget *_group = nullptr;
+  GtkWidget *_calls = nullptr;  // What a proxy means for calls, shown while one is on.
   std::vector<GtkWidget *> _rows;
   std::vector<Entry> _entries;
   std::unique_ptr<Editor> _editor;

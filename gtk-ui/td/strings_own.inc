@@ -1,0 +1,3 @@
+// Contrail's own strings, for text Telegram's language pack doesn't have: key, English, Russian, Ukrainian.
+{"contrail_call_proxy_bypassed", "Through Telegram's servers, not the proxy", "Через серверы Telegram, не через прокси", "Через сервери Telegram, не через проксі"},
+{"contrail_proxy_calls_about", "Calls don't go through the proxy. Telegram's servers relay them, so the other person doesn't see your IP address. Sound and video may be worse.", "Звонки идут не через прокси, а через серверы Telegram, поэтому собеседник не видит ваш IP-адрес. Звук и видео могут быть хуже.", "Дзвінки йдуть не через проксі, а через сервери Telegram, тому співрозмовник не бачить вашу IP-адресу. Звук і відео можуть бути гіршими."},

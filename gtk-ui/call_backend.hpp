@@ -9,6 +9,17 @@
 
 namespace Contrail {
 
+// How a call's media connects. tgcalls can't carry it through any proxy the account may use: tg_owt has no SOCKS5
+// client (only HTTPS CONNECT, which tgcalls never asks for), protocols 7.0.0 and newer give the proxy to no socket,
+// and MTProto and HTTP proxies were never meant for media. Telegram Desktop gives none to tgcalls either. With a
+// proxy on, the call goes only through Telegram's relays: they see this device's address, the other side doesn't.
+struct CallRoute {
+  bool allowP2p = true;
+  bool proxyBypassed = false;  // A proxy is on, and the media doesn't go through it.
+};
+// `serverAllowsP2p`: callStateReady.allow_p2p, both sides' privacy settings; this only ever narrows it.
+[[nodiscard]] CallRoute ChooseCallRoute(const Td::api::addedProxies &proxies, bool serverAllowsP2p, bool relayOnly);
+
 class CallBackend final {
  public:
   enum class Stage { None, Requesting, Incoming, Ringing, Exchanging, Connecting, Established,
@@ -23,6 +34,7 @@ class CallBackend final {
     bool remoteMuted = false;
     bool remoteVideo = false;
     bool needRating = false;
+    bool proxyBypassed = false;  // CallRoute's, known from the call's start.
     int bars = 0;
     std::string camera;
     std::string emojis;
@@ -54,6 +66,7 @@ class CallBackend final {
   void updated(Td::api::Update &update);
   void call(const Td::api::call &call);
   void ready(const Td::api::callStateReady &ready);
+  void checkProxy();
   void startMedia(Calls::Parameters parameters);
   void stop();
   void fail(const std::string &message);

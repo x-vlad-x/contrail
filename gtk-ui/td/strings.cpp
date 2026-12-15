@@ -9,6 +9,7 @@
 #include <array>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -28,6 +29,19 @@ struct BuiltIn {
 constexpr BuiltIn kBuiltIn[] = {
 #include "td/strings_en.inc"
 };
+
+struct Own {
+  const char *key;
+  const char *english;
+  const char *russian;
+  const char *ukrainian;
+};
+
+constexpr Own kOwn[] = {
+#include "td/strings_own.inc"
+};
+static_assert(std::ranges::all_of(kOwn, [](const Own &own) { return *own.english && *own.russian && *own.ukrainian; }),
+              "an own string lacks a language");
 
 struct Entry {
   // Indexed by the forms of plural_rules.inc; a plain string only has its value in kShiftOther.
@@ -162,6 +176,8 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
 }
 
 std::string Tr(const char *key) {
+  const auto own = std::ranges::find_if(kOwn, [key](const Own &item) { return std::strcmp(item.key, key) == 0; });
+  if (own != std::end(kOwn)) return Translated(own->english, own->russian, own->ukrainian);
   const auto entry = Find(key);
   return entry ? entry->forms[kShiftOther] : std::string(key);
 }

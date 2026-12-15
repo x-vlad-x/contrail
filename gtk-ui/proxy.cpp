@@ -256,6 +256,12 @@ ProxyView::ProxyView(Td::Store &store) : _store(store) {
   adw_preferences_group_add(ADW_PREFERENCES_GROUP(_group), add);
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(prefs), ADW_PREFERENCES_GROUP(_group));
 
+  // With a proxy on, calls go only through Telegram's relays (ChooseCallRoute): said under the list, not a control.
+  _calls = adw_preferences_group_new();
+  adw_preferences_group_set_description(ADW_PREFERENCES_GROUP(_calls), Tr("contrail_proxy_calls_about").c_str());
+  gtk_widget_set_visible(_calls, FALSE);
+  adw_preferences_page_add(ADW_PREFERENCES_PAGE(prefs), ADW_PREFERENCES_GROUP(_calls));
+
   _page = adw_navigation_page_new(view, Tr("lng_proxy_settings").c_str());
   adw_navigation_page_set_tag(_page, "proxy");
   g_object_ref_sink(_page);
@@ -348,6 +354,7 @@ void ProxyView::refreshStatus() {
   _syncing = true;
   adw_switch_row_set_active(ADW_SWITCH_ROW(_use), any);
   _syncing = false;
+  gtk_widget_set_visible(_calls, any);
 }
 
 void ProxyView::ping(std::int32_t id) {
@@ -431,6 +438,7 @@ void ProxyView::debugState() const {
         + (entry.enabled ? " enabled" : "") + " status=\"" + status(entry) + "\"]";
   }
   g_message("%s", line.c_str());
+  g_message("proxy-calls: note=%d", gtk_widget_get_visible(_calls));
 }
 
 void ProxyView::debugAdd(const std::string &arguments, int edit) {

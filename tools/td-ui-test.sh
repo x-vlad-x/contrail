@@ -1276,7 +1276,7 @@ section_links() {
   echo "   ok"
 }
 section_links
-# Section calls: 1:1 signaling, audio/video controls and return from any chat.
+# Section calls: 1:1 signaling, audio/video controls and return from any chat; what a proxy does to a call.
 section_calls() {
   echo "calls. Incoming and outgoing calls"
   start 120
@@ -1313,7 +1313,7 @@ section_calls() {
   [[ $(asked 'call-state:' call-state) == *'shield=1'* ]] || fail "no proximity shield"
   c 'call-near 0' 0.2
   c 'call-hangup' 0.3
-  [[ $(asked 'call-state:' call-state) == *'active=0'*'visible=0 shield=0'* ]] || fail "the call did not finish"
+  [[ $(asked 'call-state:' call-state) == *'active=0'*'visible=0 '*'shield=0'* ]] || fail "the call did not finish"
   c 'call-incoming-video' 0.3
   c 'call-accept' 1
   line=$(asked 'call-state:' call-state)
@@ -1344,6 +1344,45 @@ section_calls() {
   c 'call-start 1' 1.2
   c 'call-rated' 0.3
   c 'call-rate 5' 0.3
+  # No proxy carries a call (ChooseCallRoute): with one on, MTProto or SOCKS5, the window says so before anyone
+  # answers and the media goes only through relays; with none, neither.
+  media() { grep 'call-media: scenario' "$WORK/log.txt" | tail -1; }
+  c 'call-start 1' 1.2
+  [[ $(asked 'call-state:' call-state) == *'stage=6 '*'proxy-notice=0 '* ]] || fail "a proxy notice without a proxy"
+  [[ $(media) == *'p2p=1' ]] || fail "no P2P without a proxy: $(media)"
+  c 'call-hangup' 0.3
+  c settings 1
+  c proxy 1
+  [[ $(asked 'proxy-calls:' proxy-state) == *'note=0' ]] || fail "the calls note without a proxy"
+  c 'proxy-add mtproto mt.example 443 dd0123456789abcdef' 1
+  [[ $(asked 'proxy: use' proxy-state) == *'use=1 [0 MTProto mt.example:443 enabled'* ]] || fail "the MTProto proxy isn't on"
+  [[ $(asked 'proxy-calls:' proxy-state) == *'note=1' ]] || fail "no calls note under the MTProto proxy"
+  c tree 0.5
+  grep -q "Calls don't go through the proxy. Telegram's servers relay them" "$WORK/log.txt" \
+    || fail "no calls note on the proxy page"
+  ! grep -q 'Use proxy for calls' "$WORK/log.txt" || fail "a \"Use proxy for calls\" switch is back"
+  c 'call-start 1' 0.3
+  line=$(asked 'call-state:' call-state)
+  [[ $line == *'stage=3 '*'proxy-notice=1 '* ]] || fail "no proxy notice while ringing: $line"
+  sleep 1
+  [[ $(asked 'call-state:' call-state) == *'stage=6 '*'proxy-notice=1 '* ]] || fail "no proxy notice once connected"
+  [[ $(media) == *'p2p=0' ]] || fail "P2P with an MTProto proxy: $(media)"
+  c 'call-hangup' 0.3
+  c 'proxy-edit 0 socks5 socks.example 1080 user secret' 1
+  [[ $(asked 'proxy: use' proxy-state) == *'use=1 [0 SOCKS5 socks.example:1080 enabled'* ]] || fail "the SOCKS5 proxy isn't on"
+  [[ $(asked 'proxy-calls:' proxy-state) == *'note=1' ]] || fail "no calls note under the SOCKS5 proxy"
+  c 'call-incoming' 0.5
+  line=$(asked 'call-state:' call-state)
+  [[ $line == *'incoming=1'*'proxy-notice=1 '* ]] || fail "no proxy notice before answering: $line"
+  c 'call-accept' 1
+  [[ $(media) == *'p2p=0' ]] || fail "P2P with a SOCKS5 proxy: $(media)"
+  c 'call-hangup' 0.3
+  c 'proxy-use 0' 1
+  [[ $(asked 'proxy-calls:' proxy-state) == *'note=0' ]] || fail "the calls note with the proxy off"
+  c 'call-start 1' 1.2
+  [[ $(asked 'call-state:' call-state) == *'stage=6 '*'proxy-notice=0 '* ]] || fail "a proxy notice with the proxy off"
+  [[ $(media) == *'p2p=1' ]] || fail "no P2P with the proxy off: $(media)"
+  c 'call-hangup' 0.3
   ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained during a call"
   stop
 }

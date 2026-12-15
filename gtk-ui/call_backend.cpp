@@ -12,6 +12,13 @@
 namespace Contrail {
 namespace api = Td::api;
 
+CallRoute ChooseCallRoute(const api::addedProxies &proxies, bool serverAllowsP2p, bool relayOnly) {
+  const auto proxied = std::ranges::any_of(proxies.proxies_, [](const auto &entry) {
+    return entry && entry->is_enabled_;
+  });
+  return {.allowP2p = serverAllowsP2p && !relayOnly && !proxied, .proxyBypassed = proxied};
+}
+
 CallBackend::CallBackend(Td::Client &client, Factory factory) : _client(client), _factory(std::move(factory)) {
   _client.subscribe([this](api::Update &update) { updated(update); }, _lifetime);
 }
@@ -57,6 +64,7 @@ void CallBackend::start(std::int64_t user, bool video) {
   _creating = true;
   _cancelCreate = false;
   changed();
+  checkProxy();
   _client.request<api::callId>(api::make_object<api::createCall>(user, protocol(), video), _callLifetime,
       [this](api::callId &result) {
         _creating = false;
@@ -168,7 +176,10 @@ void CallBackend::call(const api::call &source) {
     if (!_creating) _callLifetime.reset();
     _duration = 0;
     _debugInfo.clear();
-    _call = {.id = source.id_, .user = source.user_id_, .outgoing = source.is_outgoing_, .video = source.is_video_};
+    // One's own call keeps what start() asked about the proxy.
+    _call = {.id = source.id_, .user = source.user_id_, .outgoing = source.is_outgoing_, .video = source.is_video_,
+        .proxyBypassed = own && _call.proxyBypassed};
+    if (!own) checkProxy();
   }
   switch (state) {
     case api::callStatePending::ID: {
@@ -228,8 +239,6 @@ void CallBackend::ready(const api::callStateReady &ready) {
       const auto file = g_open(path.c_str(), O_CREAT | O_TRUNC | O_WRONLY | O_CLOEXEC, 0600);
       if (file >= 0) { close(file); parameters.statsLogPath = path; }
     }
-    g_message("call-media: protocol=%s p2p=%d stats=%s", parameters.version.c_str(),
-        parameters.allowP2p && !g_getenv("CONTRAIL_CALL_RELAY"), parameters.statsLogPath.c_str());
   }
   for (const auto &source : ready.servers_) {
     if (!source || !source->type_) continue;
@@ -258,17 +267,32 @@ void CallBackend::ready(const api::callStateReady &ready) {
   _startingMedia = true;
   _client.request<api::addedProxies>(api::make_object<api::getProxies>(), _mediaLifetime,
       [this, parameters = std::make_shared<Calls::Parameters>(std::move(parameters))](api::addedProxies &list) {
-        for (const auto &entry : list.proxies_) {
-          if (!entry->is_enabled_ || !entry->proxy_ || !entry->proxy_->type_
-              || entry->proxy_->type_->get_id() != api::proxyTypeSocks5::ID) continue;
-          const auto &proxy = *entry->proxy_;
-          const auto &type = static_cast<const api::proxyTypeSocks5 &>(*proxy.type_);
-          parameters->proxy = {.host = proxy.server_, .port = proxy.port_, .username = type.username_,
-              .password = type.password_};
-          break;
+        const auto route = ChooseCallRoute(list, parameters->allowP2p, CallRelayMode());
+        parameters->allowP2p = route.allowP2p;
+        if (DebugMode()) {
+          g_message("call-media: protocol=%s p2p=%d proxy-bypassed=%d stats=%s", parameters->version.c_str(),
+              parameters->allowP2p, route.proxyBypassed, parameters->statsLogPath.c_str());
+        }
+        if (_call.proxyBypassed != route.proxyBypassed) {
+          _call.proxyBypassed = route.proxyBypassed;
+          changed();
+          if (_call.stage != Stage::Connecting) return;  // Hung up meanwhile.
         }
         startMedia(std::move(*parameters));
       }, [this](api::error &error) { hangup(true); fail(error.message_); });
+}
+
+// Known before anyone answers, so the call window can say it while there is still time to hang up. ready() asks
+// again and decides: a failure here only leaves the notice out until then.
+void CallBackend::checkProxy() {
+  _client.request<api::addedProxies>(api::make_object<api::getProxies>(), _callLifetime,
+      [this](api::addedProxies &list) {
+        const auto bypassed = ChooseCallRoute(list, true, false).proxyBypassed;
+        // From Connecting on, ready()'s answer holds.
+        if (_call.stage >= Stage::Connecting || _call.proxyBypassed == bypassed) return;
+        _call.proxyBypassed = bypassed;
+        changed();
+      }, [](api::error &) {});
 }
 
 void CallBackend::startMedia(Calls::Parameters parameters) {
