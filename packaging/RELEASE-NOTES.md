@@ -71,13 +71,14 @@ needs, where your account is kept, and the move from the earlier SSH install (`c
 - **Calls keep your IP address from the other side when a proxy is on.** Calls can't go through a proxy (they
   don't in Telegram Desktop either), and with one on, a call could still connect peer-to-peer, which showed your
   address to the other person. With a proxy on, a call now goes through Telegram's servers only. The call window
-  says "Through Telegram's servers, not the proxy", and the proxy settings explain it. Sound and video may be a
-  little worse that way.
+  says "Through Telegram's servers, not the proxy", and the proxy settings explain it. Sound and video may be
+  worse that way.
 - **Links that hide their address ask first.** A link whose text isn't its address, a bot's link or web app
-  button, a login button, a link preview of another address and a sponsored message's button now show "Open this
-  link?" with the whole address, which can be copied. An address that imitates another one (letters from other
-  alphabets, a name before the host) is shown as it really is and also asks. Links that show their address and
-  Telegram's own links open at once, as before. A bot command tapped in a message now goes into the message field
+  button, a login button (unless Telegram says the question isn't needed), a link preview of another address and a
+  sponsored message's button now show "Open this link?" with the whole address, which can be copied. An address
+  that imitates another one (letters from other alphabets, a name before the host) or has an unusual scheme also
+  asks, even when it is shown, and is shown as it really is. Other links that show their address open at once, as
+  before, and Telegram's own links always do. A bot command tapped in a message now goes into the message field
   instead of being sent.
 - **Errors are shown.** A message that couldn't be sent, a delete, a pin, joining a chat and other things you ask
   for used to fail without a word. Now a short message at the bottom of the window says why, including how long to
@@ -89,26 +90,23 @@ needs, where your account is kept, and the move from the earlier SSH install (`c
 - **Names and texts with "<", ">" and "&"** show as they are: such a name, title, text or bot answer could show
   as nothing, or with `&lt;` in place of `<`.
 - **Sound in the Flatpak on FuriOS.** The sound library waited for PipeWire, which never answers a sandboxed app
-  on FuriOS, so voice messages, music, call tones and recording could stay silent and leave threads behind. Contrail
-  now uses PulseAudio first. Choosing where a call is heard no longer touches the sound device from the
-  interface, and sending a voice message while the microphone is still opening waits a quarter of a second, not
-  two.
-- **Quitting can't hang.** Quitting, removing an account or ending a call waits for the sound settings, the call
+  on FuriOS, so voice messages, music, call tones and recording could stay silent. Contrail now uses PulseAudio
+  first. Sending a voice message while the microphone is still opening waits a quarter of a second, not two.
+- **Quitting can't hang.** Quitting, removing an account or ending a call waits for the sound routing, the call
   and TDLib for a limited time only: a TDLib that never closed used to leave Contrail running without a window.
 - **Less about you in the logs.** Places, coordinates and place searches no longer go to the system log. TDLib's
-  own log keeps errors only, in 1 MB at most (it kept warnings, which can hold links and phone numbers, in up to
-  16 MB); a larger log left by an older version is removed at the start. For a bug report,
-  `CONTRAIL_TD_VERBOSITY=2` raises its level.
+  own log keeps errors only, in two files of 1 MB at most (it kept warnings, which can hold links and phone
+  numbers, in files of up to 16 MB); a larger log left by an older version is removed at the start. For a bug
+  report, `CONTRAIL_TD_VERBOSITY=2` raises its level.
 - **Safer packages.** The release packages no longer contain the debug actions and the made-up account used by
-  the tests (before, only an environment variable kept them off). The program is built with Debian's hardening:
-  stack protector, FORTIFY_SOURCE, read-only relocations with immediate binding, and branch protection on ARM64;
-  the package build checks for both. The DEB's files are checked to be readable by everyone and owned by root,
-  whatever the builder's settings.
+  the tests (before, only an environment variable kept them off), and the program is built with the security
+  hardening Debian uses for its own packages; the package build checks both. The DEB's files are checked to be
+  readable by everyone and owned by root.
 - **The app's description** in software centres says it holds up to five accounts.
 - Every change is now built and tested automatically, also with the address and undefined-behaviour sanitizers,
   and the test on the phone keeps the Flatpak off its screen.
 
-Updating from 0.5 needs nothing: TDLib updates its database on the first start, and the accounts, chats and
+Updating from 0.5 needs nothing: Contrail 0.6.0 goes on with 0.5's TDLib database, so the accounts, chats and
 settings stay.
 
 ## Earlier, in 0.5.1
@@ -336,19 +334,28 @@ recording video messages and folders. Secret chats aren't planned.
 ## Tested
 
 <!-- Keep this true for the published files: re-run tools/smoke-test.sh on them and update the lists. -->
-- The Flatpak of this release was installed on the FuriPhone FLX1s (FuriOS 14, Phosh), in a Flatpak installation
-  of its own, and started on an offline, made-up account (`tools/smoke-test.sh`): the chats, a chat, the settings
-  and About. The DEB was unpacked on the FLX1s and its program started the same way.
-- 0.5.1 changes only what its notes list; the real-account checks of 0.5.0 (the viewer, photos and videos) were
-  not repeated. Its fixes have their own tests: saved file names, the call notification's buttons from another
-  client of the session bus, a sound thread stuck opening its device, and the FFmpeg and license pins.
-- Every screen and action on the scripted account in a virtual display (`tools/td-ui-test.sh`): the chat list,
-  reading and writing, topics, forwarding, pinned messages, reactions, the buttons to unread mentions, places and live
-  locations, the photo viewer, voice messages and music, recording, sending files and pasting, links, settings,
-  notifications, the background, proxies and calls.
-- Not checked on the phone with these builds: stickers and GIFs opening (they take the same way as videos),
-  switching cameras in a call and the screen going dark at the ear, Bluetooth and wired headsets, moving between
-  Wi-Fi and mobile data, a real live location, Mobian and PureOS.
+- The DEB and the Flatpak of this release were installed on the FuriPhone FLX1s (FuriOS 14, Phosh), the Flatpak in
+  an installation of its own, and started off the network (`tools/smoke-test.sh`): each came up on TDLib, made its
+  database, offered no debug action and quit cleanly. A test build of the same code, as a DEB and a Flatpak, went
+  through the chats, a chat, the settings and About on the made-up account.
+- **Updating from 0.5.1**, on the FLX1s, in a home and a Flatpak installation of their own: the published 0.5.1
+  DEB and Flatpak were installed and taken to the code page of a number on Telegram's test servers, then 0.6.0
+  was installed over each (`apt install`, `flatpak install`). 0.6.0 started on the same TDLib database and came
+  back to the code page of that number. A signed-in account wasn't checked: the test servers didn't accept their
+  codes.
+- **Start and memory are as in 0.5.1**, measured on the FLX1s, off the network, on the sign-in page, three starts
+  of each by turns: until the CPU settles 2.0–2.2 s (DEB) and 1.8–1.9 s (Flatpak) for both versions, with the same
+  CPU time; memory (PSS) after 20 s 166–171 MiB against 165–170 MiB (DEB, drawing with GL) and 83 MiB against
+  82–85 MiB (Flatpak, drawing with Cairo).
+- Every screen and action on the scripted account in a virtual display (`tools/td-ui-test.sh`, with the unit
+  tests, as the pull requests' checks run them): the chat list, reading and writing, topics, forwarding, pinned
+  messages, reactions, the buttons to unread mentions, places and live locations, the photo viewer, voice messages
+  and music, recording, sending files and pasting, links and their question, settings, notifications, the
+  background, proxies (also on the sign-in pages), calls, a sound library that hangs, and names with "<" and "&".
+  The unit tests also ran with the address and undefined-behaviour sanitizers.
+- Not checked on the phone with these builds: a real account, a sign-in through a proxy where Telegram is blocked,
+  a call with a proxy on, stickers and GIFs opening, switching cameras in a call and the screen going dark at the
+  ear, Bluetooth and wired headsets, moving between Wi-Fi and mobile data, a real live location, Mobian and PureOS.
 
 ## Sources and licenses
 
