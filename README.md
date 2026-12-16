@@ -232,10 +232,43 @@ every library the program needs except the system's base ones (`tools/bundle.py`
 `packaging/bundle-host-libraries.txt`), the Flatpak what its GNOME runtime doesn't have. FFmpeg
 is built by `build-env/build-deps.sh` from Debian's source package with the codecs Contrail uses.
 The build pins TDLib and uses the tgcalls sources and WebRTC dependencies specified in
-`tools/build-packages.sh`. The first build takes a few hours, later ones minutes. Packages are built locally.
+`tools/build-packages.sh`; `tools/fetch-tdesktop.sh` checks out Telegram Desktop's release tag they come from
+into `tdesktop/`. The first build takes a few hours, later ones minutes.
 `tools/prepare_release.py` assembles the release files (packages, corresponding
 sources, checksums) in `out/release/`, see [packaging/LICENSES.md](packaging/LICENSES.md), and
 `tools/publish-release.sh` publishes them as a GitHub release.
+
+### Releases on GitHub Actions
+
+The release workflow ([.github/workflows/release.yml](.github/workflows/release.yml)) does the same on GitHub: a
+pushed `v<version>` tag builds the stable packages, assembles and checks the release files and publishes them. Run
+by hand ("Run workflow"), it is a dry run that only uploads the files as an artifact of the run. The Telegram API
+credentials are the secrets `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` of the environment `release`, which only
+`v*` tags and `release/*` branches may use; without them the build stops. A dry run anywhere else can choose
+Telegram Desktop's public test credentials (`test_api`), which gives files marked not for release. WebRTC and
+TDLib are cached: a push to `main` that changes how they are built builds them there, where the release tags find
+them (a tag can't use what a run on another branch cached).
+
+Setting it up once (GitHub CLI, in the repository, next to your `api-credentials.env`):
+
+```bash
+gh api -X PUT repos/{owner}/{repo}/environments/release --input - <<< '{"deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}'
+gh api -X POST repos/{owner}/{repo}/environments/release/deployment-branch-policies -f name='v*' -f type=tag
+gh api -X POST repos/{owner}/{repo}/environments/release/deployment-branch-policies -f name='release/*' -f type=branch
+gh secret set --env release --env-file api-credentials.env
+```
+
+Whoever can push a `v*` tag or a `release/*` branch runs the workflow with these secrets: keep that to yourself
+(Settings → Rules → Rulesets).
+
+A release: push `release/<version>` and, if you like, run the workflow on it to get the packages and try them on
+the phone. Then tag the head of that branch (the commit the packages are built from, not the merge into `main`)
+and push the tag:
+
+```bash
+git tag -a v<version> -m "Contrail <version>" origin/release/<version>
+git push origin v<version>
+```
 
 ### Development install over SSH
 

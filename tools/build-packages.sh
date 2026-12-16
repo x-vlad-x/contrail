@@ -25,6 +25,8 @@
 # Telegram API credentials: TELEGRAM_API_ID and TELEGRAM_API_HASH from the environment or from
 # api-credentials.env (see README.md). CONTRAIL_TEST_API=1 builds with Telegram Desktop's public credentials
 # instead: such packages are for checking the packaging only and can't be released.
+# CONTRAIL_ONLY=deps or CONTRAIL_ONLY=tdlib builds only the libraries for calls or only TDLib, without credentials
+# (the release workflow, .github/workflows/release.yml, builds and caches each in a job of its own).
 #
 # Needs git, python3 and podman (or docker). CONTRAIL_JOBS limits parallel compile jobs.
 set -euo pipefail
@@ -32,7 +34,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 TARGET="${1:-aarch64}"
-case "$TARGET" in aarch64|all) ;; *) sed -n '2,28p' "$0" >&2; exit 2 ;; esac
+case "$TARGET" in aarch64|all) ;; *) sed -n '2,30p' "$0" >&2; exit 2 ;; esac
+ONLY="${CONTRAIL_ONLY:-}"
+case "$ONLY" in ""|deps|tdlib) ;; *) echo "CONTRAIL_ONLY is deps or tdlib" >&2; exit 2 ;; esac
 
 FLAVOUR="${CONTRAIL_FLAVOUR:-devel}"
 case "$FLAVOUR" in
@@ -70,6 +74,7 @@ mkdir -p deps-td
 # WebRTC and the small FFmpeg (build-deps.sh), and tgcalls' sources in tdesktop/: mounted where the containers look
 # for them. A worktree's tdesktop is a link to the main checkout's, mounted at the path the link names.
 CALLS="${CONTRAIL_CALLS:-ON}"
+[[ $ONLY != deps || $CALLS != OFF ]] || die "CONTRAIL_ONLY=deps builds the libraries for calls: CONTRAIL_CALLS=OFF has none"
 # (The containers leave empty mount points behind in this checkout: only a finished prefix counts.)
 DEPS_ROOT="$(realpath -m "${DEPS_ROOT:-$(ls "$ROOT"/deps-aarch64-trixie/prefix/lib/libtg_owt.a >/dev/null 2>&1 &&
   echo "$ROOT" || dirname "$(git rev-parse --path-format=absolute --git-common-dir)")}")"
@@ -84,9 +89,9 @@ if [[ $TDESKTOP != "$ROOT/tdesktop" ]]; then
   add_mount "$TDESKTOP" "$TDESKTOP"
   TGCALLS=$TDESKTOP/Telegram/ThirdParty/tgcalls
 fi
-[[ -f $TDESKTOP/Telegram/ThirdParty/tgcalls/tgcalls/Instance.cpp || $CALLS == OFF ]] ||
+[[ -f $TDESKTOP/Telegram/ThirdParty/tgcalls/tgcalls/Instance.cpp || $CALLS == OFF || $ONLY == tdlib ]] ||
   die "tdesktop/ has no tgcalls: check out Telegram Desktop there (git submodule update --init --recursive)"
-DEPS=deps-aarch64-trixie
+DEPS="deps-aarch64-trixie"
 mkdir -p "$DEPS_ROOT/$DEPS"
 [[ $DEPS_ROOT != "$ROOT" ]] && add_mount "$DEPS_ROOT/$DEPS" "/src/$DEPS"
 export CONTRAIL_EXTRA_MOUNTS DEPS_ROOT
@@ -100,16 +105,18 @@ in_container() {
 }
 
 # --- API credentials (never printed) -------------------------------------------
-if [[ -f api-credentials.env ]]; then
+if [[ -f api-credentials.env && -z $ONLY ]]; then
   # shellcheck disable=SC1091
   source api-credentials.env
 fi
-if [[ -n "${TELEGRAM_API_ID:-}" && -n "${TELEGRAM_API_HASH:-}" ]]; then
+if [[ -n $ONLY ]]; then
+  :  # the libraries don't carry them
+elif [[ -n "${TELEGRAM_API_ID:-}" && -n "${TELEGRAM_API_HASH:-}" ]]; then
   [[ $TELEGRAM_API_ID =~ ^[0-9]+$ && $TELEGRAM_API_HASH =~ ^[0-9a-f]{32}$ ]] || die "malformed Telegram API credentials"
   API_KIND=own
 elif [[ "${CONTRAIL_TEST_API:-}" == 1 ]]; then
   echo "Using Telegram Desktop's public API credentials: these packages must not be released."
-  API_KIND=test
+  API_KIND="test"
   TELEGRAM_API_ID=17349 TELEGRAM_API_HASH=344583e45741c457fe1862106095a5eb
 else
   die "no Telegram API credentials: put TELEGRAM_API_ID and TELEGRAM_API_HASH into api-credentials.env"
@@ -128,13 +135,15 @@ build_target() {
     "$ENGINE" build --label "contrail.recipe=$recipe_sum" -t "$image" -f "$recipe" build-env
   fi
   # Each library is rebuilt only when its commit changes; a finished prefix isn't touched at all.
-  if [[ $CALLS != OFF && ! ( -f $DEPS_ROOT/$deps/prefix/lib/libtg_owt.a &&
+  if [[ $CALLS != OFF && $ONLY != tdlib && ! ( -f $DEPS_ROOT/$deps/prefix/lib/libtg_owt.a &&
         -f $DEPS_ROOT/$deps/prefix/share/contrail/own-libraries.json ) ]]; then
     log "WebRTC, rnnoise and FFmpeg for calls ($arch)"
     in_container "$image" net build-env/build-deps.sh "$arch"
   fi
+  if [[ $ONLY == deps ]]; then return; fi
   log "TDLib $TDLIB_COMMIT ($arch)"
   in_container "$image" net env TDLIB_OUT="/src/$td" build-env/build-tdlib.sh "$arch"
+  if [[ $ONLY == tdlib ]]; then return; fi
   log "Contrail ($arch, $FLAVOUR)"
   in_container "$image" none cmake -S gtk-ui -B "$build" -G Ninja -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE=/src/build-env/aarch64-toolchain.cmake \
