@@ -9,6 +9,7 @@
 #include "test_hooks.hpp"
 
 #include <algorithm>
+#include <limits>
 #include <memory>
 #include <set>
 #include <vector>
@@ -32,13 +33,19 @@ struct Tag {
   bool hidden = false;  // A web link whose text says something else.
 };
 
+// The byte in `text` where an entity ends. Its offset and length are the server's: their sum may not fit in an int.
+std::size_t EntityEnd(std::string_view text, const api::textEntity &entity) {
+  const auto end = std::int64_t(entity.offset_) + entity.length_;
+  return Utf8Offset(text, int(std::min<std::int64_t>(end, std::numeric_limits<int>::max())));
+}
+
 // The tags of a text with spoilers hidden and links in place; what a label shows is chosen from these.
 std::vector<Tag> CollectTags(const api::formattedText &text) {
   auto tags = std::vector<Tag>();
   for (const auto &entity : text.entities_) {
     if (!entity || !entity->type_ || entity->length_ <= 0 || entity->offset_ < 0) continue;
     const auto start = Utf8Offset(text.text_, entity->offset_);
-    const auto end = Utf8Offset(text.text_, entity->offset_ + entity->length_);
+    const auto end = EntityEnd(text.text_, *entity);
     if (start >= end) continue;
     const auto part = text.text_.substr(start, end - start);
     const auto add = [&](std::string open, std::string close) {
@@ -92,7 +99,7 @@ std::vector<Tag> CollectTags(const api::formattedText &text) {
 
 std::vector<Tag> ShownTags(std::vector<Tag> tags, bool revealSpoilers, bool links) {
   std::erase_if(tags, [&](const Tag &tag) {
-    return tag.spoiler ? revealSpoilers : (!links && !tag.href.empty());
+    return tag.spoiler ? revealSpoilers : (!links && tag.open.starts_with("<a "));
   });
   if (links) {
     for (auto &tag : tags) {
@@ -433,7 +440,7 @@ bool LinkShownIn(const api::formattedText &text, const std::string &url) {
     const auto id = entity->type_->get_id();
     if (id != api::textEntityTypeUrl::ID && id != api::textEntityTypeTextUrl::ID) continue;
     const auto start = Utf8Offset(text.text_, entity->offset_);
-    const auto end = Utf8Offset(text.text_, entity->offset_ + entity->length_);
+    const auto end = EntityEnd(text.text_, *entity);
     if (start < end && !IsHiddenLink(std::string_view(text.text_).substr(start, end - start), url)) return true;
   }
   return false;
@@ -473,7 +480,7 @@ bool DebugTapLabel(GtkWidget *label, const std::string &part) {
 
 std::string ShortCount(std::int64_t count) {
   const auto shorten = [](std::int64_t value, std::int64_t unit, const char *suffix) {
-    const auto tenths = value * 10 / unit;
+    const auto tenths = value / (unit / 10);
     auto result = std::to_string(tenths / 10);
     if (tenths % 10) result += "." + std::to_string(tenths % 10);
     return result + suffix;

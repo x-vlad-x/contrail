@@ -213,7 +213,7 @@ struct Visual {
 }
 
 [[nodiscard]] std::string PeerColorClass(int color) {
-  return "peer-color-" + std::to_string(std::abs(color) % 7);
+  return "peer-color-" + std::to_string(std::abs(color % 7));
 }
 
 [[nodiscard]] std::string UserName(const Td::Store &store, Td::UserId id) {
@@ -528,7 +528,7 @@ void DropPicture(GtkWidget *picture) {
 
 // Tenths of a unit, as Telegram's apps round them: down.
 [[nodiscard]] std::string Tenths(std::int64_t value, std::int64_t unit) {
-  const auto tenths = value * 10 / unit;
+  const auto tenths = value / unit * 10 + value % unit * 10 / unit;
   return std::to_string(tenths / 10) + "." + std::to_string(tenths % 10);
 }
 

@@ -23,7 +23,7 @@ struct Rect {
 };
 
 // Telegram's album layout: where each picture of `sizes` goes in an album `maxWidth` wide. The same arithmetic as
-// the official apps, so an album looks the same everywhere. `sizes` must be positive.
+// the official apps, so an album looks the same everywhere. A side that isn't positive counts as 1.
 [[nodiscard]] std::vector<Rect> LayoutAlbum(const std::vector<Size> &sizes, int maxWidth, int minWidth, int spacing);
 
 // The size of an album: the union of its cells.

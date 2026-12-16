@@ -2,11 +2,14 @@
 // type of content fails /message-text/schema until it is in the list and in the table of message_text.cpp.
 #include "td/message_text.hpp"
 #include "links.hpp"
+#include "text.hpp"
 
 #include <glib.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <regex>
 #include <set>
@@ -133,6 +136,10 @@
   } while (false)
 
 namespace Contrail {
+
+// text.cpp reaches the main window, which restarts the program in main.cpp: never here.
+void RestartWithoutWindow(const std::string &, const std::string &) {}
+
 namespace {
 
 namespace api = Td::api;
@@ -645,6 +652,97 @@ void LinksAskWhenTheyHideWhereTheyLead() {
   g_assert_true(LinkNeedsQuestion("https://http://t.me/x", true));
 }
 
+[[nodiscard]] api::formattedText OneEntity(const char *text, std::int32_t offset, std::int32_t length,
+                                          api::object_ptr<api::TextEntityType> type) {
+  auto entities = std::vector<api::object_ptr<api::textEntity>>();
+  entities.push_back(api::make_object<api::textEntity>(offset, length, std::move(type)));
+  return api::formattedText(text, std::move(entities));
+}
+
+// Entities and amounts no honest server sends (#42): nothing overflows, an entity stops at the end of the text.
+void ExtremeValuesStayInRange() {
+  constexpr auto kMaxInt = std::numeric_limits<std::int32_t>::max();
+  constexpr auto kMin = std::numeric_limits<std::int64_t>::min();
+  constexpr auto kMax = std::numeric_limits<std::int64_t>::max();
+  const auto bold = [](const char *text, std::int32_t offset, std::int32_t length) {
+    return ToMarkup(OneEntity(text, offset, length, api::make_object<api::textEntityTypeBold>()));
+  };
+  CHECK_TEXT(bold("hello", 1, 3), "h<b>ell</b>o");
+  CHECK_TEXT(bold("hello", kMaxInt, 1), "hello");
+  CHECK_TEXT(bold("hello", kMaxInt, kMaxInt), "hello");
+  CHECK_TEXT(bold("hello", 2, kMaxInt), "he<b>llo</b>");
+  CHECK_TEXT(bold("hello", kMaxInt - 1, 2), "hello");
+  CHECK_TEXT(bold("hello", 7, 3), "hello");
+  CHECK_TEXT(bold("hello", 1, -3), "hello");
+  CHECK_TEXT(bold("hello", -1, 3), "hello");
+  CHECK_TEXT(bold("hello", 1, std::numeric_limits<std::int32_t>::min()), "hello");
+  g_assert_true(LinkShownIn(OneEntity("example.org", 0, kMaxInt, api::make_object<api::textEntityTypeUrl>()),
+                            "https://example.org"));
+  g_assert_false(LinkShownIn(OneEntity("example.org", kMaxInt, kMaxInt, api::make_object<api::textEntityTypeUrl>()),
+                             "https://example.org"));
+
+  auto f = Fixture();
+  const auto preview = [&](std::int32_t offset, std::int32_t length) {
+    auto text = api::make_object<api::formattedText>(
+        OneEntity("the secret", offset, length, api::make_object<api::textEntityTypeSpoiler>()));
+    auto message = Message(api::make_object<api::messageText>(std::move(text), nullptr, nullptr), kPrivate, kAnna);
+    return Td::MessagePreview(*message, f.store);
+  };
+  CHECK_TEXT(preview(4, kMaxInt), "the \xE2\x96\x92");
+  CHECK_TEXT(preview(kMaxInt, kMaxInt), "the secret");
+  CHECK_TEXT(preview(4, -6), "the secret");
+
+  CHECK_TEXT(ShortCount(999), "999");
+  CHECK_TEXT(ShortCount(1'000), "1K");
+  CHECK_TEXT(ShortCount(1'250), "1.2K");
+  CHECK_TEXT(ShortCount(999'999), "999.9K");
+  CHECK_TEXT(ShortCount(1'250'000), "1.2M");
+  CHECK_TEXT(ShortCount(kMax), "9223372036854.7M");
+  CHECK_TEXT(ShortCount(kMin), "-9223372036854775808");
+  CHECK_TEXT(ShortCount(-5'000), "-5000");
+
+  const auto service = [&](api::object_ptr<api::MessageContent> content) {
+    return Td::ServiceText(*Message(std::move(content), kPrivate, kSelf, true), f.store);
+  };
+  for (const auto amount : {kMin, kMax}) {
+    auto grams = api::make_object<api::messageGiftedGrams>();
+    grams->gram_amount_ = amount;
+    CHECK_TEXT(service(std::move(grams)), "You sent a gift for 9223372036.854775807 Grams");
+    auto paid = api::make_object<api::messagePaymentSuccessful>();
+    paid->currency_ = "USD";
+    paid->total_amount_ = amount;
+    CHECK_TEXT(service(std::move(paid)), amount < 0
+                                             ? "You successfully transferred \xE2\x88\x92$92233720368547758.07 to Anna Smith"
+                                             : "You successfully transferred $92233720368547758.07 to Anna Smith");
+    paid = api::make_object<api::messagePaymentSuccessful>();
+    paid->currency_ = "XTR";
+    paid->total_amount_ = amount;
+    CHECK_TEXT(service(std::move(paid)), "You successfully transferred 9223372036854775807 Stars to Anna Smith");
+    auto transfer = api::make_object<api::messageTonWalletTransfer>();
+    transfer->amount_ = amount;
+    g_assert_true(service(std::move(transfer)).find("9223372036.854775807 Grams") != std::string::npos);
+  }
+}
+
+// A reply's quote has no links to tap (#57): not even a text link to nowhere.
+void QuotesHaveNoLinks() {
+  const auto quote = [](const char *url) {
+    return ToMarkup(OneEntity("<=<", 2, 1, api::make_object<api::textEntityTypeTextUrl>(url)), false, false);
+  };
+  CHECK_TEXT(quote(""), "&lt;=&lt;");
+  CHECK_TEXT(quote("https://example.org"), "&lt;=&lt;");
+  const auto mention = ToMarkup(OneEntity("hi @anna", 3, 5, api::make_object<api::textEntityTypeMention>()), false, false);
+  CHECK_TEXT(mention, "hi @anna");
+  // A spoiler stays hidden in a quote, without a link to reveal it.
+  const auto spoiler = ToMarkup(OneEntity("a secret", 2, 6, api::make_object<api::textEntityTypeSpoiler>()), false, false);
+  g_assert_true(spoiler.find("<a ") == std::string::npos);
+  g_assert_true(spoiler.find("<span ") != std::string::npos);
+  // With links on, a link to nowhere stays a link that asks before it opens anything.
+  const auto link = ToMarkup(OneEntity("<=<", 2, 1, api::make_object<api::textEntityTypeTextUrl>("")));
+  CHECK_TEXT(link, "&lt;=<a href=\"\">&lt;</a>");
+  g_assert_true(LinkNeedsQuestion("", false));
+}
+
 }  // namespace
 }  // namespace Contrail
 
@@ -665,5 +763,7 @@ int main(int argc, char **argv) {
   g_test_add_func("/message-text/prefix", PrefixFollowsTheChat);
   g_test_add_func("/message-text/today", TodayIsToday);
   g_test_add_func("/message-text/links", LinksAskWhenTheyHideWhereTheyLead);
+  g_test_add_func("/message-text/extreme-values", ExtremeValuesStayInRange);
+  g_test_add_func("/message-text/quote-links", QuotesHaveNoLinks);
   return g_test_run();
 }

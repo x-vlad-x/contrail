@@ -91,7 +91,7 @@ ChoosePluralMethod RuleFor(const std::string &language) {
 }
 
 int Form(ChoosePluralMethod rule, std::int64_t count) {
-  const auto value = int(std::min<std::int64_t>(std::llabs(count), 2147483647));
+  const auto value = int(std::llabs(std::clamp<std::int64_t>(count, -2147483647, 2147483647)));
   return rule(value, value, 0, 0, 0, 0);
 }
 

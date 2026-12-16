@@ -1,11 +1,16 @@
 // Telegram Desktop's Ui::LayoutMediaGroup without Qt. GPLv3, as the rest of this program.
 #include "album_layout.hpp"
 
+#include <cstdint>
 #include <numeric>
 #include <string>
 
 namespace Contrail {
 namespace {
+
+// Telegram takes no photo over 20 times as wide as it is tall or the other way round. Videos and GIFs past that
+// count as that much: the arithmetic below needs sane proportions.
+constexpr auto kRatioLimit = 20;
 
 int Round(double value) {
   return int(std::lround(value));
@@ -96,24 +101,10 @@ std::vector<Rect> LayoutMany(const std::vector<double> &source, double averageRa
   return result;
 }
 
-}  // namespace
-
-std::vector<Rect> LayoutAlbum(const std::vector<Size> &sizes, int maxWidth, int minWidth, int spacing) {
-  const auto count = int(sizes.size());
-  if (!count) return {};
-  auto ratios = std::vector<double>();
-  auto proportions = std::string();
-  for (const auto &size : sizes) {
-    const auto ratio = double(size.width) / size.height;
-    ratios.push_back(ratio);
-    proportions += ratio > 1.2 ? 'w' : ratio < 0.8 ? 'n' : 'q';
-  }
-  const auto average = std::accumulate(ratios.begin(), ratios.end(), 1.) / count;
-  const auto wide = std::any_of(ratios.begin(), ratios.end(), [](double ratio) { return ratio > 2; });
-  if (count == 1) return {{0, 0, maxWidth, sizes[0].height * maxWidth / sizes[0].width}};
-  if (count >= 5 || wide) return LayoutMany(ratios, average, maxWidth, minWidth, spacing);
-
-  // The official apps use a square at first; only the case above may be taller.
+// Two to four pictures. The official apps use a square at first; only LayoutMany() may be taller.
+std::vector<Rect> LayoutFew(const std::vector<double> &ratios, const std::string &proportions, double average,
+                            int maxWidth, int minWidth, int spacing) {
+  const auto count = int(ratios.size());
   const auto maxHeight = maxWidth;
   const auto maxRatio = double(maxWidth) / maxHeight;
   const auto &r = ratios;
@@ -171,6 +162,36 @@ std::vector<Rect> LayoutAlbum(const std::vector<Size> &sizes, int maxWidth, int 
   const auto w1 = std::max(minWidth, std::min(maxWidth - w0 - spacing, w));
   return {{0, 0, w0, h}, {w0 + spacing, 0, w1, h0}, {w0 + spacing, h0 + spacing, w1, h1},
           {w0 + spacing, h0 + h1 + 2 * spacing, w1, h2}};
+}
+
+}  // namespace
+
+std::vector<Rect> LayoutAlbum(const std::vector<Size> &sizes, int maxWidth, int minWidth, int spacing) {
+  const auto count = int(sizes.size());
+  if (!count) return {};
+  auto ratios = std::vector<double>();
+  auto proportions = std::string();
+  for (const auto &size : sizes) {
+    const auto ratio = std::clamp(double(std::max(size.width, 1)) / std::max(size.height, 1), 1. / kRatioLimit,
+                                  double(kRatioLimit));
+    ratios.push_back(ratio);
+    proportions += ratio > 1.2 ? 'w' : ratio < 0.8 ? 'n' : 'q';
+  }
+  const auto average = std::accumulate(ratios.begin(), ratios.end(), 1.) / count;
+  const auto wide = std::any_of(ratios.begin(), ratios.end(), [](double ratio) { return ratio > 2; });
+  if (count == 1) {
+    const auto height = std::int64_t(std::max(sizes[0].height, 1)) * maxWidth / std::max(sizes[0].width, 1);
+    const auto limit = std::int64_t(maxWidth) * kRatioLimit;
+    return {{0, 0, maxWidth, int(std::clamp<std::int64_t>(height, maxWidth / kRatioLimit, limit))}};
+  }
+  if (count >= 5 || wide) return LayoutMany(ratios, average, maxWidth, minWidth, spacing);
+  // Their arithmetic leaves a picture no room by others much wider (two long screenshots by a wide photo): then
+  // these go in lines too.
+  auto cells = LayoutFew(ratios, proportions, average, maxWidth, minWidth, spacing);
+  const auto fits = std::all_of(cells.begin(), cells.end(), [&](const Rect &cell) {
+    return cell.x >= 0 && cell.y >= 0 && cell.width > 0 && cell.height > 0 && cell.right() <= maxWidth;
+  });
+  return fits ? cells : LayoutMany(ratios, average, maxWidth, minWidth, spacing);
 }
 
 }  // namespace Contrail

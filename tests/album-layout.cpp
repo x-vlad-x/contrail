@@ -3,9 +3,32 @@
 #include "album_layout.hpp"
 
 #include <cassert>
+#include <climits>
 #include <cstdio>
+#include <random>
 
 using namespace Contrail;
+
+namespace {
+
+// Every cell has room, inside the album's width, without overlapping another one: four lines at most, none taller
+// than 1.5 times the width, a single picture 20 times at most.
+void CheckCells(const std::vector<Size> &sizes, int maxWidth) {
+  const auto cells = LayoutAlbum(sizes, maxWidth, 100, 2);
+  assert(cells.size() == sizes.size());
+  const auto maxBottom = (sizes.size() == 1) ? maxWidth * 20 : 6 * maxWidth + 3 * 2;
+  for (auto i = std::size_t(0); i != cells.size(); ++i) {
+    const auto &a = cells[i];
+    assert(a.x >= 0 && a.y >= 0 && a.width > 0 && a.height > 0);
+    assert(a.right() <= maxWidth && a.bottom() <= maxBottom);
+    for (auto j = i + 1; j != cells.size(); ++j) {
+      const auto &b = cells[j];
+      assert(a.right() <= b.x || b.right() <= a.x || a.bottom() <= b.y || b.bottom() <= a.y);
+    }
+  }
+}
+
+}  // namespace
 
 int main() {
   // Telegram's layout of three photos at 280 px: one tall on the left, two on the right.
@@ -68,6 +91,42 @@ int main() {
     }
   }
   assert(LayoutAlbum({}, 280, 100, 2).empty());
+  // Ordinary albums as the official apps lay them out.
+  assert((LayoutAlbum({{1920, 1080}, {1080, 1920}, {1080, 1080}, {1600, 1200}}, 280, 100, 2)
+          == std::vector<Rect>{{0, 0, 280, 158}, {0, 160, 100, 95}, {102, 160, 49, 95}, {153, 160, 127, 95}}));
+  assert((LayoutAlbum({{1080, 1920}, {1920, 1080}, {1080, 1080}, {1080, 1350}}, 280, 100, 2)
+          == std::vector<Rect>{{0, 0, 158, 280}, {160, 0, 100, 55}, {160, 57, 100, 98}, {160, 157, 100, 123}}));
+  assert((LayoutAlbum({{1280, 720}, {1280, 720}, {720, 1280}}, 280, 100, 2)
+          == std::vector<Rect>{{0, 0, 280, 158}, {0, 160, 139, 78}, {141, 160, 139, 78}}));
+  assert((LayoutAlbum({{1080, 2400}, {1280, 960}}, 280, 100, 2) == std::vector<Rect>{{0, 0, 150, 96}, {152, 0, 128, 96}}));
+  assert((LayoutAlbum({{1600, 900}, {1600, 900}}, 280, 100, 2) == std::vector<Rect>{{0, 0, 280, 139}, {0, 141, 280, 139}}));
+  assert((LayoutAlbum({{1080, 1920}}, 280, 100, 2) == std::vector<Rect>{{0, 0, 280, 497}}));
+  // Two long screenshots between wide photos: the official arithmetic gives one of them a negative width (#43).
+  CheckCells({{1920, 1080}, {1080, 6000}, {1080, 6000}, {1600, 1200}}, 280);
+  CheckCells({{1920, 1080}, {1080, 4000}, {1080, 4000}, {1280, 720}}, 280);
+  // Sizes no picture has: nothing overflows, every cell has room.
+  const int extremes[] = {INT_MIN, -1, 0, 1, 2, 10, 1000, 100000, 1 << 20, INT_MAX / 2, INT_MAX - 1, INT_MAX};
+  for (const auto width : extremes) {
+    for (const auto height : extremes) {
+      CheckCells({{width, height}}, 280);
+      CheckCells({{width, height}, {height, width}}, 280);
+      CheckCells({{width, height}, {1000, 1000}, {height, width}}, 280);
+      CheckCells({{1, INT_MAX}, {width, height}, {INT_MAX, 1}, {width, height}}, 280);
+      CheckCells(std::vector<Size>(10, Size{width, height}), 280);
+    }
+  }
+  assert((LayoutAlbum({{1, INT_MAX}}, 280, 100, 2) == std::vector<Rect>{{0, 0, 280, 5600}}));
+  assert((LayoutAlbum({{INT_MAX, 1}}, 280, 100, 2) == std::vector<Rect>{{0, 0, 280, 14}}));
+  // Any number of any pictures in an album of either width.
+  auto random = std::mt19937(43);
+  const auto side = [&] {
+    return (random() % 4) ? extremes[random() % std::size(extremes)] : int(random() % INT_MAX);
+  };
+  for (auto round = 0; round != 50'000; ++round) {
+    auto sizes = std::vector<Size>(1 + random() % 10);
+    for (auto &size : sizes) size = {side(), side()};
+    CheckCells(sizes, (round % 2) ? 280 : 420);
+  }
   std::puts("album layout: ok");
   return 0;
 }

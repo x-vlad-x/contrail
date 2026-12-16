@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -87,10 +88,10 @@ template <typename Type, typename Base>
 // The chat list has no way to hide a spoiler behind a tap, so its letters must not reach it at all. TDLib counts
 // entities in UTF-16.
 [[nodiscard]] std::string HideSpoilers(const api::formattedText &text) {
-  auto ranges = std::vector<std::pair<std::int32_t, std::int32_t>>();
+  auto ranges = std::vector<std::pair<std::int64_t, std::int64_t>>();
   for (const auto &entity : text.entities_) {
     if (entity && entity->type_ && entity->type_->get_id() == api::textEntityTypeSpoiler::ID) {
-      ranges.emplace_back(entity->offset_, entity->offset_ + entity->length_);
+      ranges.emplace_back(entity->offset_, std::int64_t(entity->offset_) + entity->length_);
     }
   }
   if (ranges.empty()) return text.text_;
@@ -124,10 +125,15 @@ template <typename Type, typename Base>
             {{"media_part", Tr("lng_dialogs_text_media_wrapped", {{"media", type}})}, {"caption", caption}});
 }
 
+// |value|; llabs() has none for INT64_MIN, which gets the largest there is.
+[[nodiscard]] std::int64_t Abs(std::int64_t value) {
+  return std::llabs(std::max(value, -std::numeric_limits<std::int64_t>::max()));
+}
+
 // "1.53" for 1'530'000'000 nano, without trailing zeros.
 [[nodiscard]] std::string Decimal(std::int64_t nano) {
-  auto result = std::to_string(std::llabs(nano) / kNanoInOne);
-  auto fraction = std::to_string(std::llabs(nano) % kNanoInOne);
+  auto result = std::to_string(Abs(nano) / kNanoInOne);
+  auto fraction = std::to_string(Abs(nano) % kNanoInOne);
   fraction.insert(0, 9 - fraction.size(), '0');
   fraction.erase(fraction.find_last_not_of('0') + 1);
   if (!fraction.empty()) result += '.' + fraction;
@@ -163,13 +169,13 @@ template <typename Type, typename Base>
       {"KRW", "\xE2\x82\xA9"}, {"INR", "\xE2\x82\xB9"}, {"CNY", "CN\xC2\xA5"}, {"AUD", "AU$"},
       {"CAD", "CA$"},         {"NZD", "NZ$"},          {"HKD", "HK$"},         {"TWD", "NT$"},
       {"MXN", "MX$"},         {"THB", "\xE0\xB8\xBF"}, {"VND", "\xE2\x82\xAB"}};
-  if (currency == "XTR") return Stars(std::llabs(amount));
+  if (currency == "XTR") return Stars(Abs(amount));
   auto power = std::int64_t(1);
   const auto exponent = CurrencyExponent(currency);
   for (auto i = 0; i != exponent; ++i) power *= 10;
-  auto value = std::to_string(std::llabs(amount) / power);
+  auto value = std::to_string(Abs(amount) / power);
   if (exponent) {
-    auto fraction = std::to_string(std::llabs(amount) % power);
+    auto fraction = std::to_string(Abs(amount) % power);
     fraction.insert(0, exponent - fraction.size(), '0');
     value += '.' + fraction;
   }
@@ -648,7 +654,7 @@ struct Item {
 
 [[nodiscard]] std::string GramTransferText(const Item &item, const api::messageTonWalletTransfer &transfer) {
   const auto out = item.out() || transfer.amount_ < 0;
-  const auto amount = Grams(std::llabs(transfer.amount_));
+  const auto amount = Grams(Abs(transfer.amount_));
   const auto id = out ? std::int64_t(0) : transfer.sender_user_id_;
   const auto known = id ? item.s().user(id) : nullptr;
   auto name = known ? UserShortName(item.s(), id) : out ? item.peerShort() : std::string();
