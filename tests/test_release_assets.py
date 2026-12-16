@@ -273,5 +273,36 @@ class PackageModesTest(unittest.TestCase):
             package.check_deb_modes(self.build(root))
 
 
+@unittest.skipUnless(os.environ.get("CONTRAIL_RELEASE_KIT"), "CONTRAIL_RELEASE_KIT names no release kit")
+class ReleaseKitTest(unittest.TestCase):
+    """A kit made by tools/prepare_release.py (the release workflow checks the one it built): the files every
+    release has had since 0.4.0, each in SHA256SUMS with its checksum, and the sources in whole parts."""
+
+    def test_kit(self):
+        kit = Path(os.environ["CONTRAIL_RELEASE_KIT"])
+        names = {path.name for path in kit.iterdir()}
+        expected = {"SHA256SUMS", "SOURCES.md", "README.md", "RELEASE-NOTES.md", "LICENSES.md",
+                    f"Contrail-{VERSION}-sources.tar.gz", "build-environment-arm64.txt", "build-inputs-arm64.json",
+                    "bundled-packages-arm64.json", "bundled-packages-flatpak-arm64.json",
+                    *(package.package_file(kind, "aarch64", VERSION) for kind in package.FORMATS)}
+        self.assertEqual(expected - names, set())
+        prefix = f"Contrail-{VERSION}-corresponding-sources.tar.part"
+        parts = sorted(name for name in names if name.startswith(prefix))
+        self.assertTrue(parts)
+        self.assertEqual(parts, [f"{prefix}{i:02}" for i in range(1, len(parts) + 1)])
+        for name in parts[:-1]:
+            self.assertEqual((kit / name).stat().st_size, prepare_release.PART_SIZE, name)
+        # A kit made with --validation (CONTRAIL_RELEASE_VALIDATION=1) has one more file, marking it not for release.
+        marked = {"NOT-FOR-RELEASE.txt"} if os.environ.get("CONTRAIL_RELEASE_VALIDATION") == "1" else set()
+        self.assertEqual(names - expected - set(parts), marked)
+        listed = {}
+        for line in (kit / "SHA256SUMS").read_text().splitlines():
+            checksum, name = line.split("  ", 1)
+            listed[name] = checksum
+        self.assertEqual(set(listed), names - {"SHA256SUMS"})
+        for name, checksum in listed.items():
+            self.assertEqual(prepare_release.digest(kit / name), checksum, name)
+
+
 if __name__ == "__main__":
     unittest.main()

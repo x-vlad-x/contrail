@@ -1,0 +1,282 @@
+# Builds a release the way it is done by hand (tools/build-packages.sh with CONTRAIL_FLAVOUR=stable,
+# tools/prepare_release.py, tools/publish-release.sh) and publishes it when its tag is pushed:
+# - a v* tag (on the head of the release branch: the commit the release is built from) builds the packages with
+#   the Telegram API credentials, assembles the release kit, checks it and publishes it as a GitHub release;
+# - "Run workflow" is a dry run: it builds the kit (or, with the devel flavour, the test version's packages) and
+#   uploads it as an artifact of the run. It publishes nothing.
+# The credentials are the secrets TELEGRAM_API_ID and TELEGRAM_API_HASH of the environment "release", which only
+# v* tags and release/* branches may use. Without them the build stops. A dry run anywhere else can build with
+# Telegram Desktop's public test credentials instead (test_api): that kit is marked NOT-FOR-RELEASE.
+# WebRTC (build-env/build-deps.sh) and TDLib take hours on a runner, so each is built in a job of its own and
+# cached under what decides it. A tag sees only its own caches and main's: a push to main that changes how they
+# are built builds them there (and nothing else), so that the release finds them.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+    branches: [main]
+    paths: ['build-env/**', 'patches/**', 'tools/build-packages.sh', 'tools/fetch-tdesktop.sh',
+            '.github/workflows/release.yml']
+  workflow_dispatch:
+    inputs:
+      test_api:
+        description: Build with Telegram Desktop's public test API credentials (a kit that can't be released)
+        type: boolean
+        default: false
+      flavour:
+        description: stable makes the release kit, devel only the test version's packages
+        type: choice
+        options: [stable, devel]
+        default: stable
+
+permissions: {}
+
+# With pipefail: a failure inside a pipe fails the step.
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    name: Version, credentials and cache keys
+    runs-on: ubuntu-24.04
+    environment: ${{ (github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release/')) && 'release' || '' }}
+    permissions:
+      contents: read
+    outputs:
+      deps: ${{ steps.keys.outputs.deps }}
+      tdlib: ${{ steps.keys.outputs.tdlib }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Version
+        run: |
+          version=$(cat VERSION)
+          [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] ||
+            { echo "::error::VERSION is not a version: $version"; exit 1; }
+          [[ $GITHUB_REF_TYPE != tag || $GITHUB_REF_NAME == "v$version" ]] ||
+            { echo "::error::The tag $GITHUB_REF_NAME doesn't match VERSION ($version)"; exit 1; }
+      # Before the hours of the build: a release without the credentials stops here. (A push to main only builds
+      # the libraries.)
+      - name: Telegram API credentials
+        if: github.event_name != 'push' || github.ref_type == 'tag'
+        env:
+          TEST_API: ${{ inputs.test_api }}
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if [[ $TEST_API == true ]]; then
+            echo "::warning::Dry run with Telegram Desktop's public test API credentials: the kit can't be released"
+            exit 0
+          fi
+          if [[ -z $TELEGRAM_API_ID || -z $TELEGRAM_API_HASH ]]; then
+            echo "::error::No Telegram API credentials: the secrets TELEGRAM_API_ID and TELEGRAM_API_HASH of the" \
+              "environment \"release\" are missing or not available to $GITHUB_REF. A dry run elsewhere needs test_api."
+            exit 1
+          fi
+          echo "::add-mask::$TELEGRAM_API_ID"
+          echo "::add-mask::$TELEGRAM_API_HASH"
+          [[ $TELEGRAM_API_ID =~ ^[0-9]+$ && $TELEGRAM_API_HASH =~ ^[0-9a-f]{32}$ ]] ||
+            { echo "::error::Malformed Telegram API credentials (TELEGRAM_API_ID: digits, TELEGRAM_API_HASH: 32 hex digits)"; exit 1; }
+      - id: keys
+        name: Cache keys
+        # What decides each build: the recipe, the pinned commits, and for WebRTC Telegram Desktop's release tag.
+        run: |
+          tdlib=$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' build-env/build-tdlib.sh)
+          tdesktop=$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' tools/fetch-tdesktop.sh)
+          [[ $tdlib =~ ^[0-9a-f]{7,40}$ && $tdesktop =~ ^[0-9a-f]{40}$ ]] ||
+            { echo "::error::No pinned commit in build-env/build-tdlib.sh or tools/fetch-tdesktop.sh"; exit 1; }
+          echo "deps=deps-aarch64-trixie-$tdesktop-${{ hashFiles('build-env/build-deps.sh', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake', 'patches/**') }}" >> "$GITHUB_OUTPUT"
+          echo "tdlib=tdlib-aarch64-$tdlib-${{ hashFiles('build-env/build-tdlib.sh', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake') }}" >> "$GITHUB_OUTPUT"
+
+  deps:
+    name: WebRTC, rnnoise and FFmpeg for calls
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps-aarch64-trixie/prefix
+            deps-aarch64-trixie/sources
+          key: ${{ needs.check.outputs.deps }}
+          lookup-only: true
+      - name: Free disk space
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          tools/fetch-tdesktop.sh
+          CONTRAIL_ONLY=deps tools/build-packages.sh aarch64
+          # What tools/build-packages.sh and tools/prepare_release.py look for: nothing less is cached.
+          ls deps-aarch64-trixie/prefix/lib/libtg_owt.a deps-aarch64-trixie/prefix/share/contrail/own-libraries.json \
+            deps-aarch64-trixie/sources/manifest.json
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps-aarch64-trixie/prefix
+            deps-aarch64-trixie/sources
+          key: ${{ needs.check.outputs.deps }}
+
+  tdlib:
+    name: TDLib
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps-td
+            deps-td-pkg/aarch64
+          key: ${{ needs.check.outputs.tdlib }}
+          lookup-only: true
+      - name: Build
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: CONTRAIL_ONLY=tdlib tools/build-packages.sh aarch64
+      - if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps-td
+            deps-td-pkg/aarch64
+          key: ${{ needs.check.outputs.tdlib }}
+
+  packages:
+    name: Packages and release kit
+    needs: [check, deps, tdlib]
+    if: github.event_name != 'push' || github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    environment: ${{ (github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release/')) && 'release' || '' }}
+    permissions:
+      contents: read
+    outputs:
+      kit: ${{ steps.kit.outputs.name }}
+    env:
+      CONTRAIL_FLAVOUR: ${{ inputs.flavour || 'stable' }}
+      TEST_API: ${{ inputs.test_api }}
+    steps:
+      # The build container, the Flatpak runtime, the Debian sources and the kit need more room than the runner has.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0  # the test version's number counts the commits since main
+      - run: tools/fetch-tdesktop.sh
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps-aarch64-trixie/prefix
+            deps-aarch64-trixie/sources
+          key: ${{ needs.check.outputs.deps }}
+          fail-on-cache-miss: true
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            deps-td
+            deps-td-pkg/aarch64
+          key: ${{ needs.check.outputs.tdlib }}
+          fail-on-cache-miss: true
+      # The credentials reach only this step, from the environment's secrets (never a file): build-packages.sh
+      # stops without them, and uses the public test ones only when a dry run asks for them.
+      - name: Build the packages
+        env:
+          TELEGRAM_API_ID: ${{ inputs.test_api != true && secrets.TELEGRAM_API_ID || '' }}
+          TELEGRAM_API_HASH: ${{ inputs.test_api != true && secrets.TELEGRAM_API_HASH || '' }}
+        run: |
+          # build-packages.sh would read a committed one before the secrets.
+          [[ ! -e api-credentials.env ]] || { echo "::error::api-credentials.env must not be committed"; exit 1; }
+          # The test version's number counts the commits since main (tools/package.py).
+          if [[ $(git branch --show-current) != main ]]; then git branch -f main origin/main; fi
+          if [[ $TEST_API == true ]]; then export CONTRAIL_TEST_API=1; fi
+          tools/build-packages.sh aarch64
+      # The build directory holds the credentials (its CMake cache and a generated header); the packages are in out/.
+      - name: Remove the build directory
+        if: always()
+        run: rm -rf build-td-pkg
+      - name: Debian sources
+        if: env.CONTRAIL_FLAVOUR == 'stable'
+        run: python3 tools/prepare_release.py --collect-sources
+      - id: kit
+        name: Release kit
+        run: |
+          version=$(cat VERSION)
+          if [[ $CONTRAIL_FLAVOUR != stable ]]; then
+            # The test version's packages only: prepare_release.py makes kits of the release.
+            mkdir -p out/kit
+            python3 -c 'import json, sys; print("\n".join(json.load(open(sys.argv[1]))["files"].values()))' \
+              out/packages/arm64/build-info.json | while read -r name; do cp "out/packages/$name" out/kit/; done
+            echo "name=contrail-$version-devel-packages" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [[ $TEST_API == true ]]; then
+            python3 tools/prepare_release.py --validation
+            mv "out/release/$version-validation" out/kit
+            echo "name=contrail-$version-validation" >> "$GITHUB_OUTPUT"
+            export CONTRAIL_RELEASE_VALIDATION=1
+          else
+            python3 tools/prepare_release.py
+            mv "out/release/$version" out/kit
+            echo "name=contrail-$version" >> "$GITHUB_OUTPUT"
+          fi
+          CONTRAIL_RELEASE_KIT=out/kit python3 -m unittest discover -v -s tests -p test_release_assets.py -k ReleaseKit
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ steps.kit.outputs.name }}
+          path: out/kit
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0  # packages and archives are compressed already
+
+  publish:
+    name: Publish the release
+    needs: packages
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/publish-release.sh
+          sparse-checkout-cone-mode: false
+      - name: Kit name
+        env:
+          KIT: ${{ needs.packages.outputs.kit }}
+        run: '[[ $KIT == contrail-* && $KIT != *-validation && $KIT != *-devel-packages ]] || { echo "::error::Not a release kit: $KIT"; exit 1; }'
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.packages.outputs.kit }}
+          path: kit
+      # The tag exists already: publish-release.sh checks that it is the commit the kit was built from.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONTRAIL_REPO: ${{ github.repository }}
+        run: tools/publish-release.sh kit "$GITHUB_REF_NAME"
