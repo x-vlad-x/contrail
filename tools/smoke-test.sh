@@ -36,10 +36,11 @@ REMOTE=.cache/contrail-smoke
 # The release runs on TDLib: the whole run goes into a network namespace of its own (the same user), off the network.
 HOOKS=present OFFLINE=
 if [[ $FLAVOUR == stable ]]; then HOOKS=absent OFFLINE="unshare --map-current-user --net"; fi
-# What puts the phone back after a Flatpak install: run when it is done, or when the script stops before that.
-# The install holds LOCK on the phone: stopped here, it may go on there, so the undo waits for it to end first.
+# What puts the phone back after an install (deb or Flatpak): run when it is done, or when the script stops before
+# that. The install holds LOCK on the phone (kept out of out/, which each run clears): stopped here, it may go on
+# there, so the undo waits for it to end first.
 UNDO=
-LOCK=$REMOTE/out/flatpak.lock
+LOCK=$REMOTE/install.lock
 # UNDO is cleared only once done or reported: a signal in between leaves it to the exit, which tries again.
 undo() {
   [[ -n $UNDO ]] || return 0
@@ -72,8 +73,13 @@ demo() {
   rsh "SMOKE_HOOKS=$HOOKS SMOKE_DARK='${SMOKE_DARK:-}' SMOKE_SETTLE='${SMOKE_SETTLE:-8}' \
     $OFFLINE sh $REMOTE/run-demo.sh $REMOTE/out/$out $APP_ID $*" \
     < /dev/null || status=$?
-  rm -rf "out/smoke/$out" && mkdir -p out/smoke
-  scp -q -r "$PHONE:$REMOTE/out/$out" out/smoke/ || true
+  if ! { rm -rf "out/smoke/$out" && mkdir -p out/smoke; }; then
+    echo "Can't clear out/smoke/$out for the logs and screenshots of this run" >&2
+    [[ $status != 0 ]] || status=1
+  elif ! scp -q -r "$PHONE:$REMOTE/out/$out" out/smoke/; then
+    echo "The logs and screenshots of $out were not copied from $PHONE:$REMOTE/out/$out" >&2
+    [[ $status != 0 ]] || status=1
+  fi
   return $status
 }
 
@@ -83,20 +89,68 @@ smoke_deb() {
   [[ -f out/packages/$file ]] || { echo "No out/packages/$file: run tools/build-packages.sh" >&2; return 1; }
   echo "==> $file on $PHONE"
   scp -q "out/packages/$file" "$PHONE:$REMOTE/"
-  # What apt would add: only these go again afterwards.
-  local before added
-  before=$(rsh "dpkg-query -W -f='\${Status}' $NAME 2>/dev/null | grep -q 'install ok installed' && echo yes || true")
-  added=$(rsh "apt-get -s install --no-install-recommends ./$REMOTE/$file 2>/dev/null | sed -n 's/^Inst \\([^ ]*\\) .*/\\1/p'" \
-    | grep -vx "$NAME" | tr '\n' ' ' || true)
-  rsh "sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends ./$REMOTE/$file" \
-    > /tmp/smoke-apt.log 2>&1 || { tail -n 30 /tmp/smoke-apt.log; return 1; }
-  local status=0
-  rsh "dpkg -s $NAME | sed -n '/^Version/p;/^Depends/p'; $NAME --check-libs" || status=$?
-  [[ $status != 0 ]] || demo "$out" "$NAME" || status=$?
-  if [[ -z $before ]]; then
-    rsh "sudo -n DEBIAN_FRONTEND=noninteractive apt-get purge -y -qq $NAME $added" > /dev/null 2>&1 \
-      || echo "warning: $NAME stayed installed on the phone" >&2
+  # Whether it is installed already, and what apt would add: only what this run brings in goes again afterwards.
+  # Both are asked in full, so that a query that fails stops the check instead of passing for "not installed" or
+  # "nothing to add": the whole list of packages (one dpkg has never seen is simply not in it) and the whole plan.
+  # The install is a reinstall that keeps changed config files, so the version checked is this file's (and is
+  # compared with it), and it never removes a package: a plan that would is refused before anything changes.
+  local query="dpkg-query -W -f='\${db:Status-Status} \${Package} \${binary:Package}\\n'"
+  # It waits up to five minutes for the phone's own package lock (an update running there).
+  local how="install --reinstall --no-remove --no-install-recommends -o Dpkg::Options::=--force-confold"
+  how+=" -o DPkg::Lock::Timeout=300"
+  how+=" ./$REMOTE/$file"
+  local debs plan before lists added kept
+  debs=$(rsh "$query") || { echo "Can't tell whether $NAME is installed on $PHONE" >&2; return 1; }
+  before=$(awk -v p="$NAME" '$2 == p {print $1; exit}' <<< "$debs")
+  case ${before:-not-installed} in
+    installed|not-installed|config-files) ;;
+    *) echo "$NAME is $before on $PHONE: put it right there first" >&2; return 1 ;;
+  esac
+  plan=$(rsh "apt-get -s $how" 2> /tmp/smoke-apt.log) \
+    || { cat /tmp/smoke-apt.log >&2; echo "apt can't install $file on $PHONE" >&2; return 1; }
+  # What the plan installs that is not on the phone ("Inst name (new ...", no old version in brackets): new to it
+  # (dpkg knows it as not-installed, or not at all), or removed earlier with its config files kept. An upgrade
+  # ("Inst name [old] (new ...") was there before and stays, at the new version: said so, as nothing takes it back.
+  local upgraded
+  lists=$(awk -v p="$NAME" 'NR == FNR {st[$3] = $1; if (!($2 in st) || st[$2] == "not-installed") st[$2] = $1; next}
+    $1 == "Inst" && $3 ~ /^\(/ {s = ($2 in st) ? st[$2] : "not-installed"
+      if (s == "not-installed") a = a $2 " "; else if (s == "config-files") k = k $2 " "}
+    $1 == "Inst" && $3 ~ /^\[/ && $2 != p {u = u $2 " "}
+    END {print a "|" k "|" u}' <(printf '%s\n' "$debs") <(printf '%s\n' "$plan"))
+  IFS='|' read -r added kept upgraded <<< "$lists"
+  [[ -z $upgraded ]] || echo "warning: apt upgrades ${upgraded% } on $PHONE, and they stay upgraded" >&2
+  # Not installed before: afterwards the new packages are purged and the others go back to their config files (the
+  # test version's), in whatever state dpkg has them then, so an install that failed half-way is undone too, and one
+  # that left nothing behind needs nothing. dpkg, not apt: it refuses to take a package that was there before with
+  # them. All are removed in one call, as dpkg takes a package only together with what depends on it, then the new
+  # ones purged. Anything not put back when it is done fails the undo. Installed before: it stays, now the version
+  # checked, and so does what this version needs in addition, said so.
+  if [[ $before == installed ]]; then
+    added+=$kept
+    [[ -z $added ]] || echo "warning: $NAME stays on $PHONE, and with it what it brings in: ${added% }" >&2
+  else
+    local gone back
+    printf -v gone "awk '\$1 != \"not-installed\" && (index(\" %s\", \" \" \$2 \" \") || index(\" %s\", \" \" \$3 \" \")) \
+{print \$3}'" "$added" "$added"
+    printf -v back "awk '\$1 != \"not-installed\" && \$1 != \"config-files\" \
+&& (index(\" %s\", \" \" \$2 \" \") || index(\" %s\", \" \" \$3 \" \")) {print \$3}'" "$kept" "$kept"
+    UNDO="debs=\$($query) && pkgs=\$(printf '%s\\n' \"\$debs\" | $gone) && conf=\$(printf '%s\\n' \"\$debs\" | $back) \
+      && { [ -z \"\$pkgs\$conf\" ] || sudo -n dpkg --remove \$pkgs \$conf > /dev/null; } \
+      && { [ -z \"\$pkgs\" ] || sudo -n dpkg --purge \$pkgs > /dev/null; } \
+      && debs=\$($query) && [ -z \"\$(printf '%s\\n' \"\$debs\" | $gone; printf '%s\\n' \"\$debs\" | $back)\" ]"
   fi
+  local status=0
+  if ! rsh "flock $LOCK sudo -n DEBIAN_FRONTEND=noninteractive apt-get -y -qq $how" > /tmp/smoke-apt.log 2>&1; then
+    tail -n 30 /tmp/smoke-apt.log >&2
+    echo "$file did not install on the phone" >&2
+    status=1
+  fi
+  [[ $status != 0 ]] || rsh "want=\$(dpkg-deb -f ./$REMOTE/$file Version) && info=\$(dpkg -s $NAME) \
+    && printf '%s\\n' \"\$info\" | sed -n '/^Version/p;/^Depends/p' \
+    && { printf '%s\\n' \"\$info\" | grep -qxF \"Version: \$want\" || { echo \"$NAME \$want is not what is installed\" >&2; false; }; } \
+    && $NAME --check-libs" || status=$?
+  [[ $status != 0 ]] || demo "$out" "$NAME" || status=$?
+  undo || status=1
   return $status
 }
 
