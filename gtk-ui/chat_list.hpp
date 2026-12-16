@@ -4,6 +4,7 @@
 #include "td/store.hpp"
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -14,6 +15,8 @@ class MainWindow;
 
 // The chat list (or the archive) in the sidebar, kept in sync with the store: the same order, pinned chats, unread
 // badges and previews. Only the rows near the screen exist: an account can have thousands of chats.
+class UpdateBar;
+
 class ChatList final {
  public:
   ChatList(Td::Store &store, Td::ListKind kind, MainWindow &window);
@@ -33,6 +36,8 @@ class ChatList final {
   void debugState();
   void debugAccountMenu();
   void connectionChanged();
+  // The update notice under the main list; null in the archive.
+  [[nodiscard]] UpdateBar *updateBar() const { return _updateBar.get(); }
 
  private:
   // Global search results go in the same list: a list view has to be the scrolled window's only child, or it would
@@ -125,6 +130,7 @@ class ChatList final {
   GtkWidget *_searchEntry = nullptr;
   GtkWidget *_stack = nullptr;
   AdwDialog *_touchMenu = nullptr;
+  std::unique_ptr<UpdateBar> _updateBar;
 
   std::vector<Entry> _shown;  // What the model holds, in its order.
   std::unordered_map<Td::ChatId, Row *> _bound;  // Rows on the screen, the only ones worth updating.

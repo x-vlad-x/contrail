@@ -20,7 +20,9 @@ flatpak remote-add --user --if-not-exists xvlad https://flatpak.xvlad.com/xvlad.
 flatpak install --user xvlad io.github.x_vlad_x.Contrail
 ```
 
-New versions then come through the app store or `flatpak update`, like any other app. The GNOME runtime comes
+New versions then come through the app store or `flatpak update`, like any other app. A running Contrail
+tells you too: a bar under the chat list offers to update and restart, and after an update installed elsewhere
+offers to restart into it. The GNOME runtime comes
 from Flathub (the first command adds it if it isn't there yet). The files below are for installing without the
 repository.
 

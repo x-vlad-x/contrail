@@ -15,6 +15,7 @@ namespace {
 constexpr char kHiddenPinned[] = "hidden-pinned";
 constexpr char kSettings[] = "settings";
 constexpr char kAccounts[] = "accounts";
+constexpr char kUpdates[] = "updates";
 
 [[nodiscard]] const std::string &StatePath() {
   static const auto result = Td::DataDirectory() + "/contrail-state.ini";
@@ -126,6 +127,18 @@ bool SignedInBeforeTdlib() {
 
 void ForgetSignedInBeforeTdlib() {
   if (g_key_file_remove_key(State(), kSettings, "signed-in-before-tdlib", nullptr)) Save();
+}
+
+std::string DismissedUpdate() {
+  auto *value = g_key_file_get_string(State(), kUpdates, "dismissed", nullptr);
+  auto result = std::string(value ? value : "");
+  g_free(value);
+  return result;
+}
+
+void SetDismissedUpdate(const std::string &key) {
+  g_key_file_set_string(State(), kUpdates, "dismissed", key.c_str());
+  Save();
 }
 
 std::vector<int> AccountSlots() {

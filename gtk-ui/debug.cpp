@@ -39,6 +39,8 @@
 //   Background and settings (background_debug.cpp): bg-state | bg-close (as the close button) | bg-open (as the
 //   launcher) | bg-restart (the restart without the window, if nothing keeps it, without its minute) | settings (opens them) | settings-state | settings-set KEY 0|1 | settings-about | settings-logout
 //   settings-account SLOT|add (a tap on an account's row, or on Add Account)
+//   Updates (update_bar.cpp): update-state | update-sim available VERSION|installed VERSION|none|fail (fail: the
+//   next update doesn't install) | update-tap (its button) | update-dismiss (its close button)
 //   Accounts: accounts-state | account-add | account-switch SLOT | account-cancel (the sign-in given up) | account-logout [SLOT]
 //   account-notification SLOT CHAT (scenario only, opens a chat like a notification tap)
 //   login cancel (the Cancel under the phone number)

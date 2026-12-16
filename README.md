@@ -115,6 +115,13 @@ release for x86_64 and the last one as an RPM or an AppImage. Its files stay on 
   go of the graphics driver too (see [How it works](#how-it-works)). Opening the window again comes back to the
   same chat, draft and place in it, or to the chat a notification or a link points to. A voice message being
   recorded, a call, playback and downloads go on.
+- **New versions told while it runs**: a bar under the chat list says when a new version is out and, once it is
+  installed, offers to restart into it; it never interrupts and, closed, comes back only for a newer version. In
+  the Flatpak, Flatpak itself checks Contrail's repository (every 30 minutes, as `flatpak update` would, through
+  the system's network settings, not Contrail's proxy, also while one is on); Update installs it from inside the
+  app (Flatpak asks once whether Contrail may update itself) and restarts into it. With the DEB, Contrail reads what apt already
+  knows (`apt-cache policy`) and notices a package installed over the running one; Update opens the system's
+  updates, as installing a package needs the administrator. Contrail itself sends nothing for this.
 - **Memory kept in check**: a chat keeps only the messages near the screen, and when the system runs short of
   memory Contrail lets go of what isn't on the screen.
 - **Proxies**: SOCKS5, HTTP and MTProto proxies in the settings and on the sign-in pages, added, edited, checked

@@ -66,6 +66,9 @@
 #   23. links that ask before they open: a text link saying something else (Cancel, Open, Copy Link), a link showing
 #      its address opens at once, a look-alike address in punycode, a long one whole, a bot's link button; a bot
 #      command tapped goes into the field, not to the chat.
+#   24. a new version: the notice under the chat list for one out there and for one installed, closed until a newer
+#      one comes (also after a restart), an update's progress, failure and refusal (where to allow it), and the
+#      update or Restart starting the program again in place of the running one, with its window.
 #   tools/td-ui-test.sh [binary]        default build-td/agent-chat/contrail
 set -euo pipefail
 BIN=$(realpath "${1:-build-td/agent-chat/contrail}")
@@ -2128,4 +2131,102 @@ section_links_ask() {
   echo "   ok"
 }
 section_links_ask
+
+# The update notice under the chat list (gtk-ui/update_bar.cpp) with versions made up by update-sim: the real
+# watch (Flatpak's portal, apt) is tried on the phone.
+section_updates() {
+  echo "24. A new version: the notice, closed, a failed and a refused update, held for files, updated and restarted"
+  start 120
+  upd() { asked 'update: notice=' update-state; }
+  starts() { grep -c 'update: running ' "$WORK/log.txt" || true; }
+  local line pid=$P
+  [[ $(upd) == *'notice=none shown=0 '* ]] || fail "a notice without a new version: $(upd)"
+  # Out there, not installed: told at once, with Update.
+  c 'update-sim available 9.0.0' 0.5
+  line=$(upd)
+  [[ $line == *'notice=available shown=1 installing=0 '*'text="A new version of Contrail TDLib is available" button="Update"'* ]] \
+    || fail "available: $line"
+  # Closed: gone, and not back for the same version, but for a newer one.
+  c update-dismiss 0.5
+  [[ $(upd) == *'notice=available shown=0 '* ]] || fail "not closed: $(upd)"
+  c 'update-sim available 9.0.0' 0.5
+  [[ $(upd) == *'shown=0 '* ]] || fail "back for the version closed: $(upd)"
+  c 'update-sim available 9.0.1' 0.5
+  [[ $(upd) == *'notice=available shown=1 '* ]] || fail "not back for a newer version: $(upd)"
+  # Installed while this one runs: Restart.
+  c 'update-sim installed 9.0.1' 0.5
+  line=$(upd)
+  [[ $line == *'notice=installed shown=1 '*'text="New version is ready" button="Restart"'* ]] || fail "installed: $line"
+  # An update that fails: its progress, then told, and Update tries again; nothing restarted.
+  c 'update-sim available 9.0.2' 0.3
+  c 'update-sim fail' 0.1
+  # A button activated so is shown pressed for a moment before it clicks.
+  c update-tap 0.1
+  for _ in $(seq 30); do
+    line=$(upd)
+    [[ $line == *'progress=50 '* ]] && break
+    sleep 0.1
+  done
+  [[ $line == *'installing=1 progress=50 '*'text="Downloading update 50%..." button=""'* ]] || fail "the progress: $line"
+  for _ in $(seq 30); do
+    line=$(upd)
+    [[ $line == *'installing=0 '* ]] && break
+    sleep 0.1
+  done
+  [[ $line == *'notice=available shown=1 installing=0 progress=-1 failed=1 denied=0 text="Couldn'"'"'t update" button="Update"'* ]] \
+    || fail "the failure: $line"
+  (( $(starts) == 1 )) || fail "a failed update restarted"
+  # Refused, as when the user said no to Flatpak's question (it asks no more): the bar says where to allow it, and
+  # Update stays to try again once allowed.
+  c 'update-sim deny' 0.1
+  c update-tap 0.1
+  for _ in $(seq 30); do
+    line=$(upd)
+    [[ $line == *'denied=1 '* ]] && break
+    sleep 0.1
+  done
+  [[ $line == *'installing=0 progress=-1 failed=1 denied=1 text="Updates aren'"'"'t allowed: allow them in the privacy settings" button="Update"'* ]] \
+    || fail "the refusal: $line"
+  (( $(starts) == 1 )) || fail "a refused update restarted"
+  # A file being prepared to send lives only in memory: an update installed meanwhile doesn't restart by itself, the
+  # notice waits with Restart.
+  printf 'notes\n' > "$WORK/update-notes.txt"
+  c 'chat 2' 2
+  c "attach-files $WORK/update-notes.txt" 2
+  c 'update-sim available 9.0.4' 0.3
+  c update-tap 0.1
+  for _ in $(seq 50); do grep -q 'update: the restart waits for a tap (attachments)' "$WORK/log.txt" && break; sleep 0.1; done
+  grep -q 'update: the restart waits for a tap (attachments)' "$WORK/log.txt" \
+    || fail "no wait for the files being prepared: $(grep 'update:' "$WORK/log.txt" | tail -3)"
+  (( $(starts) == 1 )) || fail "restarted over files being prepared"
+  [[ $(upd) == *'notice=installed shown=1 '*'button="Restart"'* ]] || fail "no Restart after the wait: $(upd)"
+  c attach-cancel 1
+  c 'update-sim available 9.0.5' 0.5
+  # Update again: installed, then the program starts again in place of this one (the same process, execv) and
+  # comes up with its window and no notice.
+  c update-tap 0.1
+  for _ in $(seq 100); do (( $(starts) == 2 )) && break; sleep 0.1; done
+  (( $(starts) == 2 )) || fail "no restart after the update: $(grep 'update:' "$WORK/log.txt" | tail -3)"
+  grep -q 'update: restarting into the new version' "$WORK/log.txt" || fail "the restart isn't the update's"
+  kill -0 "$pid" 2>/dev/null || fail "the process is gone"
+  for _ in $(seq 100); do
+    gdbus introspect --session --dest io.github.x_vlad_x.Contrail.Devel --object-path /io/github/x_vlad_x/Contrail/Devel \
+      > /dev/null 2>&1 && break
+    sleep 0.2
+  done
+  sleep 2
+  [[ $(asked 'bg: ' bg-state) == *'window=1 visible=1 '* ]] || fail "no window after the restart: $(asked 'bg: ' bg-state)"
+  [[ $(upd) == *'notice=none shown=0 '* ]] || fail "a notice after the restart: $(upd)"
+  # The version closed stays closed in the new process; Restart from an installed one starts it too.
+  c 'update-sim available 9.0.0' 0.5
+  [[ $(upd) == *'shown=0 '* ]] || fail "the closed notice came back after the restart: $(upd)"
+  c 'update-sim installed 9.0.3' 0.5
+  c update-tap 0.1
+  for _ in $(seq 100); do (( $(starts) == 3 )) && break; sleep 0.1; done
+  (( $(starts) == 3 )) || fail "Restart didn't restart"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained"
+  stop
+  echo "   ok"
+}
+section_updates
 echo "PASS"

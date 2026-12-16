@@ -47,6 +47,7 @@ struct Entry {
   // Indexed by the forms of plural_rules.inc; a plain string only has its value in kShiftOther.
   std::array<std::string, 6> forms;
   bool plural = false;
+  bool fromPack = false;  // The language pack's, not the built-in English.
 };
 
 struct Pack {
@@ -164,6 +165,7 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
           } else {
             continue;  // Deleted: the built-in one stays.
           }
+          entry.fromPack = true;
           Current().strings.insert_or_assign(item->key_, std::move(entry));
         }
         Current().loaded = true;
@@ -177,7 +179,14 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
 
 std::string Tr(const char *key) {
   const auto own = std::ranges::find_if(kOwn, [key](const Own &item) { return std::strcmp(item.key, key) == 0; });
-  if (own != std::end(kOwn)) return Translated(own->english, own->russian, own->ukrainian);
+  if (own != std::end(kOwn)) {
+    // A Telegram key that Contrail translates too: the language pack's words once they came; until then (offline
+    // with no pack cached) these, so that a text isn't half in English beside Contrail's own words.
+    if (std::strncmp(key, "lng_", 4) == 0) {
+      if (const auto entry = Find(key); entry && entry->fromPack) return entry->forms[kShiftOther];
+    }
+    return Translated(own->english, own->russian, own->ukrainian);
+  }
   const auto entry = Find(key);
   return entry ? entry->forms[kShiftOther] : std::string(key);
 }

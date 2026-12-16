@@ -128,6 +128,8 @@ add_library(contrail_core STATIC
   text.cpp
   topic_list.cpp
   touch_actions.cpp
+  update_bar.cpp
+  updates.cpp
   userpics.cpp
   zoom_view.cpp)
 # Settings and the app in the background: notifications, the tray icon, memory, the proxy.
@@ -206,6 +208,10 @@ if (CONTRAIL_TESTS)
   add_executable(media-progress-test ${ROOT}/tests/media-progress.cpp)
   target_include_directories(media-progress-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
   # The names received files are saved under; its checks are asserts too.
+  # Telling a new version from the running one.
+  add_executable(update-check-test ${ROOT}/tests/update-check.cpp)
+  target_include_directories(update-check-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+  target_compile_options(update-check-test PRIVATE -UNDEBUG)
   add_executable(saved-name-test ${ROOT}/tests/saved-name.cpp)
   target_link_libraries(saved-name-test PRIVATE contrail_core)
   target_compile_options(saved-name-test PRIVATE -UNDEBUG)

@@ -371,6 +371,10 @@ const char *Accounts::restartBlocker() const {
   return nullptr;
 }
 
+bool Accounts::attachmentDrafts() const {
+  return std::ranges::any_of(_accounts, [](const auto &account) { return !account->context().attachDrafts.empty(); });
+}
+
 std::string Accounts::handOverNotifications() {
   auto result = std::string();
   for (const auto &account : _accounts) {
