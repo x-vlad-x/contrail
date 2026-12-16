@@ -10,14 +10,16 @@
 #
 #   tools/smoke-test.sh deb       installed with apt (sudo) with the dependencies it declares, checked, then removed
 #                                 with what it brought in, unless it was installed before
-#   tools/smoke-test.sh flatpak   the test version: installed into the user's Flatpak installation (it stays: the
-#                                 version on the phone is the one checked); the release (CONTRAIL_FLAVOUR=stable): into
-#                                 an installation of its own, removed afterwards, so the user's Contrail stays as it
-#                                 is; started with the command of its exported desktop entry
+#   tools/smoke-test.sh flatpak   the test version: installed into the system Flatpak installation (sudo), where the
+#                                 phone keeps its apps, never the user's; removed afterwards, unless it was installed
+#                                 there before. The release (CONTRAIL_FLAVOUR=stable): into an installation of its own,
+#                                 removed afterwards, so the user's Contrail stays as it is. Started with the command
+#                                 of its exported desktop entry
 #   tools/smoke-test.sh all       both
 #
-# Needs passwordless sudo on the phone for apt (xvfb is installed with it when missing). Screenshots need ffmpeg.
-# SMOKE_DARK=1 runs the program with the dark style. Logs and screenshots go to out/smoke/<format>-arm64-flx1s/.
+# Needs passwordless sudo on the phone for apt and Flatpak (xvfb is installed with it when missing). Screenshots
+# need ffmpeg. SMOKE_DARK=1 runs the program with the dark style. Logs and screenshots go to
+# out/smoke/<format>-arm64-flx1s/.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
@@ -34,6 +36,28 @@ REMOTE=.cache/contrail-smoke
 # The release runs on TDLib: the whole run goes into a network namespace of its own (the same user), off the network.
 HOOKS=present OFFLINE=
 if [[ $FLAVOUR == stable ]]; then HOOKS=absent OFFLINE="unshare --map-current-user --net"; fi
+# What puts the phone back after a Flatpak install: run when it is done, or when the script stops before that.
+# The install holds LOCK on the phone: stopped here, it may go on there, so the undo waits for it to end first.
+UNDO=
+LOCK=$REMOTE/out/flatpak.lock
+# UNDO is cleared only once done or reported: a signal in between leaves it to the exit, which tries again.
+undo() {
+  [[ -n $UNDO ]] || return 0
+  if rsh "flock -w 600 $LOCK true && $UNDO"; then UNDO=; return 0; fi
+  echo "warning: the phone was not put back, run there: $UNDO" >&2
+  UNDO=
+  return 1
+}
+trap undo EXIT
+trap 'exit 129' HUP
+trap 'exit 143' TERM
+# installed user|system: whether the app is in that Flatpak installation on the phone: yes (0), no (1), can't tell (2).
+installed() {
+  local apps
+  apps=$(rsh "flatpak list --$1 --app --columns=application") \
+    || { echo "Can't tell whether $APP_ID is in the $1 Flatpak installation on $PHONE" >&2; return 2; }
+  grep -qFx "$APP_ID" <<< "$apps" || return 1
+}
 
 prepare() {
   rsh "mkdir -p $REMOTE && rm -rf $REMOTE/out && mkdir -p $REMOTE/out"
@@ -82,43 +106,61 @@ smoke_flatpak() {
   [[ -f out/packages/$file ]] || { echo "No out/packages/$file: run tools/build-packages.sh" >&2; return 1; }
   echo "==> $file on $PHONE"
   scp -q "out/packages/$file" "$PHONE:$REMOTE/"
-  # The test version goes into the user's installation and stays: it is the one on the phone. The release would
-  # replace the user's own Contrail there (and its account would need a new sign-in): it goes into an installation
-  # of its own, which takes the runtime from the system's, and is removed afterwards.
-  local installation='$HOME/.local/share/flatpak' isolated=
+  # The phone keeps its apps in the system installation. Flatpak looks into the user's installation first, so
+  # nothing goes there: an app in it would sit on top of the system's. The test version (its own app ID) goes into
+  # the system installation with sudo and is removed afterwards, unless it was there before: then it stays, now
+  # the version checked, as the deb does. The release has the app ID of the user's own Contrail, which a system
+  # install would replace (and its account would need a new sign-in): it goes into an installation of its own,
+  # which takes the runtime from the system's, and is removed afterwards.
+  local fp admin scope
   if [[ $FLAVOUR == stable ]]; then
-    installation=\$HOME/$REMOTE/flatpak-user isolated=1
+    fp="env FLATPAK_USER_DIR=\$HOME/$REMOTE/flatpak-user flatpak" admin=$fp scope=--user
+    UNDO="rm -rf $REMOTE/flatpak-user"
     rsh "rm -rf $REMOTE/flatpak-user && mkdir -p $REMOTE/flatpak-user"
+  else
+    fp=flatpak admin="sudo -n flatpak" scope=--system
+    local in_user=0 in_system=0
+    installed user || in_user=$?
+    installed system || in_system=$?
+    ((in_user != 2 && in_system != 2)) || return 1
+    ((in_user != 0)) || echo "warning: $APP_ID is also in the user's Flatpak installation on the phone, left there" >&2
+    # Gone already (the install failed) is put back too; a list that fails is not.
+    ((in_system != 1)) || UNDO="apps=\$(flatpak list --system --app --columns=application) && { \
+      ! printf '%s\\n' \"\$apps\" | grep -qFx $APP_ID \
+      || sudo -n flatpak uninstall --system -y --noninteractive $APP_ID > /dev/null; }"
   fi
-  local fp="env FLATPAK_USER_DIR=$installation flatpak"
-  rsh "set -e; export LC_ALL=C; $fp install --user -y --noninteractive --reinstall --no-deps --no-related \
+  local status=0
+  rsh "set -e; export LC_ALL=C; flock $LOCK $admin install $scope -y --noninteractive --reinstall --no-deps --no-related \
       --bundle $REMOTE/$file > /dev/null
-    $fp info --user $APP_ID | sed -n '/Version\\|Runtime\\|Arch\\|Commit\\|Installation/p'"
+    info=\$($fp info $scope $APP_ID)
+    printf '%s\\n' \"\$info\" | sed -n '/Version\\|Runtime\\|Arch\\|Commit\\|Installation/p'" || status=$?
   # As the menu starts it, but on the virtual display: Flatpak drops the caller's GDK_BACKEND, and FuriOS's flatpak
   # wrapper gives every app the phone's Wayland socket, so without --env the program would draw on the phone's screen.
-  local launcher status=0
-  launcher=$(rsh "sed -n 's/^Exec=.* --command=\\([^ ]*\\) .*/\\1/p' \
-    \$($fp info --user --show-location $APP_ID)/export/share/applications/$APP_ID.desktop")
-  if [[ -z $launcher ]]; then
+  local launcher=
+  [[ $status != 0 ]] || launcher=$(rsh "sed -n 's/^Exec=.* --command=\\([^ ]*\\) .*/\\1/p' \
+    \$($fp info $scope --show-location $APP_ID)/export/share/applications/$APP_ID.desktop") || status=$?
+  if [[ $status != 0 ]]; then
+    echo "$file did not install on the phone" >&2
+  elif [[ -z $launcher ]]; then
     echo "No launcher in the exported desktop entry" >&2
     status=1
   else
     # The release is given the variables as the test version is, in so many words.
-    demo "$out" "$fp run --socket=x11 --nosocket=wayland --env=GDK_BACKEND=x11 \
+    demo "$out" "$fp run $scope --socket=x11 --nosocket=wayland --env=GDK_BACKEND=x11 \
       ${OFFLINE:+--env=CONTRAIL_DEBUG=1 --env=CONTRAIL_SCENARIO=1} --command=$launcher $APP_ID" || status=$?
   fi
-  [[ -z $isolated ]] || rsh "rm -rf $REMOTE/flatpak-user"
+  undo || status=1
   return $status
 }
 
-[[ $# -gt 0 ]] || { sed -n '2,16p' "$0"; exit 2; }
+[[ $# -gt 0 ]] || { sed -n '2,22p' "$0"; exit 2; }
 prepare
 for target in "$@"; do
   case $target in
     all) smoke_deb; smoke_flatpak ;;
     deb) smoke_deb ;;
     flatpak) smoke_flatpak ;;
-    *) sed -n '2,16p' "$0"; exit 2 ;;
+    *) sed -n '2,22p' "$0"; exit 2 ;;
   esac
 done
 echo "Logs and screenshots: out/smoke/"
