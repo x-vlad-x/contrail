@@ -56,4 +56,9 @@ void SetSettings(const AppSettings &settings);
 [[nodiscard]] bool SignedInBeforeTdlib();
 void ForgetSignedInBeforeTdlib();
 
+// The update notice the user closed last (updates.cpp, UpdateCheck::Decision::key), empty if none: it stays closed
+// for that version.
+[[nodiscard]] std::string DismissedUpdate();
+void SetDismissedUpdate(const std::string &key);
+
 }  // namespace Contrail

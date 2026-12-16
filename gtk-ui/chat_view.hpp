@@ -153,6 +153,8 @@ class ChatView final {
   void stopHistory();
   [[nodiscard]] bool releaseHistorySlice();
   [[nodiscard]] std::optional<AttachDraft> takeAttachmentDraft();
+  // Files or a picture being prepared to send in the dialog over the chat (kept, unlike takeAttachmentDraft).
+  [[nodiscard]] bool hasAttachmentDraft() const { return !_attach.expired(); }
   void restoreAttachmentDraft(AttachDraft draft);
   void debugSponsored() const;
   // play N (message N's voice or song, as its button) | pause | seek FRACTION | drag FRACTION (along the bar,

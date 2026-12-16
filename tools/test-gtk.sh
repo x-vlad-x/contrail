@@ -23,6 +23,8 @@ ${CXX:-g++} -std=c++20 -g -pthread "${san[@]}" -Igtk-ui tests/worker-thread.cpp 
 "$work/worker-thread"
 "$work/saved-name"
 "$work/geo"
+${CXX:-g++} -std=c++20 -g "${san[@]}" -Igtk-ui tests/update-check.cpp -o "$work/update-check"
+"$work/update-check"
 ${CXX:-g++} -std=c++20 -g "${san[@]}" -Igtk-ui tests/media-progress.cpp -o "$work/media-progress"
 "$work/media-progress"
 ${CXX:-g++} -std=c++20 -g "${san[@]}" -Igtk-ui tests/memory-pressure.cpp -o "$work/memory-pressure"

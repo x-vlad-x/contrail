@@ -58,6 +58,9 @@ void WatchSurfaces();
 // The process closes TDLib and starts itself again, without the window and so without the driver. `chat`: the
 // place the window comes back to, `notifications`: those on the screen (Notifier::handOver).
 void RestartWithoutWindow(const std::string &chat, const std::string &notifications);
+// The process closes TDLib and the version installed over it starts in its place, with the window
+// (UpdateWatch's restart).
+void RestartIntoUpdate();
 
 // Connects a lambda to a GObject signal with no extra arguments besides the instance.
 template <typename Fn>

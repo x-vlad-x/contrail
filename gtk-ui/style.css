@@ -419,6 +419,11 @@ avatar.archive-avatar {
 }
 
 /* --- bars under a chat's header: the pinned message, live locations --- */
+/* The update notice under the chat list (update_bar.cpp). */
+.update-bar {
+  padding: var(--space-xs) var(--space-xs) var(--space-xs) var(--space-l);
+  min-height: 44px;
+}
 .chat-top-bar {
   padding: var(--space-xs) var(--space-s) var(--space-xs) var(--space-l);
   min-height: 44px;

@@ -9,6 +9,7 @@
 #include "td/chat_row.hpp"
 #include "td/dates.hpp"
 #include "td/strings.hpp"
+#include "update_bar.hpp"
 #include "userpics.hpp"
 
 #include <algorithm>
@@ -220,6 +221,11 @@ void ChatList::buildPage() {
       }, [logical](int direction) { return logical(direction) < 0; });
   gtk_stack_add_named(GTK_STACK(_stack), surface, "list");
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(view), _stack);
+  // A new version of Contrail: under the list, as in Telegram Desktop.
+  if (!archive) {
+    _updateBar = std::make_unique<UpdateBar>();
+    adw_toolbar_view_add_bottom_bar(ADW_TOOLBAR_VIEW(view), _updateBar->widget());
+  }
 
   _page = ADW_NAVIGATION_PAGE(adw_navigation_page_new(view, titleText.c_str()));
   adw_navigation_page_set_tag(_page, archive ? "archive" : "chats");

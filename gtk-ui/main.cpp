@@ -8,6 +8,7 @@
 #include "td/session.hpp"
 #include "td/strings.hpp"
 #include "test_hooks.hpp"
+#include "updates.hpp"
 
 #include <glib-unix.h>
 #include <unistd.h>
@@ -30,7 +31,9 @@ struct Program {
   std::unique_ptr<MainWindow> window;
   std::unique_ptr<Accounts> accounts;
   bool quitting = false;
-  bool restart = false;  // Starts again without the window once the application has quit.
+  // What starts once the application has quit: this program again without the window, or the version installed
+  // over it, with the window.
+  enum class Restart { None, WithoutWindow, Update } restart = Restart::None;
   std::optional<std::string> restartedChat;  // This process was started so: the window's chat, possibly empty.
 };
 
@@ -55,6 +58,7 @@ void Activate(GApplication *) {
     LoadApplicationStyle();
     WatchSurfaces();
     Td::SetUpLog(Td::DataDirectory());
+    UpdateWatch::Instance().start();
     program.window = std::make_unique<MainWindow>(GTK_APPLICATION(program.application));
     GetApp().window = program.window.get();
 #ifdef CONTRAIL_TEST_HOOKS
@@ -124,7 +128,7 @@ void ChooseVideoDecoders() {
 
 gboolean Quit(gpointer) {
   // A signal to stop wins over a restart already asked for.
-  Instance().restart = false;
+  Instance().restart = Program::Restart::None;
   g_application_quit(G_APPLICATION(Instance().application));
   return G_SOURCE_REMOVE;
 }
@@ -133,7 +137,7 @@ gboolean Quit(gpointer) {
 
 void RestartWithoutWindow(const std::string &chat, const std::string &notifications) {
   auto &program = Instance();
-  if (program.quitting || program.restart) return;
+  if (program.quitting || program.restart != Program::Restart::None) return;
   // The same program, wherever it is: inside a Flatpak or a package.
   if (access("/proc/self/exe", X_OK) != 0) {
     g_message("background: no restart, the program can't be started again: %s", g_strerror(errno));
@@ -141,8 +145,18 @@ void RestartWithoutWindow(const std::string &chat, const std::string &notificati
   }
   g_setenv(kRestartedChat, chat.c_str(), TRUE);
   g_setenv(kRestartedNotifications, notifications.c_str(), TRUE);
-  program.restart = true;
+  program.restart = Program::Restart::WithoutWindow;
   g_message("background: starting again without the window");
+  g_application_quit(G_APPLICATION(program.application));
+}
+
+void RestartIntoUpdate() {
+  auto &program = Instance();
+  if (program.quitting || program.restart != Program::Restart::None) {
+    g_message("update: no restart, the application is quitting already");
+    return;
+  }
+  program.restart = Program::Restart::Update;
   g_application_quit(G_APPLICATION(program.application));
 }
 
@@ -173,15 +187,16 @@ int main(int argc, char **argv) {
   g_unix_signal_add(SIGINT, Quit, nullptr);
   const auto result = g_application_run(G_APPLICATION(program.application), argc, argv);
   g_object_unref(program.application);
-  if (program.restart) {
-    // TDLib has closed its database and the D-Bus name is free. Without the arguments: a link given to the first
-    // start would open again, and with it the window.
-    char *const arguments[] = {argv[0], nullptr};
-    // By its own path: started through /proc/self/exe its threads would all be named "exe".
-    auto *path = g_file_read_link("/proc/self/exe", nullptr);
-    execv(path ? path : "/proc/self/exe", arguments);
-    g_free(path);
-    g_warning("background: starting again failed: %s", g_strerror(errno));
+  // TDLib has closed its database and the D-Bus name is free.
+  if (program.restart == Program::Restart::Update) {
+    if (StartUpdatedProgram()) return result;
+    // Rather this version again (in the Flatpak its files stay while it runs), with its window, than nothing.
+    g_warning("update: the new version didn't start, this one starts again");
+    if (!StartProgramAgain(false)) g_critical("update: nothing could be started again");
+  } else if (program.restart == Program::Restart::WithoutWindow) {
+    // By its own path: started through /proc/self/exe its threads would all be named "exe". Once a package upgrade
+    // replaced it, the version installed: this one's libraries are gone with it.
+    if (!StartProgramAgain(false)) g_critical("background: nothing could be started again");
   }
   return result;
 }

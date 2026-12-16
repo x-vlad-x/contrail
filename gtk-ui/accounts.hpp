@@ -113,6 +113,8 @@ class Accounts final {
   [[nodiscard]] CallView *activeCall() const;
   // Something of an account keeps the process from starting again in the background (MainWindow::restartBlocker).
   [[nodiscard]] const char *restartBlocker() const;
+  // Files prepared to send and parked with their chats (AccountContext::attachDrafts), which live only in memory.
+  [[nodiscard]] bool attachmentDrafts() const;
   // Every account's notifications on the screen, for the process that starts in this one's place.
   [[nodiscard]] std::string handOverNotifications();
   // "accounts: count=2 active=1 [1:"Vlad" ready=1 unread=10] ..." into the log.

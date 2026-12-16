@@ -231,6 +231,32 @@ void BuiltInStrings() {
   g_assert_cmpstr(own.c_str(), ==, "Through Telegram's servers, not the proxy");
 }
 
+// The update bar's Telegram keys beside Contrail's own words: in the language chosen before its pack came (offline
+// with no pack cached it never does), the pack's own words once it came. Changes the language: after the rest.
+void PackOrOwnStrings() {
+  auto state = ScriptedTransport::State();
+  auto client = Td::Client(std::make_unique<ScriptedTransport>(state));
+  auto lifetime = Td::Lifetime();
+  auto done = false;
+  LoadStrings(client, lifetime, "ru", [&] { done = true; });
+  g_assert_cmpuint(state.sent.size(), ==, 1);
+  const auto ready = Tr("lng_settings_update_ready");
+  const auto own = Tr("contrail_update_failed");
+  const auto other = Tr("lng_cancel");
+  g_assert_cmpstr(ready.c_str(), ==, "Новая версия готова");
+  g_assert_cmpstr(own.c_str(), ==, "Не удалось обновить");
+  g_assert_cmpstr(other.c_str(), ==, "Cancel");
+  auto strings = std::vector<api::object_ptr<api::languagePackString>>();
+  strings.push_back(api::make_object<api::languagePackString>(
+      "lng_settings_update_ready", api::make_object<api::languagePackStringValueOrdinary>("Из пакета")));
+  state.sink(state.sent[0].first, api::make_object<api::languagePackStrings>(std::move(strings)));
+  g_assert_true(done);
+  const auto packed = Tr("lng_settings_update_ready");
+  const auto unpacked = Tr("lng_settings_restart_now");
+  g_assert_cmpstr(packed.c_str(), ==, "Из пакета");
+  g_assert_cmpstr(unpacked.c_str(), ==, "Перезапустить");
+}
+
 void LoginErrors() {
   using Td::ClassifyLoginError;
   using Td::LoginError;
@@ -288,5 +314,6 @@ int main(int argc, char **argv) {
   g_test_add_func("/strings/built-in", BuiltInStrings);
   g_test_add_func("/login/errors", LoginErrors);
   g_test_add_func("/transport/close", TdTransportClosesQuickly);
+  g_test_add_func("/strings/pack-or-own", PackOrOwnStrings);
   return g_test_run();
 }

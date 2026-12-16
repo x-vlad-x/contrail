@@ -1,3 +1,15 @@
 // Contrail's own strings, for text Telegram's language pack doesn't have: key, English, Russian, Ukrainian.
 {"contrail_call_proxy_bypassed", "Through Telegram's servers, not the proxy", "Через серверы Telegram, не через прокси", "Через сервери Telegram, не через проксі"},
 {"contrail_proxy_calls_about", "Calls don't go through the proxy. Telegram's servers relay them, so the other person doesn't see your IP address. Sound and video may be worse.", "Звонки идут не через прокси, а через серверы Telegram, поэтому собеседник не видит ваш IP-адрес. Звук и видео могут быть хуже.", "Дзвінки йдуть не через проксі, а через сервери Telegram, тому співрозмовник не бачить вашу IP-адресу. Звук і відео можуть бути гіршими."},
+{"contrail_update_after_call", "Restart after the call", "Перезапустите после звонка", "Перезапустіть після дзвінка"},
+{"contrail_update_after_busy", "Restart once the recording and the files are done", "Перезапустите, когда закончатся запись и передача файлов", "Перезапустіть, коли завершаться запис і передавання файлів"},
+{"contrail_update_available", "A new version of {app} is available", "Вышла новая версия {app}", "Вийшла нова версія {app}"},
+{"contrail_update_available_system", "A new version of {app} is in the system updates", "Новая версия {app} есть в обновлениях системы", "Нова версія {app} є в оновленнях системи"},
+{"contrail_update_not_allowed", "Updates aren't allowed: allow them in the privacy settings", "Обновления запрещены: разрешите их в настройках конфиденциальности", "Оновлення заборонено: дозвольте їх у налаштуваннях конфіденційності"},
+{"contrail_update_failed", "Couldn't update", "Не удалось обновить", "Не вдалося оновити"},
+// Telegram's keys of the update bar, which sits beside Contrail's own words: these until the language pack came.
+{"lng_close", "Close", "Закрыть", "Закрити"},
+{"lng_menu_update", "Update", "Обновить", "Оновити"},
+{"lng_settings_downloading_update", "Downloading update {progress}...", "Загрузка обновления {progress}...", "Завантаження оновлення {progress}..."},
+{"lng_settings_restart_now", "Restart", "Перезапустить", "Перезапустити"},
+{"lng_settings_update_ready", "New version is ready", "Новая версия готова", "Нова версія готова"},

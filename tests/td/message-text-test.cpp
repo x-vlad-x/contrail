@@ -139,6 +139,7 @@ namespace Contrail {
 
 // text.cpp reaches the main window, which restarts the program in main.cpp: never here.
 void RestartWithoutWindow(const std::string &, const std::string &) {}
+void RestartIntoUpdate() {}
 
 namespace {
 

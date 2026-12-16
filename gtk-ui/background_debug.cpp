@@ -1,6 +1,7 @@
 #include "background_debug.hpp"
 
 #include "local_state.hpp"
+#include "chat_list.hpp"
 #include "chat_view.hpp"
 #include "main_window.hpp"
 #include "memory_guard.hpp"
@@ -10,6 +11,8 @@
 #include "text.hpp"
 #include "settings.hpp"
 #include "tray.hpp"
+#include "update_bar.hpp"
+#include "updates.hpp"
 
 #include <cstdlib>
 
@@ -34,6 +37,21 @@ bool RunBackgroundCommand(MainWindow &window, const std::string &name, const std
   } else if (name == "bg-open") {
     // As the launcher does.
     g_application_activate(g_application_get_default());
+  } else if (name == "update-sim") {
+    UpdateWatch::Instance().debugSimulate(rest);
+  } else if (name.starts_with("update-")) {
+    auto *bar = window.chatList() ? window.chatList()->updateBar() : nullptr;
+    if (!bar) {
+      g_message("update: no list");
+    } else if (name == "update-state") {
+      bar->debugState();
+    } else if (name == "update-tap") {
+      bar->debugTap();
+    } else if (name == "update-dismiss") {
+      bar->debugDismiss();
+    } else {
+      return false;
+    }
   } else if (name == "settings") {
     window.openSettings();
   } else if (name == "settings-state") {
