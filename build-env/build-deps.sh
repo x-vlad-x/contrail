@@ -248,7 +248,7 @@ fi
 PATCHES=$(commit_of desktop-app/patches.git)
 TLOTTIE=$(commit_of dkaraush/tlottie.git)
 WALLET=$(commit_of i582/wallet-engine.git)
-RUST_ID="$TLOTTIE-$WALLET-$PATCHES"
+RUST_ID="$TLOTTIE-$WALLET-$PATCHES-$(sha256sum /src/build-env/tdesktop_rust.Cargo.lock | cut -c1-12)"
 if ! built rust "$RUST_ID" tdesktop_rust; then
   echo "==> tdesktop_rust (tlottie $TLOTTIE, wallet-engine $WALLET)"
   R=$DEPS/rust
@@ -264,11 +264,15 @@ if ! built rust "$RUST_ID" tdesktop_rust; then
   (cd "$R" && cargo new -q --lib --vcs none tdesktop_rust)
   cd "$R/tdesktop_rust"
   printf 'pub use ::tlottie;\npub use ::wallet_engine;\n' > src/lib.rs
-  cargo add -q --path ../tlottie --features c-api
-  cargo add -q --path ../wallet-engine
-  # Resolve the crates once, then build offline from vendored copies: the archive below holds exactly the
-  # crates compiled into the binary (and the C++ bindings generator).
-  cargo generate-lockfile -q
+  # Written out, not with "cargo add": that resolves the crates anew, before the lockfile below is in place.
+  printf '%s\n' 'tlottie = { version = "1.0.6", path = "../tlottie", features = ["c-api"] }' \
+    'wallet-engine = { version = "0.0.7", path = "../wallet-engine" }' >> Cargo.toml
+  # The crates as resolved for 0.6.0 (build-env/tdesktop_rust.Cargo.lock), then built offline from vendored
+  # copies: the archive below holds exactly the crates compiled into the binary (and the C++ bindings generator).
+  # A fresh resolution can't be repeated: crates.io yanks versions (serde 1.0.229), and a pinned lockfile still
+  # gets them. New commits of tlottie or wallet-engine stop at --locked: resolve again with
+  # "cargo generate-lockfile" and commit the result.
+  cp /src/build-env/tdesktop_rust.Cargo.lock Cargo.lock
   mkdir -p .cargo
   cargo vendor -q --locked --versioned-dirs \
     -s "$R/wallet-engine/bindgen/cpp/Cargo.toml" vendor > .cargo/config.toml
