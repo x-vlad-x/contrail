@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds TDLib at the pinned commit as static libraries.
-# Runs inside a build container: tdesktop-cross for aarch64, contrail-desktop for x86_64 (it has the native libraries):
+# Runs inside a build container: contrail-cross for aarch64, contrail-desktop for x86_64 (it has the native libraries):
 #   build-env/run.sh build-env/build-tdlib.sh aarch64
 # The sources go to deps-td/src, the libraries to deps-td/<architecture> (or TDLIB_OUT: the packages build them
 # in their own containers, tools/build-packages.sh). Nothing is rebuilt when they are current.

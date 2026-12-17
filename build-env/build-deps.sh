@@ -1,21 +1,20 @@
 #!/usr/bin/env bash
-# Runs inside the build container. Builds the libraries Telegram Desktop needs that the container's Debian
-# doesn't package (or packages too old): rnnoise, tg_owt (WebRTC), tde2e (from TDLib), tdesktop_rust
-# (tlottie + wallet engine) and, where Debian has no package, ada. The commits are the ones the official
-# Linux build uses, taken from tdesktop's Telegram/build/docker/centos_env/Dockerfile. Each library is rebuilt
-# only when its commit changes.
+# Runs inside the build container. Builds the call libraries that the container's Debian doesn't package
+# (rnnoise, tg_owt) and, for release packages, Contrail's small FFmpeg. The commits for rnnoise and tg_owt
+# are taken from tdesktop's Telegram/build/docker/centos_env/Dockerfile. Each library is rebuilt only when
+# its commit changes.
 #
 #   build-deps.sh [aarch64|x86_64]       (default: aarch64, cross-compiled)
 #
-# The exact sources of every library (with submodules, downloaded data, the Rust lockfile and the vendored
-# crates) are kept in deps-<arch>/sources/ as the corresponding source of the binaries they end up in;
-# deps-<arch>/sources/manifest.json lists them. The container can choose another directory with CONTRAIL_DEPS.
+# The exact sources of every library (with submodules and downloaded data) are kept in deps-<arch>/sources/ as
+# the corresponding source of the binaries they end up in; deps-<arch>/sources/manifest.json lists them. The
+# container can choose another directory with CONTRAIL_DEPS.
 set -euo pipefail
 
 ARCH=${1:-aarch64}
 case "$ARCH" in
-  aarch64) TRIPLE=aarch64-linux-gnu; RUST_TARGET=aarch64-unknown-linux-gnu; CROSS=1 ;;
-  x86_64) TRIPLE=x86_64-linux-gnu; RUST_TARGET=x86_64-unknown-linux-gnu; CROSS=0 ;;
+  aarch64) TRIPLE=aarch64-linux-gnu; CROSS=1 ;;
+  x86_64) TRIPLE=x86_64-linux-gnu; CROSS=0 ;;
   *) echo "Unknown architecture: $ARCH" >&2; exit 1 ;;
 esac
 SRC=/src/tdesktop
@@ -97,23 +96,6 @@ if ! built rnnoise "$RNNOISE" rnnoise; then
      && make -s -j"$JOBS" >/dev/null && make -s install >/dev/null)
   rm -rf "$DEPS/rnnoise" "$DEPS"/.rnnoise-*
   touch "$(done_marker rnnoise "$RNNOISE")"
-fi
-
-# --- ada (Debian 13 doesn't package it) -----------------------------------------
-if ! pkg-config --exists ada 2>/dev/null && [[ ! -e /usr/lib/$TRIPLE/cmake/ada ]]; then
-  ADA=$(tag_of ada-url/ada.git)
-  if ! built ada "$ADA" ada; then
-    echo "==> ada $ADA"
-    fetch "$DEPS/ada" https://github.com/ada-url/ada.git "refs/tags/$ADA"
-    keep_source ada "$DEPS/ada" https://github.com/ada-url/ada.git "$ADA"
-    cmake -S "$DEPS/ada" -B "$DEPS/ada/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN \
-      -DCMAKE_INSTALL_PREFIX=$PREFIX -DADA_TESTING=OFF -DADA_TOOLS=OFF -DADA_INCLUDE_URL_PATTERN=OFF \
-      -DBUILD_SHARED_LIBS=OFF >/dev/null
-    ninja -C "$DEPS/ada/build" -j"$JOBS" >/dev/null
-    ninja -C "$DEPS/ada/build" install >/dev/null
-    rm -rf "$DEPS/ada" "$DEPS"/.ada-*
-    touch "$(done_marker ada "$ADA")"
-  fi
 fi
 
 # --- FFmpeg (release packages) ----------------------------------------------------
@@ -225,76 +207,13 @@ if ! built tg_owt "$TG_OWT-$TG_OWT_PATCHES" tg_owt; then
   touch "$(done_marker tg_owt "$TG_OWT-$TG_OWT_PATCHES")"
 fi
 
-# --- tde2e -------------------------------------------------------------------
-TDE2E=$(commit_of tdlib/td.git)
-if ! built tde2e "$TDE2E" td; then
-  echo "==> tde2e $TDE2E"
-  fetch "$DEPS/td" https://github.com/tdlib/td.git "$TDE2E"
-  keep_source td "$DEPS/td" https://github.com/tdlib/td.git "$TDE2E"
-  if [[ $CROSS -eq 1 ]]; then
-    # TDLib generates some sources with programs it builds itself: build those for the host first.
-    cmake -S "$DEPS/td" -B "$DEPS/td/build-host" -G Ninja -DCMAKE_BUILD_TYPE=Release -DTD_E2E_ONLY=ON >/dev/null
-    ninja -C "$DEPS/td/build-host" -j"$JOBS" prepare_cross_compiling >/dev/null 2>&1 || true
-  fi
-  cmake -S "$DEPS/td" -B "$DEPS/td/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN \
-    -DCMAKE_INSTALL_PREFIX=$PREFIX -DTD_E2E_ONLY=ON >/dev/null
-  ninja -C "$DEPS/td/build" -j"$JOBS" >/dev/null
-  ninja -C "$DEPS/td/build" install >/dev/null
-  rm -rf "$DEPS/td" "$DEPS"/.tde2e-*
-  touch "$(done_marker tde2e "$TDE2E")"
-fi
+python3 - "$SOURCES/manifest.json" <<'EOF'
+import json, sys
+from pathlib import Path
+path = Path(sys.argv[1])
+if path.exists():
+    kept = {k: v for k, v in json.loads(path.read_text()).items() if k in {"rnnoise", "tg_owt"}}
+    path.write_text(json.dumps(kept, indent=2, sort_keys=True) + "\n")
+EOF
 
-# --- tdesktop_rust (tlottie + wallet engine), one static library like the official build ----
-PATCHES=$(commit_of desktop-app/patches.git)
-TLOTTIE=$(commit_of dkaraush/tlottie.git)
-WALLET=$(commit_of i582/wallet-engine.git)
-RUST_ID="$TLOTTIE-$WALLET-$PATCHES-$(sha256sum /src/build-env/tdesktop_rust.Cargo.lock | cut -c1-12)"
-if ! built rust "$RUST_ID" tdesktop_rust; then
-  echo "==> tdesktop_rust (tlottie $TLOTTIE, wallet-engine $WALLET)"
-  R=$DEPS/rust
-  rm -rf "$R"; mkdir -p "$R"
-  fetch "$R/patches" https://github.com/desktop-app/patches.git "$PATCHES"
-  fetch "$R/tlottie" https://github.com/dkaraush/tlottie.git "$TLOTTIE"
-  fetch "$R/wallet-engine" https://github.com/i582/wallet-engine.git "$WALLET"
-  git -C "$R/wallet-engine" apply "$R/patches/wallet-engine.patch"
-  # Only the patch this build applies is kept with the sources, not the whole patches repository.
-  mkdir -p "$R/wallet-engine-patch" && cp "$R/patches/wallet-engine.patch" "$R/wallet-engine-patch/"
-  rm -rf "$R/patches"
-  export CARGO_HOME=$DEPS/cargo-home CARGO_BUILD_JOBS=$JOBS
-  (cd "$R" && cargo new -q --lib --vcs none tdesktop_rust)
-  cd "$R/tdesktop_rust"
-  printf 'pub use ::tlottie;\npub use ::wallet_engine;\n' > src/lib.rs
-  # Written out, not with "cargo add": that resolves the crates anew, before the lockfile below is in place.
-  printf '%s\n' 'tlottie = { version = "1.0.6", path = "../tlottie", features = ["c-api"] }' \
-    'wallet-engine = { version = "0.0.7", path = "../wallet-engine" }' >> Cargo.toml
-  # The crates as resolved for 0.6.0 (build-env/tdesktop_rust.Cargo.lock), then built offline from vendored
-  # copies: the archive below holds exactly the crates compiled into the binary (and the C++ bindings generator).
-  # A fresh resolution can't be repeated: crates.io yanks versions (serde 1.0.229), and a pinned lockfile still
-  # gets them. New commits of tlottie or wallet-engine stop at --locked: resolve again with
-  # "cargo generate-lockfile" and commit the result.
-  cp /src/build-env/tdesktop_rust.Cargo.lock Cargo.lock
-  mkdir -p .cargo
-  cargo vendor -q --locked --versioned-dirs \
-    -s "$R/wallet-engine/bindgen/cpp/Cargo.toml" vendor > .cargo/config.toml
-  keep_source tdesktop_rust "$R" "" "tlottie $TLOTTIE, wallet-engine $WALLET, patches $PATCHES"
-  # The crates linked into the program (not build tools or other platforms' crates), with their licenses.
-  cargo tree -q --locked --offline -e normal --target $RUST_TARGET --prefix none --format '{p} {l}' \
-    | sed 's/ (\*)$//' | sort -u > "$SOURCES/rust-crates.txt"
-  cargo rustc -q --lib --release --locked --offline --target $RUST_TARGET \
-    --crate-type staticlib --crate-type cdylib \
-    --config "profile.release.opt-level=3" --config "profile.release.lto='off'" \
-    --config "profile.release.codegen-units=1" --config "profile.release.panic='unwind'"
-  OUT=target/$RUST_TARGET/release
-  mkdir -p "$PREFIX/lib" "$PREFIX/include/tlottie" "$PREFIX/include/wallet_engine"
-  $TRIPLE-objcopy --strip-debug $OUT/libtdesktop_rust.a "$PREFIX/lib/libtdesktop_rust.a"
-  cp ../tlottie/include/tlottie.h "$PREFIX/include/tlottie/tlottie.h"
-  cargo run -q --manifest-path ../wallet-engine/bindgen/cpp/bindgen/Cargo.toml --locked --offline \
-    --config "source.crates-io.replace-with='vendored-sources'" \
-    --config "source.vendored-sources.directory='$R/tdesktop_rust/vendor'" -- \
-    --library --out-dir "$PREFIX/include/wallet_engine" $OUT/libtdesktop_rust.so
-  cd /src
-  rm -rf "$R" "$DEPS"/.rust-*
-  touch "$(done_marker rust "$RUST_ID")"
-fi
-rustc --version > "$SOURCES/rustc-version.txt"
 echo "==> dependencies are up to date"

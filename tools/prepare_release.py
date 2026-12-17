@@ -20,7 +20,7 @@ import subprocess
 import tarfile
 
 from collect_debian_sources import verify_dsc
-from package import ARCHES, FORMATS
+from package import ARCHES, FORMATS, STATIC_LIBRARIES
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ROOT / "out/packages"
@@ -235,15 +235,16 @@ def main():
         files[tgcalls_archive(bundle)] = "tgcalls.tar.xz"
     for deb_arch, target in TARGETS.items():
         deps = ROOT / ARCHES[target["arch"]]["deps"] / "sources"
-        manifest = json.loads((deps / "manifest.json").read_text())
+        raw_manifest = json.loads((deps / "manifest.json").read_text())
+        manifest = {name: raw_manifest[name] for name in STATIC_LIBRARIES}
         for name, record in manifest.items():
             path = deps / record["archive"]
             if digest(path) != record["sha256"]:
                 raise RuntimeError(f"Changed dependency source: {path}")
             files[path] = f"libraries-{target['arch']}/{record['archive']}"
-        for extra in ("manifest.json", "rust-crates.txt", "rustc-version.txt"):
-            if (deps / extra).exists():
-                files[deps / extra] = f"libraries-{target['arch']}/{extra}"
+        manifest_copy = bundle / f"manifest-{target['arch']}.json"
+        manifest_copy.write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        files[manifest_copy] = f"libraries-{target['arch']}/manifest.json"
         debian = SOURCES / f"debian-{deb_arch}"
         metadata = json.loads((debian / "sources.json").read_text())
         if metadata["errors"]:
