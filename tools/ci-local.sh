@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Runs on this machine, in podman, what GitHub Actions runs for a pull request (.github/workflows/ci.yml), to see
 # it pass before a push: the workflow's Debian image and packages (read from it), a clean copy of the committed
-# HEAD (no uncommitted files, no tdesktop/ or deps-x86_64/, so calls are built without sound and video, as there)
+# HEAD (no uncommitted files, no deps-tgcalls/ or deps-x86_64/, so calls are built without sound and video, as there)
 # and TDLib in deps-td (built at the pinned commit if it isn't there yet).
 #   tools/ci-local.sh [asan|ui]    both by default; ui, with the UI suite, takes about 20 minutes
 # A failure keeps that copy, its builds and the UI suite's log and screenshots in build-td/ci-local.*.

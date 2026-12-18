@@ -19,6 +19,15 @@
       "ref": "docker.io/library/debian:trixie-20261005"
     }
   },
+  "lang_strings": {
+    "commit": "5c674f1f6a0f6ace55b67f8bc295138680fe588b",
+    "license": "GPL-3.0-or-later WITH OpenSSL-exception",
+    "path": "Telegram/Resources/langs/lang.strings",
+    "ref": "v7.3.3",
+    "repo": "https://github.com/telegramdesktop/tdesktop",
+    "sha256": "064b380e46a639bc4eefb9667a2e7c7d6e87d63f8ac3d5437c92b8cccaf8a132",
+    "url": "https://raw.githubusercontent.com/telegramdesktop/tdesktop/5c674f1f6a0f6ace55b67f8bc295138680fe588b/Telegram/Resources/langs/lang.strings"
+  },
   "rnnoise": {
     "commit": "904a876dce1f9ab8860c0a5000ed151f9f6eef58",
     "model": {
@@ -29,27 +38,6 @@
     },
     "tag": "v0.2",
     "url": "https://github.com/xiph/rnnoise.git"
-  },
-  "tdesktop": {
-    "call_sounds": {
-      "call_busy.mp3": "8a0e8892c526ae1cf217942e216158394b2ed1669a300b9617d72cb6d887284c",
-      "call_connect.mp3": "55c2971ea069fa44e585b164993e85361a177e4835702b7fbcc184cde5ca555d",
-      "call_end.mp3": "182d87848a26c752e263d306d77dab96550aaf15e4ee47b01baad655ef72a511",
-      "call_incoming.mp3": "4947040b18cb04625bbac3d649873173dd3ec2dcf8cb5fb0bb6fde6cd94e6097",
-      "call_outgoing.mp3": "188c54ce60d9f52a9fdf5ccca5e6a0936905d4e0c9d2cc119d06595d6ad9c478"
-    },
-    "commit": "5c674f1f6a0f6ace55b67f8bc295138680fe588b",
-    "lang_strings": {
-      "path": "Telegram/Resources/langs/lang.strings",
-      "sha256": "064b380e46a639bc4eefb9667a2e7c7d6e87d63f8ac3d5437c92b8cccaf8a132"
-    },
-    "tag": "v7.3.3",
-    "tgcalls": {
-      "commit": "1c236c09f8d8569fead14bd68000618a52051225",
-      "path": "Telegram/ThirdParty/tgcalls",
-      "url": "https://github.com/TelegramMessenger/tgcalls.git"
-    },
-    "url": "https://github.com/telegramdesktop/tdesktop.git"
   },
   "tdlib": {
     "commit": "13dc0eb1222c037858df722cb0141ec436bb23b2",
@@ -68,5 +56,9 @@
       "src/third_party/libyuv": "04821d1e7d60845525e8db55c7bcd41ef5be9406"
     },
     "url": "https://github.com/desktop-app/tg_owt.git"
+  },
+  "tgcalls": {
+    "commit": "1c236c09f8d8569fead14bd68000618a52051225",
+    "url": "https://github.com/TelegramMessenger/tgcalls.git"
   }
 }
