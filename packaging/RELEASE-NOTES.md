@@ -1,11 +1,12 @@
 <p align="center"><img src="https://raw.githubusercontent.com/x-vlad-x/contrail/main/packaging/io.github.x_vlad_x.Contrail.svg" width="96" alt=""></p>
 
-# Contrail 0.6.0
+# Contrail 0.7.0
 
 **Contrail**, a native GNOME (GTK4 + libadwaita) Telegram client for Linux phones, built on
-[TDLib](https://github.com/tdlib/td), Telegram's library for clients. 0.6.0 lets you set a proxy before signing
-in, keeps your IP address from the other side of a call while a proxy is on, asks before opening links that hide
-their address, says why a send failed, and shows rich messages; it moves to TDLib 1.8.72.
+[TDLib](https://github.com/tdlib/td), Telegram's library for clients. 0.7.0 encrypts TDLib's local database
+with a key in the system keyring, tells you while running when a new version is out and restarts into it, uses
+Telegram's language pack and plural forms for every string, fixes chat layout overflow and quote edges, and
+builds cleanly without a Telegram Desktop checkout.
 Contrail is made for FuriOS on the FuriPhone FLX1s and comes for ARM64 only, as a Flatpak and a DEB. Contrail is
 an unofficial client that uses the Telegram API; it is not affiliated with or endorsed by Telegram.
 
@@ -36,12 +37,12 @@ Updates then come through the app store or `flatpak update`. If you installed a 
 
 | Your system | File (ARM64) |
 | --- | --- |
-| FuriOS, Mobian, PureOS and other Debian-based systems | `contrail_0.6.0-1_arm64.deb` |
-| Any Phosh system with Flatpak | `Contrail-0.6.0-aarch64.flatpak` |
+| FuriOS, Mobian, PureOS and other Debian-based systems | `contrail_0.7.0-1_arm64.deb` |
+| Any Phosh system with Flatpak | `Contrail-0.7.0-aarch64.flatpak` |
 
 ```sh
-sudo apt install ./contrail_0.6.0-1_arm64.deb              # DEB
-flatpak install --user ./Contrail-0.6.0-aarch64.flatpak    # Flatpak
+sudo apt install ./contrail_0.7.0-1_arm64.deb              # DEB
+flatpak install --user ./Contrail-0.7.0-aarch64.flatpak    # Flatpak
 ```
 
 No building and no Telegram API keys are needed. `README.md` below is the installation guide: what each package
@@ -61,7 +62,40 @@ needs, where your account is kept, and the move from the earlier SSH install (`c
 - **x86_64 computers stay on 0.3.1**, as do the RPM and the AppImage: since 0.4.0 Contrail comes for ARM64 only.
   0.3.1's files stay on [its release page](https://github.com/x-vlad-x/contrail/releases/tag/v0.3.1).
 
-## What's new in 0.6.0
+## What's new in 0.7.0
+
+- **Encrypted local database.** TDLib's local databases (`td.binlog` and `db.sqlite`) are now encrypted with a
+  key kept in the system keyring (through the Secret portal in the Flatpak, or the Freedesktop Secret Service in
+  the DEB). Existing unencrypted databases from 0.6 are encrypted in place once signed in. If no keyring service
+  is available on the system, Contrail falls back to an unencrypted database; if an encrypted database cannot
+  be unlocked (locked keyring, missing keyring, or wrong key), Contrail shows an error with Retry and leaves the
+  account's data untouched instead of deleting or recreating it. Downloaded media in `files/` and UI settings in
+  `state.ini` are not encrypted.
+- **Update notice and restart into a new version.** A running Contrail keeps working in the background, so
+  updates installed elsewhere used to wait until the process was killed. A bar under the chat list now announces
+  new versions and offers to restart into them once installed:
+  - In the Flatpak, Flatpak's portal checks Contrail's repository every 30 minutes (through the system's network
+    settings, not Contrail's proxy) and *Update* installs and restarts from inside the app.
+  - In the DEB, Contrail reads what `apt` already knows, opens GNOME Software on *Update*, and detects when a
+    new package is installed over the running one so *Restart* switches straight into it.
+  - Background restarts without a window also launch the newly installed version instead of failing after an
+    upgrade.
+- **Every string in your language, with proper plurals.** Removed all remaining hardcoded English, Russian and
+  Ukrainian fallback calls so every interface string comes from Telegram's language pack or Contrail's localized
+  tables with CLDR plural rules.
+- **Chat layout and safety fixes.** Extreme message entity offsets, lengths and amounts no longer overflow;
+  reply quotes with an empty link address show as plain text; albums containing tall screenshots keep every
+  picture visible without GTK layout warnings.
+- **Synthesized call tones and self-contained pinned builds.** Call tones are synthesized directly as 48 kHz
+  stereo PCM instead of embedding Telegram Desktop MP3s; builds pin and verify TDLib, standalone `tgcalls`,
+  WebRTC (`tg_owt`), `rnnoise`, FFmpeg, container images and string provenance in `build-env/build-inputs.lock.json`
+  without requiring a local Telegram Desktop checkout or Qt, and tagged releases are built and published
+  automatically by GitHub Actions.
+
+Updating from 0.6 needs nothing: Contrail 0.7.0 keeps your accounts, chats and settings, and encrypts the
+existing TDLib database in place once signed in when a system keyring is available.
+
+## Earlier, in 0.6.0
 
 - **Proxies before signing in.** Where Telegram is blocked, Contrail could not even send the phone number, and
   proxies were only in the settings, after signing in. Every sign-in page now has a proxy button: SOCKS5, HTTP and
@@ -303,7 +337,7 @@ settings stay.
   pasted pictures with a caption; a photo viewer with pinch zoom.
 - Reactions, pinned messages, forwarding; locations and live locations, with a map of everyone sharing one.
 - One-to-one audio and video calls; notifications; `tg://` and `t.me` links; proxies, also before signing in;
-  every Telegram language.
+  every Telegram language; encrypted TDLib local database; in-app update notice and restart.
 - Sponsored messages in channels, as the Telegram API terms require of clients that show channels.
 - An adaptive layout: one column on a phone, the chat list and the chat side by side on a wider window.
 
@@ -324,6 +358,9 @@ settings stay.
   libshumate's cache.
 - Emoji in messages need a color emoji font on the system (the DEB recommends Noto Color Emoji).
 - Calls don't go through a proxy: with one on, they go through Telegram's servers, never peer-to-peer.
+- In the Flatpak, the background update check goes through Flatpak's portal using the system's network settings,
+  not Contrail's in-app proxy.
+- Downloaded media in `files/` and UI settings in `state.ini` are not encrypted by TDLib's database encryption.
 - A bot's widget isn't shown, only its caption: Contrail has no web engine, which would take tens of MiB.
 
 ## Not there yet
@@ -334,35 +371,28 @@ recording video messages and folders. Secret chats aren't planned.
 ## Tested
 
 <!-- Keep this true for the published files: re-run tools/smoke-test.sh on them and update the lists. -->
-- The DEB and the Flatpak of this release were installed on the FuriPhone FLX1s (FuriOS 14, Phosh), the Flatpak in
-  an installation of its own, and started off the network (`tools/smoke-test.sh`): each came up on TDLib, made its
-  database, offered no debug action and quit cleanly. A test build of the same code, as a DEB and a Flatpak, went
-  through the chats, a chat, the settings and About on the made-up account.
-- **Updating from 0.5.1**, on the FLX1s, in a home and a Flatpak installation of their own: the published 0.5.1
-  DEB and Flatpak were installed and taken to the code page of a number on Telegram's test servers, then 0.6.0
-  was installed over each (`apt install`, `flatpak install`). 0.6.0 started on the same TDLib database and came
-  back to the code page of that number. A signed-in account wasn't checked: the test servers didn't accept their
-  codes.
-- **Start and memory are as in 0.5.1**, measured on the FLX1s, off the network, on the sign-in page, three starts
-  of each by turns: until the CPU settles 2.0–2.2 s (DEB) and 1.8–1.9 s (Flatpak) for both versions, with the same
-  CPU time; memory (PSS) after 20 s 166–171 MiB against 165–170 MiB (DEB, drawing with GL) and 83 MiB against
-  82–85 MiB (Flatpak, drawing with Cairo).
 - Every screen and action on the scripted account in a virtual display (`tools/td-ui-test.sh`, with the unit
   tests, as the pull requests' checks run them): the chat list, reading and writing, topics, forwarding, pinned
   messages, reactions, the buttons to unread mentions, places and live locations, the photo viewer, voice messages
   and music, recording, sending files and pasting, links and their question, settings, notifications, the
-  background, proxies (also on the sign-in pages), calls, a sound library that hangs, and names with "<" and "&".
-  The unit tests also ran with the address and undefined-behaviour sanitizers.
-- Not checked on the phone with these builds: a real account, a sign-in through a proxy where Telegram is blocked,
-  a call with a proxy on, stickers and GIFs opening, switching cameras in a call and the screen going dark at the
-  ear, Bluetooth and wired headsets, moving between Wi-Fi and mobile data, a real live location, Mobian and PureOS.
+  background, proxies (also on the sign-in pages), calls, a sound library that hangs, names with "<" and "&",
+  the in-app update notice bar, and keyring database encryption error handling.
+- The C++ unit tests ran in the CI container under both ASan/UBSan (`tools/ci-local.sh asan`: 22/22 `ctest` plus
+  `tools/test-gtk.sh`) and a hardened non-sanitized build (`ctest`: 23/23 including `hardening`, `test-hooks`,
+  `call-tones-test`, `td-strings-test`, `td-client-test`, and `update-check-test`), alongside Python checks for
+  release metadata, `appstreamcli --pedantic`, log privacy, string completeness, and pinned build inputs.
+- Not checked on the phone yet for 0.7.0 (pending `tools/smoke-test.sh` before tagging `v0.7.0`): on-device
+  FuriPhone FLX1s smoke tests of the 0.7.0 DEB and Flatpak, upgrading from 0.6.0 on the phone, start/memory
+  measurements, a real account, a sign-in through a proxy where Telegram is blocked, a call with a proxy on,
+  stickers and GIFs opening, switching cameras in a call and the screen going dark at the ear, Bluetooth and
+  wired headsets, moving between Wi-Fi and mobile data, a real live location, Mobian and PureOS.
 
 ## Sources and licenses
 
 GNU General Public License, version 3, with the OpenSSL exception, the same as Telegram Desktop. TDLib is under
 the Boost Software License 1.0, and the packages contain other libraries under their own licenses; see
-`LICENSES.md`. `Contrail-0.6.0-sources.tar.gz` holds Contrail's sources; the
-`Contrail-0.6.0-corresponding-sources.tar.part*` files (see `SOURCES.md`) hold everything else the packages are
+`LICENSES.md`. `Contrail-0.7.0-sources.tar.gz` holds Contrail's sources; the
+`Contrail-0.7.0-corresponding-sources.tar.part*` files (see `SOURCES.md`) hold everything else the packages are
 built from. Checksums: `SHA256SUMS`.
 
 Telegram is a trademark of Telegram FZ-LLC.
