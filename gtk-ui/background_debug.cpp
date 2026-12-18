@@ -3,10 +3,12 @@
 #include "local_state.hpp"
 #include "chat_list.hpp"
 #include "chat_view.hpp"
+#include "devices.hpp"
 #include "main_window.hpp"
 #include "memory_guard.hpp"
 #include "network.hpp"
 #include "notifications.hpp"
+#include "privacy.hpp"
 #include "proxy.hpp"
 #include "text.hpp"
 #include "settings.hpp"
@@ -96,6 +98,43 @@ bool RunBackgroundCommand(MainWindow &window, const std::string &name, const std
     OpenWebLink(rest, true);
   } else if (name == "proxy") {
     window.openProxy();
+  } else if (name == "privacy") {
+    window.openPrivacy();
+  } else if (name.starts_with("privacy-")) {
+    auto *privacy = window.privacyView();
+    if (!privacy) {
+      g_message("privacy: closed");
+    } else if (name == "privacy-state") {
+      privacy->debugState();
+    } else if (name == "privacy-set") {
+      const auto gap = rest.find(' ');
+      if (gap != std::string::npos) {
+        privacy->debugSet(rest.substr(0, gap), rest.substr(gap + 1));
+      }
+    } else {
+      return false;
+    }
+  } else if (name == "devices") {
+    window.openDevices();
+  } else if (name.starts_with("devices-")) {
+    auto *devices = window.devicesView();
+    if (!devices) {
+      g_message("devices: closed");
+    } else if (name == "devices-state") {
+      devices->debugState();
+    } else if (name == "devices-detail") {
+      devices->debugDetail(std::atoi(rest.c_str()));
+    } else if (name == "devices-confirm") {
+      devices->debugConfirm(std::atoi(rest.c_str()));
+    } else if (name == "devices-terminate") {
+      devices->debugTerminate(std::atoi(rest.c_str()));
+    } else if (name == "devices-terminate-all") {
+      devices->debugTerminateAll();
+    } else if (name == "devices-ttl") {
+      devices->debugTtl(std::atoi(rest.c_str()));
+    } else {
+      return false;
+    }
   } else if (name.starts_with("proxy-")) {
     auto *proxy = window.proxyView();
     if (!proxy) {

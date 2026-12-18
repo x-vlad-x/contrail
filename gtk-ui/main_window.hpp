@@ -28,11 +28,13 @@ class VoiceRecorder;
 class CallView;
 class ChatList;
 class ChatView;
+class DevicesView;
 class LoginView;
 class MemoryGuard;
 class MainWindow;
 class NetworkWatch;
 class Notifier;
+class PrivacyView;
 class ProxyView;
 class SettingsView;
 class TrayIcon;
@@ -157,6 +159,10 @@ class MainWindow final {
   // The proxies, over the settings; while signing in, over the login.
   void openProxy();
   [[nodiscard]] ProxyView *proxyView() const;
+  void openPrivacy();
+  [[nodiscard]] PrivacyView *privacyView() const;
+  void openDevices();
+  [[nodiscard]] DevicesView *devicesView() const;
   // "Run in the background" was turned on or off: the tray icon, and whether closing the window quits.
   void backgroundChanged();
   // The window goes and its interface with it; TDLib, notifications and calls stay. Opening the app builds it
@@ -248,6 +254,8 @@ class MainWindow final {
   // The app in the background.
   GtkApplication *_application = nullptr;
   std::unique_ptr<SettingsView> _settings;
+  std::unique_ptr<PrivacyView> _privacy;
+  std::unique_ptr<DevicesView> _devices;
   std::unique_ptr<ProxyView> _proxy;
   std::unique_ptr<TrayIcon> _tray;
   std::unique_ptr<MemoryGuard> _memoryGuard;

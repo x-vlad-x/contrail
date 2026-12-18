@@ -39,6 +39,8 @@
 //   Background and settings (background_debug.cpp): bg-state | bg-close (as the close button) | bg-open (as the
 //   launcher) | bg-restart (the restart without the window, if nothing keeps it, without its minute) | settings (opens them) | settings-state | settings-set KEY 0|1 | settings-about | settings-logout
 //   settings-account SLOT|add (a tap on an account's row, or on Add Account)
+//   privacy | privacy-state | privacy-set KEY LEVEL (everyone, contacts, nobody)
+//   devices | devices-state | devices-detail INDEX | devices-confirm INDEX | devices-terminate INDEX | devices-terminate-all | devices-ttl DAYS
 //   Updates (update_bar.cpp): update-state | update-sim available VERSION|installed VERSION|none|fail (fail: the
 //   next update doesn't install) | update-tap (its button) | update-dismiss (its close button)
 //   Accounts: accounts-state | account-add | account-switch SLOT | account-cancel (the sign-in given up) | account-logout [SLOT]

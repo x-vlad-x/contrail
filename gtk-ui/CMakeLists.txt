@@ -123,6 +123,7 @@ add_library(contrail_core STATIC
   td/dates.cpp
   td/db_key.cpp
   td/message_text.cpp
+  td/privacy.cpp
   td/session.cpp
   td/store.cpp
   td/strings.cpp
@@ -135,9 +136,11 @@ add_library(contrail_core STATIC
   zoom_view.cpp)
 # Settings and the app in the background: notifications, the tray icon, memory, the proxy.
 target_sources(contrail_core PRIVATE
+  devices.cpp
   memory_guard.cpp
   network.cpp
   notifications.cpp
+  privacy.cpp
   proxy.cpp
   settings.cpp
   tray.cpp)
@@ -195,6 +198,8 @@ if (CONTRAIL_TESTS)
   target_link_libraries(td-strings-test PRIVATE contrail_core)
   add_executable(td-store-test ${ROOT}/tests/td/store-test.cpp)
   target_link_libraries(td-store-test PRIVATE contrail_core)
+  add_executable(td-privacy-test ${ROOT}/tests/td/privacy-test.cpp)
+  target_link_libraries(td-privacy-test PRIVATE contrail_core)
   add_executable(td-message-text-test ${ROOT}/tests/td/message-text-test.cpp)
   target_link_libraries(td-message-text-test PRIVATE contrail_core)
   add_executable(picture-decode-test ${ROOT}/tests/td/picture-decode-test.cpp)

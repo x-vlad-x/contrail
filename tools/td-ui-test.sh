@@ -697,6 +697,7 @@ section_background() {
     || fail "the settings: $line"
   c tree 0.5
   for text in 'Notifications and Sounds' 'Desktop notifications' 'Allow sound' 'Show message text' \
+      'Privacy and Security' 'Privacy' 'Active sessions' \
       'Run in the background' 'About Contrail' 'Log out' 'Saved Messages' '+15550001000'; do
     grep -q "\"$text\"" "$WORK/log.txt" || fail "no \"$text\" in the settings"
   done
@@ -2254,4 +2255,66 @@ section_database_error() {
   echo "   ok"
 }
 section_database_error
+
+section_privacy_and_devices() {
+  echo "26. Privacy settings and active sessions"
+  start 120
+  local line
+  c settings 1.5
+  c privacy 1
+  line=$(asked 'privacy:' privacy-state)
+  [[ $line == *'phone=contacts '*'last_seen=contacts+2 '*'p2p_calls=contacts '*'find_visible=0'* ]] \
+    || fail "initial privacy state: $line"
+  c 'privacy-set phone nobody' 0.5
+  line=$(asked 'privacy:' privacy-state)
+  [[ $line == *'phone=nobody find_phone=everyone '*'find_visible=1'* ]] \
+    || fail "find_phone should appear when phone=nobody: $line"
+  c 'privacy-set find_phone contacts' 0.5
+  c 'privacy-set p2p_calls nobody' 0.5
+  c 'privacy-set last_seen everyone' 0.5
+  line=$(asked 'privacy:' privacy-state)
+  [[ $line == *'find_phone=contacts '*'last_seen=everyone+2 '*'p2p_calls=nobody '* ]] \
+    || fail "updated privacy state: $line"
+  c back 0.5
+  c privacy 1
+  line=$(asked 'privacy:' privacy-state)
+  [[ $line == *'phone=nobody find_phone=contacts '*'last_seen=everyone+2 '*'p2p_calls=nobody '*'find_visible=1'* ]] \
+    || fail "privacy state did not persist across reopen: $line"
+  c back 0.5
+
+  c devices 1
+  line=$(asked 'devices:' devices-state)
+  [[ $line == *'loaded=1 ttl=180 current="FLX1s" incomplete=[0:"Chrome 130"(pending)] others=[0:"Pixel 9 <test>&1"(unconfirmed);1:"Firefox 132"]'* ]] \
+    || fail "initial devices state: $line"
+  c tree 0.5
+  grep -qF 'Pixel 9 <test>&1' "$WORK/log.txt" || fail "markup device name not shown literally"
+  c 'devices-detail 0' 0.5
+  c tree 0.5
+  grep -q 'Yes, it’s me' "$WORK/log.txt" || fail "confirm button missing in unconfirmed session detail"
+  c 'devices-confirm 0' 0.8
+  line=$(asked 'devices:' devices-state)
+  [[ $line == *'others=[0:"Pixel 9 <test>&1";1:"Firefox 132"]'* ]] \
+    || fail "session was not confirmed: $line"
+  c 'devices-terminate 1' 0.5
+  [[ $(asked 'dialog:' dialog) == *'heading="Terminate Session"'* ]] \
+    || fail "no terminate confirmation dialog: $(asked 'dialog:' dialog)"
+  c 'dialog-answer terminate' 0.8
+  line=$(asked 'devices:' devices-state)
+  [[ $line == *'others=[0:"Pixel 9 <test>&1"]'* ]] \
+    || fail "single session not terminated: $line"
+  c 'devices-ttl 90' 0.5
+  line=$(asked 'devices:' devices-state)
+  [[ $line == *'ttl=90 '* ]] || fail "inactive ttl not updated: $line"
+  c devices-terminate-all 0.5
+  [[ $(asked 'dialog:' dialog) == *'heading="Terminate all other sessions"'* ]] \
+    || fail "no terminate-all confirmation dialog: $(asked 'dialog:' dialog)"
+  c 'dialog-answer terminate' 0.8
+  line=$(asked 'devices:' devices-state)
+  [[ $line == *'incomplete=[] others=[]'* ]] \
+    || fail "other sessions not terminated: $line"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained"
+  stop
+  echo "   ok"
+}
+section_privacy_and_devices
 echo "PASS"

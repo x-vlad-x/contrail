@@ -36,6 +36,7 @@ SettingsView::SettingsView(Td::Store &store, MainWindow &window) : _store(store)
   adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(view), prefs);
   buildAccounts(prefs);
   buildNotifications(prefs);
+  buildPrivacy(prefs);
   buildBackground(prefs);
   buildOther(prefs);
   syncSensitive();
@@ -106,6 +107,29 @@ void SettingsView::buildNotifications(GtkWidget *prefs) {
   addSwitch(group, "notify", Tr("lng_settings_desktop_notify"), settings.notify);
   addSwitch(group, "sound", Tr("lng_settings_sound_allowed"), settings.sound);
   addSwitch(group, "preview", Tr("contrail_settings_show_preview"), settings.preview);
+  adw_preferences_page_add(ADW_PREFERENCES_PAGE(prefs), ADW_PREFERENCES_GROUP(group));
+}
+
+void SettingsView::buildPrivacy(GtkWidget *prefs) {
+  auto *group = adw_preferences_group_new();
+  adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), Escape(Tr("lng_settings_section_privacy")).c_str());
+
+  auto *privacy = adw_action_row_new();
+  SetRowTitle(privacy, Tr("lng_settings_privacy_title"));
+  adw_action_row_add_prefix(ADW_ACTION_ROW(privacy), gtk_image_new_from_icon_name("security-high-symbolic"));
+  adw_action_row_add_suffix(ADW_ACTION_ROW(privacy), gtk_image_new_from_icon_name("go-next-symbolic"));
+  gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(privacy), TRUE);
+  Connect<void(AdwActionRow *)>(privacy, "activated", [this](AdwActionRow *) { _window.openPrivacy(); });
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), privacy);
+
+  auto *devices = adw_action_row_new();
+  SetRowTitle(devices, Tr("lng_settings_sessions_title"));
+  adw_action_row_add_prefix(ADW_ACTION_ROW(devices), gtk_image_new_from_icon_name("computer-symbolic"));
+  adw_action_row_add_suffix(ADW_ACTION_ROW(devices), gtk_image_new_from_icon_name("go-next-symbolic"));
+  gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(devices), TRUE);
+  Connect<void(AdwActionRow *)>(devices, "activated", [this](AdwActionRow *) { _window.openDevices(); });
+  adw_preferences_group_add(ADW_PREFERENCES_GROUP(group), devices);
+
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(prefs), ADW_PREFERENCES_GROUP(group));
 }
 
