@@ -125,7 +125,7 @@ void LiveMap::build() {
   gtk_widget_set_valign(buttons, GTK_ALIGN_END);
   gtk_widget_set_margin_end(buttons, 12);
   gtk_widget_set_margin_bottom(buttons, 64);  // Above the attribution (two lines on a phone).
-  auto *everybody = MapButton("zoom-fit-best-symbolic", Translated("Show Everyone", "Показать всех", "Показати всіх"));
+  auto *everybody = MapButton("zoom-fit-best-symbolic", Tr("contrail_live_map_show_all"));
   _signals.clicked(everybody, [this] {
     _moved = false;
     showAll(true);
@@ -171,10 +171,7 @@ void LiveMap::build() {
   gtk_scrolled_window_set_max_content_height(GTK_SCROLLED_WINDOW(listScroll), 210);
   gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(listScroll), _list);
   gtk_box_append(GTK_BOX(bottom), listScroll);
-  _empty = gtk_label_new(Translated("Nobody shares a live location in this chat now.",
-                                    "Сейчас в этом чате никто не транслирует геопозицию.",
-                                    "Зараз у цьому чаті ніхто не транслює геопозицію.")
-                             .c_str());
+  _empty = gtk_label_new(Tr("contrail_live_map_empty").c_str());
   gtk_widget_add_css_class(_empty, "dim-label");
   gtk_label_set_wrap(GTK_LABEL(_empty), TRUE);
   gtk_box_append(GTK_BOX(bottom), _empty);
@@ -266,10 +263,8 @@ void LiveMap::refreshRows() {
     SetRowTitle(row, mine ? Tr("lng_from_you") : SenderName(_store, *message));
     auto subtitle = LiveLocationUpdated(*message);
     if (me && !mine) {
-      auto away = Translated("{distance} away", "{distance} от вас", "{distance} від вас");
-      away.replace(away.find("{distance}"), 10,
-                   FormatDistance(DistanceMeters(me->first, me->second, info.lat, info.lon)));
-      subtitle += " · " + away;
+      subtitle += " · " + Tr("contrail_distance_away",
+                             {{"distance", FormatDistance(DistanceMeters(me->first, me->second, info.lat, info.lon))}});
     }
     SetRowSubtitle(row, subtitle);
     adw_action_row_add_prefix(ADW_ACTION_ROW(row), MakeSenderAvatar(_store, *message, 36));
@@ -286,10 +281,10 @@ void LiveMap::refreshRows() {
   gtk_widget_set_visible(_empty, !any);
   const auto sharing = Live(_store).sharingIn(_chat) != 0;
   gtk_button_set_label(GTK_BUTTON(_share),
-                       (sharing ? Translated("Stop Sharing My Location", "Остановить трансляцию", "Зупинити трансляцію")
+                       (sharing ? Tr("contrail_live_location_stop")
                         : _shareWhenLocated
-                            ? Translated("Locating…", "Определение местоположения…", "Визначення місцезнаходження…")
-                            : Translated("Share My Live Location", "Транслировать геопозицию", "Транслювати геопозицію"))
+                            ? Tr("contrail_location_locating")
+                            : Tr("contrail_live_location_share"))
                            .c_str());
   gtk_widget_remove_css_class(_share, sharing ? "suggested-action" : "destructive-action");
   gtk_widget_add_css_class(_share, sharing ? "destructive-action" : "suggested-action");

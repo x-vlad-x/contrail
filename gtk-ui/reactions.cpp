@@ -556,8 +556,8 @@ std::string ReactionsCountKey(const api::message &message) {
 
 // Named by the reaction and how many: the avatars inside named a chip "Avatar of …", and a custom emoji nothing.
 static void NameChip(GtkWidget *chip, const std::string &key, int count) {
-  auto label = key == kPaidKey ? Translated("Paid reaction", "Платная реакция", "Платна реакція")
-      : CustomId(key)          ? Translated("Custom reaction", "Своя реакция", "Власна реакція")
+  auto label = key == kPaidKey ? Tr("contrail_reaction_paid")
+      : CustomId(key)          ? Tr("lng_sr_chat_reaction_custom")
                                : EmojiText(key);
   label += " " + std::to_string(count);
   gtk_accessible_update_property(GTK_ACCESSIBLE(chip), GTK_ACCESSIBLE_PROPERTY_LABEL, label.c_str(), -1);

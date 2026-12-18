@@ -232,8 +232,7 @@ void LiveLocations::acquire() {
         if (weak.expired()) return;
         if (failure == LocationService::Failure::Denied && !_deniedShown) {
           _deniedShown = true;
-          ShowToast(Tr("lng_live_location") + ": "
-                    + Translated("no access to the location", "нет доступа к геопозиции", "немає доступу до геопозиції"));
+          ShowToast(Tr("lng_live_location") + ": " + Tr("contrail_location_no_access_inline"));
         }
         later([this] {
           if (_acquireTimeout) g_source_remove(std::exchange(_acquireTimeout, 0));

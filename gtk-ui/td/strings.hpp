@@ -28,11 +28,8 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
 [[nodiscard]] std::string Tr(const char *key);
 // With {name} replaced by its value.
 [[nodiscard]] std::string Tr(const char *key, std::initializer_list<TrArgument> arguments);
-// The plural form for count, with {count} replaced by it.
+// The plural form for count, with {count} replaced by it. Contrail's own keys live in strings_own_plural.inc.
 [[nodiscard]] std::string TrCount(const char *key, std::int64_t count, std::initializer_list<TrArgument> arguments = {});
-
-// Text the language pack doesn't have, in place. New text goes into strings_own.inc instead (#55).
-[[nodiscard]] std::string Translated(const char *english, const char *russian, const char *ukrainian);
 
 // For tests: the form of the language's rule for count. 0 zero, 1 one, 2 two, 3 few, 4 many, 5 other.
 [[nodiscard]] int PluralForm(const std::string &language, std::int64_t count);

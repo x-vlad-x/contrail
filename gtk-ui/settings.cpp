@@ -105,9 +105,7 @@ void SettingsView::buildNotifications(GtkWidget *prefs) {
   adw_preferences_group_set_title(ADW_PREFERENCES_GROUP(group), Tr("lng_settings_section_notify").c_str());
   addSwitch(group, "notify", Tr("lng_settings_desktop_notify"), settings.notify);
   addSwitch(group, "sound", Tr("lng_settings_sound_allowed"), settings.sound);
-  addSwitch(group, "preview", Translated("Show message text", "Показывать текст сообщения",
-                                         "Показувати текст повідомлення"),
-            settings.preview);
+  addSwitch(group, "preview", Tr("contrail_settings_show_preview"), settings.preview);
   adw_preferences_page_add(ADW_PREFERENCES_PAGE(prefs), ADW_PREFERENCES_GROUP(group));
 }
 
@@ -213,9 +211,7 @@ void ConfirmLogOut(GtkWidget *parent) {
   auto *dialog = adw_alert_dialog_new(Tr("lng_sure_logout").c_str(), nullptr);
   // A call of this account would end without a word otherwise (UX-088).
   if (GetApp().accounts && GetApp().accounts->inCall(slot)) {
-    adw_alert_dialog_set_body(ADW_ALERT_DIALOG(dialog),
-        Translated("The call going on in this account will end.", "Текущий звонок этого аккаунта завершится.",
-                   "Поточний дзвінок цього облікового запису завершиться.").c_str());
+    adw_alert_dialog_set_body(ADW_ALERT_DIALOG(dialog), Tr("contrail_settings_logout_call_warning").c_str());
   }
   adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog), "cancel", Tr("lng_cancel").c_str(), "logout",
                                  Tr("lng_settings_logout").c_str(), nullptr);

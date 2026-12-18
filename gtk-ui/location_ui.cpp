@@ -105,13 +105,13 @@ GtkWidget *MakeZoomButtons(GtkWidget *map) {
 #endif  // CONTRAIL_SHUMATE
 
 std::string MyLocationText() {
-  return Translated("My Location", "Моё местоположение", "Моє місцезнаходження");
+  return Tr("contrail_location_my");
 }
 
 std::string FailureText(LocationService::Failure failure) {
   return (failure == LocationService::Failure::Denied)
-             ? Translated("No access to the location", "Нет доступа к геопозиции", "Немає доступу до геопозиції")
-             : Translated("Location is unavailable", "Геопозиция недоступна", "Геопозиція недоступна");
+             ? Tr("contrail_location_no_access")
+             : Tr("contrail_location_unavailable");
 }
 
 bool CanShareLive(const Td::Store &store, const Td::Chat &chat) {
@@ -121,16 +121,13 @@ bool CanShareLive(const Td::Store &store, const Td::Chat &chat) {
 
 void ChooseLivePeriod(GtkWidget *parent, std::function<void(std::int32_t)> chosen) {
   auto *dialog = adw_alert_dialog_new(
-      Translated("Share your live location for…", "Транслировать геопозицию…", "Транслювати геопозицію…").c_str(),
-      Translated("People in this chat will see where you are in real time.",
-                 "Участники чата будут видеть, где вы находитесь, в реальном времени.",
-                 "Учасники чату бачитимуть, де ви, у реальному часі.")
-          .c_str());
+      Tr("contrail_live_location_period_title").c_str(),
+      Tr("contrail_live_location_period_body").c_str());
   adw_alert_dialog_add_responses(ADW_ALERT_DIALOG(dialog),
                                  "15m", TrCount("lng_minutes", 15).c_str(),
                                  "1h", TrCount("lng_hours", 1).c_str(),
                                  "8h", TrCount("lng_hours", 8).c_str(),
-                                 "off", Translated("Until I turn it off", "Пока не выключу", "Доки не вимкну").c_str(),
+                                 "off", Tr("contrail_live_location_until_off").c_str(),
                                  "cancel", Tr("lng_cancel").c_str(), nullptr);
   adw_alert_dialog_set_prefer_wide_layout(ADW_ALERT_DIALOG(dialog), FALSE);
   adw_alert_dialog_set_close_response(ADW_ALERT_DIALOG(dialog), "cancel");
@@ -590,13 +587,12 @@ void LocationPicker::refreshRows() {
     title = Tr("lng_maps_point_send");
     subtitle = FormatCoordinates(point->first, point->second);
   } else {
-    title = Translated("Send My Current Location", "Отправить своё местоположение", "Надіслати своє місцезнаходження");
+    title = Tr("contrail_location_send_current");
     if (_fix) {
-      subtitle = Translated("Accurate to {distance}", "Точность: {distance}", "Точність: {distance}");
-      subtitle.replace(subtitle.find("{distance}"), 10, FormatDistance(_fix->accuracy));
+      subtitle = Tr("contrail_location_accuracy", {{"distance", FormatDistance(_fix->accuracy)}});
     } else {
       subtitle = _failure ? FailureText(*_failure)
-                          : Translated("Locating…", "Определение местоположения…", "Визначення місцезнаходження…");
+                          : Tr("contrail_location_locating");
     }
   }
   SetRowTitle(_sendRow, title);
@@ -609,10 +605,8 @@ void LocationPicker::refreshRows() {
       SetRowSubtitle(_liveRow, Tr("lng_live_location"));
       gtk_widget_add_css_class(_liveRow, "error");
     } else {
-      SetRowTitle(_liveRow, Translated("Share My Live Location", "Транслировать геопозицию", "Транслювати геопозицію"));
-      SetRowSubtitle(_liveRow, Translated("Updated in real time as you move",
-                                          "Обновляется в реальном времени, пока вы перемещаетесь",
-                                          "Оновлюється в реальному часі, поки ви рухаєтеся"));
+      SetRowTitle(_liveRow, Tr("contrail_live_location_share"));
+      SetRowSubtitle(_liveRow, Tr("contrail_live_location_subtitle"));
       gtk_widget_remove_css_class(_liveRow, "error");
     }
     gtk_widget_set_sensitive(_liveRow, sharing || _fix.has_value());
@@ -883,7 +877,7 @@ LocationViewer::LocationViewer(MainWindow &window, const api::message &message)
   gtk_box_append(GTK_BOX(bottom), _distance);
   auto *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
   gtk_widget_set_halign(actions, GTK_ALIGN_CENTER);
-  auto *open = gtk_button_new_with_label(Translated("Open in Maps", "Открыть в Картах", "Відкрити в Картах").c_str());
+  auto *open = gtk_button_new_with_label(Tr("contrail_location_open_in_maps").c_str());
   gtk_widget_add_css_class(open, "pill");
   gtk_widget_add_css_class(open, "suggested-action");
   _signals.clicked(open, [this] { OpenInMapsApp(_lat, _lon); });
@@ -984,8 +978,8 @@ void LocationViewer::refresh() {
   gtk_label_set_text(GTK_LABEL(_details), details.c_str());
   gtk_widget_set_visible(_stop, Live(_store).sharing(_chat, _id));
   if (_fix) {
-    auto text = Translated("{distance} away", "{distance} от вас", "{distance} від вас");
-    text.replace(text.find("{distance}"), 10, FormatDistance(DistanceMeters(_fix->lat, _fix->lon, _lat, _lon)));
+    const auto text = Tr("contrail_distance_away",
+                         {{"distance", FormatDistance(DistanceMeters(_fix->lat, _fix->lon, _lat, _lon))}});
     gtk_label_set_text(GTK_LABEL(_distance), text.c_str());
   }
   gtk_widget_set_visible(_distance, _fix.has_value());

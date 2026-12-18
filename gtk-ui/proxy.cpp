@@ -100,7 +100,7 @@ class ProxyView::Editor final {
     auto *page = adw_preferences_page_new();
     auto *group = adw_preferences_group_new();
     _type = adw_combo_row_new();
-    SetRowTitle(_type, Translated("Type", "Тип", "Тип"));
+    SetRowTitle(_type, Tr("contrail_proxy_type"));
     const char *types[] = {"SOCKS5", "HTTP", "MTProto", nullptr};
     auto *model = gtk_string_list_new(types);
     adw_combo_row_set_model(ADW_COMBO_ROW(_type), G_LIST_MODEL(model));

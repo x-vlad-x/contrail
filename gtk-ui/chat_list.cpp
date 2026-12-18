@@ -245,8 +245,7 @@ GMenu *ChatList::buildMenuModel() const {
       if (!account->ready()) continue;
       const auto name = account->name();
       if (name.empty()) continue;
-      const auto unread = std::to_string(account->unreadUnmuted());
-      const auto label = name + " · " + unread + " " + Translated("unread", "непрочитанных", "непрочитаних");
+      const auto label = name + " · " + TrCount("contrail_unread_count", account->unreadUnmuted());
       auto *item = g_menu_item_new(label.c_str(), nullptr);
       g_menu_item_set_action_and_target_value(item, "contrail.account", g_variant_new_int32(account->slot()));
       g_menu_append_item(section3, item);
@@ -549,7 +548,7 @@ void ChatList::updateChatRow(Row &row) {
 
   auto label = chatName(*chat);
   if (chat->unread > 0) {
-    label += ", " + std::to_string(chat->unread) + " " + Translated("unread", "непрочитанных", "непрочитаних");
+    label += ", " + TrCount("lng_jump_unread_count", chat->unread);
   }
   if (!typing.empty()) {
     label += ", " + typing;
@@ -560,8 +559,8 @@ void ChatList::updateChatRow(Row &row) {
     label += ", " + (sender.empty() ? chat->preview : sender + ": " + chat->preview);
   }
   if (chat->lastDate) label += ", " + Td::FormatListDate(chat->lastDate);
-  if (chat->muted) label += ", " + Translated("muted", "без звука", "без звуку");
-  if (position.pinned) label += ", " + Translated("pinned", "закреплён", "закріплений");
+  if (chat->muted) label += ", " + Tr("lng_sr_chat_column_muted");
+  if (position.pinned) label += ", " + Tr("lng_sr_chat_pinned");
   describeRow(row, label);
 }
 
@@ -602,7 +601,7 @@ void ChatList::updateArchiveRow(Row &row) {
   const auto unread = _store.unreadChats(Td::ListKind::Archive);
   setBadge(row, unread > 0, std::to_string(unread), true);
   auto label = Tr("lng_archived_name");
-  if (unread > 0) label += ", " + std::to_string(unread) + " " + Translated("unread", "непрочитанных", "непрочитаних");
+  if (unread > 0) label += ", " + TrCount("contrail_unread_chats", unread);
   if (!names.empty()) label += ", " + names;
   describeRow(row, label);
 }
@@ -666,7 +665,7 @@ void ChatList::connectionChanged() {
   } else {
     gtk_menu_button_set_icon_name(button, "open-menu-symbolic");
   }
-  const auto menu = Translated("Main menu", "Главное меню", "Головне меню");
+  const auto menu = Tr("lng_main_menu");
   const auto name = account.empty() ? menu : menu + " · " + account;
   gtk_accessible_update_property(GTK_ACCESSIBLE(_accountMenu), GTK_ACCESSIBLE_PROPERTY_LABEL, name.c_str(), -1);
 }
