@@ -30,6 +30,7 @@ class SettingsView final {
  private:
   void buildAccounts(GtkWidget *prefs);
   void buildNotifications(GtkWidget *prefs);
+  void buildPrivacy(GtkWidget *prefs);
   void buildBackground(GtkWidget *prefs);
   void buildOther(GtkWidget *prefs);
   GtkWidget *addSwitch(GtkWidget *group, const char *key, const std::string &title, bool value);

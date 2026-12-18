@@ -1,4 +1,8 @@
 // Contrail's own plural strings: key, English {one, other}, Russian {one, few, many}, Ukrainian {one, few, many}.
+{"contrail_privacy_exceptions",
+ {"{count} exception", "{count} exceptions"},
+ {"{count} исключение", "{count} исключения", "{count} исключений"},
+ {"{count} виняток", "{count} винятки", "{count} винятків"}},
 {"contrail_unread_chats",
  {"{count} unread chat", "{count} unread chats"},
  {"{count} непрочитанный чат", "{count} непрочитанных чата", "{count} непрочитанных чатов"},

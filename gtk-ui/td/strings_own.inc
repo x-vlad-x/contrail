@@ -63,6 +63,7 @@
 {"contrail_record_hold_touch", "Hold to record, release to send", "Удерживайте для записи, отпустите для отправки", "Утримуйте для запису, відпустіть для надсилання"},
 {"contrail_session_lost_body", "Telegram ended this session and its data on this device was deleted. This happens to a new login that was not confirmed on another device, or when the session is terminated from another device.", "Telegram завершил этот сеанс, его данные на устройстве удалены. Так бывает с новым входом, который не подтвердили на другом устройстве, или когда сеанс завершён с другого устройства.", "Telegram завершив цей сеанс, його дані на пристрої видалено. Так буває з новим входом, який не підтвердили на іншому пристрої, або коли сеанс завершено з іншого пристрою."},
 {"contrail_session_lost_title", "You were logged out", "Вы вышли из аккаунта", "Ви вийшли з акаунта"},
+{"contrail_session_unconfirmed", "Unconfirmed", "Не подтверждён", "Не підтверджено"},
 {"contrail_settings_logout_call_warning", "The call going on in this account will end.", "Текущий звонок этого аккаунта завершится.", "Поточний дзвінок цього облікового запису завершиться."},
 {"contrail_settings_show_preview", "Show message text", "Показывать текст сообщения", "Показувати текст повідомлення"},
 {"contrail_unread_mentions", "Unread mentions", "Непрочитанные упоминания", "Непрочитані згадки"},

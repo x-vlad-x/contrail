@@ -10,6 +10,7 @@
 #include "contrail_app.h"
 #include "debug_perf.hpp"
 #include "dialogs.hpp"
+#include "devices.hpp"
 #include "live_location.hpp"
 #include "local_state.hpp"
 #include "login.hpp"
@@ -19,6 +20,7 @@
 #include "memory_trim.hpp"
 #include "network.hpp"
 #include "notifications.hpp"
+#include "privacy.hpp"
 #include "proxy.hpp"
 #include "settings.hpp"
 #include "td/message_text.hpp"
@@ -292,6 +294,8 @@ void MainWindow::clearViews() {
     adw_navigation_view_remove(_sidebarNav, _chatList->page());
   }
   _proxy = nullptr;
+  _devices = nullptr;
+  _privacy = nullptr;
   _settings = nullptr;
   _topics = nullptr;
   _archive = nullptr;
@@ -981,6 +985,62 @@ void MainWindow::openProxy() {
     adw_navigation_view_pop_to_page(_sidebarNav, _proxy->page());
   } else {
     adw_navigation_view_push(_sidebarNav, _proxy->page());
+  }
+}
+
+PrivacyView *MainWindow::privacyView() const {
+  return _privacy.get();
+}
+
+void MainWindow::openPrivacy() {
+  if (!_store || !_settings || !_window) return;
+  if (!_privacy) {
+    _privacy = std::make_unique<PrivacyView>(*_store);
+    Connect<void(AdwNavigationPage *)>(_privacy->page(), "hidden", [this](AdwNavigationPage *) {
+      g_idle_add_once(+[](gpointer data) {
+        auto *self = static_cast<MainWindow *>(data);
+        if (self->_privacy && self->_sidebarNav
+            && adw_navigation_view_find_page(self->_sidebarNav, "privacy") != self->_privacy->page()) {
+          self->_privacy = nullptr;
+        }
+      }, this);
+    });
+  } else {
+    _privacy->reload();
+  }
+  adw_navigation_split_view_set_show_content(_split, FALSE);
+  if (adw_navigation_view_find_page(_sidebarNav, "privacy")) {
+    adw_navigation_view_pop_to_page(_sidebarNav, _privacy->page());
+  } else {
+    adw_navigation_view_push(_sidebarNav, _privacy->page());
+  }
+}
+
+DevicesView *MainWindow::devicesView() const {
+  return _devices.get();
+}
+
+void MainWindow::openDevices() {
+  if (!_store || !_settings || !_window) return;
+  if (!_devices) {
+    _devices = std::make_unique<DevicesView>(*_store);
+    Connect<void(AdwNavigationPage *)>(_devices->page(), "hidden", [this](AdwNavigationPage *) {
+      g_idle_add_once(+[](gpointer data) {
+        auto *self = static_cast<MainWindow *>(data);
+        if (self->_devices && self->_sidebarNav
+            && adw_navigation_view_find_page(self->_sidebarNav, "devices") != self->_devices->page()) {
+          self->_devices = nullptr;
+        }
+      }, this);
+    });
+  } else {
+    _devices->reload();
+  }
+  adw_navigation_split_view_set_show_content(_split, FALSE);
+  if (adw_navigation_view_find_page(_sidebarNav, "devices")) {
+    adw_navigation_view_pop_to_page(_sidebarNav, _devices->page());
+  } else {
+    adw_navigation_view_push(_sidebarNav, _devices->page());
   }
 }
 

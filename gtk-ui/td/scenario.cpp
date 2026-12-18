@@ -1,5 +1,7 @@
 #include "td/scenario.hpp"
 
+#include "td/privacy.hpp"
+
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <glib.h>
 #include <glib/gstdio.h>
@@ -545,7 +547,7 @@ class ScenarioTransport final : public Transport {
     if (sendingRequest(id, *function)) return;
     if (callRequest(id, *function) || placesRequest(id, *function) || showcaseRequest(id, *function)
         || forumRequest(id, *function) || pinnedRequest(id, *function) || reactionRequest(id, *function)
-        || backgroundRequest(id, *function)) {
+        || privacyRequest(id, *function) || backgroundRequest(id, *function)) {
       return;
     }
     switch (function->get_id()) {
@@ -3624,6 +3626,128 @@ class ScenarioTransport final : public Transport {
   static const Type *As(const api::Object *object) {
     return object && object->get_id() == Type::ID ? static_cast<const Type *>(object) : nullptr;
   }
+
+  // Privacy settings and active sessions (issue #49).
+  void initPrivacyAndSessions() {
+    if (_privacyInit) return;
+    _privacyInit = true;
+    for (const auto setting : kAllPrivacySettings) {
+      const auto level = (setting == PrivacySetting::ShowPhoneNumber
+                          || setting == PrivacySetting::ShowStatus
+                          || setting == PrivacySetting::AllowPeerToPeerCalls
+                          || setting == PrivacySetting::ShowBirthdate)
+          ? PrivacyLevel::Contacts
+          : PrivacyLevel::Everyone;
+      auto exceptions = std::vector<PrivacyException>();
+      if (setting == PrivacySetting::ShowStatus) {
+        exceptions.push_back(PrivacyException{PrivacyExceptionKind::RestrictUsers, {201, 202}});
+      }
+      _privacyRules[setting] = {level, std::move(exceptions)};
+    }
+    _inactiveTtlDays = 180;
+    _sessions.push_back(api::make_object<api::session>(
+        1, true, false, false, true, true, api::make_object<api::sessionDeviceTypeLinux>(), 1, "Contrail", "0.7.0",
+        false, "FLX1s", "Linux", "FuriOS 14", kNow - 86400 * 10, kNow, "192.0.2.10", "Berlin, Germany"));
+    _sessions.push_back(api::make_object<api::session>(
+        2, false, false, true, false, false, api::make_object<api::sessionDeviceTypeAndroid>(), 2, "Telegram Android",
+        "11.4.0", true, "Pixel 9 <test>&1", "Android", "15", kNow - 1800, kNow - 300, "198.51.100.7",
+        "Paris & <Lyon>, France"));
+    _sessions.push_back(api::make_object<api::session>(
+        3, false, false, false, true, true, api::make_object<api::sessionDeviceTypeFirefox>(), 3, "Telegram Web",
+        "2.1", true, "Firefox 132", "Linux", "Debian", kNow - 86400 * 4, kNow - 7200, "203.0.113.42",
+        "Amsterdam, Netherlands"));
+    _sessions.push_back(api::make_object<api::session>(
+        4, false, true, false, false, false, api::make_object<api::sessionDeviceTypeChrome>(), 4, "Telegram Web",
+        "2.1", true, "Chrome 130", "Windows", "11", kNow - 3600, kNow - 3600, "198.51.100.99",
+        "Warsaw, Poland"));
+  }
+  static api::object_ptr<api::SessionDeviceType> CopyDeviceType(const api::SessionDeviceType *type) {
+    switch (type ? type->get_id() : 0) {
+      case api::sessionDeviceTypeAndroid::ID: return api::make_object<api::sessionDeviceTypeAndroid>();
+      case api::sessionDeviceTypeFirefox::ID: return api::make_object<api::sessionDeviceTypeFirefox>();
+      case api::sessionDeviceTypeChrome::ID: return api::make_object<api::sessionDeviceTypeChrome>();
+      case api::sessionDeviceTypeLinux::ID: return api::make_object<api::sessionDeviceTypeLinux>();
+      default: return api::make_object<api::sessionDeviceTypeUnknown>();
+    }
+  }
+  api::object_ptr<api::sessions> copySessions() {
+    auto list = std::vector<api::object_ptr<api::session>>();
+    for (const auto &s : _sessions) {
+      list.push_back(api::make_object<api::session>(
+          s->id_, s->is_current_, s->is_password_pending_, s->is_unconfirmed_, s->can_accept_secret_chats_,
+          s->can_accept_calls_, CopyDeviceType(s->device_type_.get()), s->api_id_, s->application_name_,
+          s->application_version_, s->is_official_application_, s->device_model_, s->platform_, s->system_version_,
+          s->log_in_date_, s->last_active_date_, s->ip_address_, s->location_));
+    }
+    return api::make_object<api::sessions>(std::move(list), _inactiveTtlDays);
+  }
+  bool privacyRequest(std::uint64_t id, api::Function &function) {
+    initPrivacyAndSessions();
+    switch (function.get_id()) {
+      case api::getUserPrivacySettingRules::ID: {
+        const auto &request = static_cast<const api::getUserPrivacySettingRules &>(function);
+        const auto setting = request.setting_ ? PrivacySettingFromId(request.setting_->get_id()) : std::nullopt;
+        if (!setting) {
+          answer(id, api::make_object<api::error>(400, "PRIVACY_SETTING_INVALID"));
+          return true;
+        }
+        const auto &[level, exceptions] = _privacyRules[*setting];
+        answer(id, BuildPrivacyRules(*setting, level, exceptions));
+        return true;
+      }
+      case api::setUserPrivacySettingRules::ID: {
+        const auto &request = static_cast<const api::setUserPrivacySettingRules &>(function);
+        const auto setting = request.setting_ ? PrivacySettingFromId(request.setting_->get_id()) : std::nullopt;
+        if (!setting || !request.rules_) {
+          answer(id, api::make_object<api::error>(400, "PRIVACY_RULES_INVALID"));
+          return true;
+        }
+        const auto parsed = ParsePrivacyRules(*request.rules_, *setting);
+        _privacyRules[*setting] = {parsed.level, parsed.exceptions};
+        answer(id, api::make_object<api::ok>());
+        update(api::make_object<api::updateUserPrivacySettingRules>(
+            MakePrivacySetting(*setting), BuildPrivacyRules(*setting, parsed.level, parsed.exceptions)));
+        return true;
+      }
+      case api::getActiveSessions::ID:
+        answer(id, copySessions());
+        return true;
+      case api::terminateSession::ID: {
+        const auto sessionId = static_cast<const api::terminateSession &>(function).session_id_;
+        std::erase_if(_sessions, [&](const auto &s) { return !s->is_current_ && s->id_ == sessionId; });
+        answer(id, api::make_object<api::ok>());
+        return true;
+      }
+      case api::terminateAllOtherSessions::ID:
+        std::erase_if(_sessions, [](const auto &s) { return !s->is_current_; });
+        answer(id, api::make_object<api::ok>());
+        return true;
+      case api::confirmSession::ID: {
+        const auto sessionId = static_cast<const api::confirmSession &>(function).session_id_;
+        for (auto &s : _sessions) {
+          if (s->id_ == sessionId) s->is_unconfirmed_ = false;
+        }
+        answer(id, api::make_object<api::ok>());
+        return true;
+      }
+      case api::setInactiveSessionTtl::ID: {
+        const auto days = static_cast<const api::setInactiveSessionTtl &>(function).inactive_session_ttl_days_;
+        if (days < 1 || days > 366) {
+          answer(id, api::make_object<api::error>(400, "SESSION_TTL_INVALID"));
+          return true;
+        }
+        _inactiveTtlDays = days;
+        answer(id, api::make_object<api::ok>());
+        return true;
+      }
+      default:
+        return false;
+    }
+  }
+  bool _privacyInit = false;
+  std::map<PrivacySetting, std::pair<PrivacyLevel, std::vector<PrivacyException>>> _privacyRules;
+  std::vector<api::object_ptr<api::session>> _sessions;
+  std::int32_t _inactiveTtlDays = 180;
 
   bool backgroundRequest(std::uint64_t id, api::Function &function) {
     switch (function.get_id()) {
