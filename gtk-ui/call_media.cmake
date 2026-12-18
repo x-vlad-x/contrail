@@ -93,7 +93,8 @@ set(CALL_SOUNDS_DIR ${CONTRAIL_TGCALLS_DIR}/../../Resources/sounds)
 set(CALL_SOUNDS_HEADER ${GENERATED}/call_sounds.h)
 add_custom_command(OUTPUT ${CALL_SOUNDS_HEADER}
   COMMAND ${CONTRAIL_CALL_PYTHON} ${ROOT}/tools/td-call-sounds.py ${CALL_SOUNDS_DIR} ${CALL_SOUNDS_HEADER}
-  DEPENDS ${ROOT}/tools/td-call-sounds.py ${CALL_SOUNDS_DIR}/call_incoming.mp3 ${CALL_SOUNDS_DIR}/call_outgoing.mp3
+  DEPENDS ${ROOT}/tools/td-call-sounds.py ${ROOT}/build-env/build-inputs.lock.json
+    ${CALL_SOUNDS_DIR}/call_incoming.mp3 ${CALL_SOUNDS_DIR}/call_outgoing.mp3
     ${CALL_SOUNDS_DIR}/call_connect.mp3 ${CALL_SOUNDS_DIR}/call_end.mp3 ${CALL_SOUNDS_DIR}/call_busy.mp3
   VERBATIM)
 target_sources(contrail_call_media PRIVATE call_tones.cpp ${CALL_SOUNDS_HEADER})

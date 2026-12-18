@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+import build_inputs_lock  # noqa: E402
 import collect_debian_sources  # noqa: E402
 import package  # noqa: E402
 import prepare_release  # noqa: E402
@@ -109,16 +110,17 @@ class SourceClassificationTest(unittest.TestCase):
 
     def test_bundled_ffmpeg_pin(self):
         """The packages' own FFmpeg: one version throughout, every file pinned, not older than the last security fix."""
-        script = (ROOT / "build-env/build-deps.sh").read_text()
-        version = re.search(r"^FFMPEG_VERSION=(\S+)$", script, re.M).group(1)
-        debian = re.search(r"^FFMPEG_DEBIAN=(\S+)$", script, re.M).group(1)
-        files = re.search(r"^FFMPEG_FILES=\((.*?)^\)", script, re.M | re.S).group(1)
-        pinned = dict(re.findall(r'"(\S+) ([0-9a-f]{64})"', files))
+        ffmpeg = build_inputs_lock.load_lock()["ffmpeg"]
+        version = ffmpeg["version"]
+        debian = ffmpeg["debian_version"]
+        pinned = ffmpeg["files"]
         revision = debian.split(":", 1)[1]
         self.assertTrue(revision.startswith(version + "-"), debian)
         self.assertEqual(set(pinned), {f"ffmpeg_{revision}.dsc", f"ffmpeg_{version}.orig.tar.xz",
                                        f"ffmpeg_{revision}.debian.tar.xz"})
-        self.assertNotIn("7.1.5", script)
+        for digest in pinned.values():
+            self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        self.assertNotIn("7.1.5", (ROOT / "build-env/build-deps.sh").read_text())
         # DSA-6684-1: 7.1.6 is the oldest trixie FFmpeg with its fixes.
         self.assertGreaterEqual(tuple(int(part) for part in version.split(".")), (7, 1, 6))
         self.assertIn(f"`ffmpeg` {debian}", (ROOT / "packaging/LICENSES.md").read_text())

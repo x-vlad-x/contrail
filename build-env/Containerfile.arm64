@@ -2,7 +2,7 @@
 # arm64 via multiarch: the same baseline as the x86_64 build (Containerfile.desktop), so both architectures
 # carry the same libraries and need the same glibc. (The development build for the phone uses FuriOS's own
 # libraries with build-env/Containerfile instead.)
-FROM docker.io/library/debian:trixie-20261005
+FROM docker.io/library/debian:trixie-20261005@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5
 RUN dpkg --add-architecture arm64 && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       crossbuild-essential-arm64 build-essential cmake ninja-build pkgconf python3 git ca-certificates file curl \
       qemu-user patchelf xz-utils autoconf automake libtool gperf \

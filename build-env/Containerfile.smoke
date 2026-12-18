@@ -1,12 +1,18 @@
 # FuriOS 14's userland for checking the ARM64 package (tools/smoke-test.sh deb): the same Debian testing
 # snapshot as build-env/Containerfile, arm64, run through qemu-user. Not used for building.
-ARG BASE=docker.io/library/debian:testing-20260610
+ARG BASE=docker.io/library/debian:testing-20260610@sha256:d671983fe9e0d185db24542fb93cd9a006fa9d014ae52d6741061b69c8f42be7
+FROM --platform=$BUILDPLATFORM docker.io/library/debian:trixie-20261005@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS ca
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
 FROM ${BASE}
+COPY --from=ca /etc/ssl/certs/ca-certificates.crt /tmp/ca-certificates.crt
 RUN printf 'Types: deb\nURIs: https://debian.furios.io/\nSuites: forky forky-updates\nComponents: main contrib non-free non-free-firmware\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
       > /etc/apt/sources.list.d/debian.sources \
     && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99furios-snapshot \
-    && apt-get -o Acquire::https::Verify-Peer=false update \
-    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::https::Verify-Peer=false install -y --allow-downgrades ca-certificates \
+    && apt-get -o Acquire::https::CaInfo=/tmp/ca-certificates.crt update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::https::CaInfo=/tmp/ca-certificates.crt install -y --no-install-recommends --allow-downgrades ca-certificates \
+    && rm -f /tmp/ca-certificates.crt \
     && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       xvfb dbus dbus-x11 libglib2.0-bin desktop-file-utils x11-apps netpbm \
     && rm -rf /var/lib/apt/lists/*

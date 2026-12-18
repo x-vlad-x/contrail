@@ -1,14 +1,20 @@
 # FuriOS 14 is a snapshot of Debian testing (forky) served from FuriOS's own mirror. Building against the very
 # same packages makes the program use the phone's own libraries (glibc, FFmpeg...).
 # Cross-compiles for arm64 via multiarch.
-FROM docker.io/library/debian:testing-20260610
-# The base image has no CA certificates yet: the first download skips the TLS check (apt still verifies the
-# packages with Debian's signatures), then the mirror's ca-certificates are installed and the check is back.
+FROM docker.io/library/debian:trixie-20261005@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5 AS ca
+RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+FROM docker.io/library/debian:testing-20260610@sha256:d671983fe9e0d185db24542fb93cd9a006fa9d014ae52d6741061b69c8f42be7
+# The base image has no CA certificates yet: bootstrap TLS verification with the pinned Debian 13 CA bundle,
+# install the mirror's ca-certificates, and then drop the bootstrap bundle.
+COPY --from=ca /etc/ssl/certs/ca-certificates.crt /tmp/ca-certificates.crt
 RUN printf 'Types: deb\nURIs: https://debian.furios.io/\nSuites: forky forky-updates\nComponents: main contrib non-free non-free-firmware\nSigned-By: /usr/share/keyrings/debian-archive-keyring.gpg\n' \
       > /etc/apt/sources.list.d/debian.sources \
     && echo 'Acquire::Check-Valid-Until "false";' > /etc/apt/apt.conf.d/99furios-snapshot \
-    && apt-get -o Acquire::https::Verify-Peer=false update \
-    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::https::Verify-Peer=false install -y --allow-downgrades ca-certificates \
+    && apt-get -o Acquire::https::CaInfo=/tmp/ca-certificates.crt update \
+    && DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::https::CaInfo=/tmp/ca-certificates.crt install -y --no-install-recommends --allow-downgrades ca-certificates \
+    && rm -f /tmp/ca-certificates.crt \
     && apt-get update
 RUN dpkg --add-architecture arm64 && apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
       crossbuild-essential-arm64 build-essential cmake ninja-build pkgconf python3 git ca-certificates file curl \
