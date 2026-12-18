@@ -121,6 +121,7 @@ add_library(contrail_core STATIC
   td/chat_row.cpp
   td/client.cpp
   td/dates.cpp
+  td/db_key.cpp
   td/message_text.cpp
   td/session.cpp
   td/store.cpp

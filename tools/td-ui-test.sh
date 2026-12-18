@@ -69,6 +69,8 @@
 #   24. a new version: the notice under the chat list for one out there and for one installed, closed until a newer
 #      one comes (also after a restart), an update's progress, failure and refusal (where to allow it), and the
 #      update or Restart starting the program again in place of the running one, with its window.
+#   25. database key error: a wrong key shows the error page without deleting or recreating the account, and Try again
+#      retries opening it.
 #   tools/td-ui-test.sh [binary]        default build-td/agent-chat/contrail
 set -euo pipefail
 BIN=$(realpath "${1:-build-td/agent-chat/contrail}")
@@ -2229,4 +2231,27 @@ section_updates() {
   echo "   ok"
 }
 section_updates
+
+section_database_error() {
+  echo "25. Database key error"
+  start db-error
+  local shown
+  c tree 0.5
+  shown=$(awk '/^\*\* Message: .*: tree$/ { n = NR } { line[NR] = $0 } END { for (i = n; i <= NR; ++i) print line[i] }' \
+    "$WORK/log.txt")
+  [[ $shown == *"Couldn't unlock the database"* ]] || fail "database error title missing: $shown"
+  [[ $shown == *"Your data wasn't deleted"* ]] || fail "database error description missing: $shown"
+  [[ $shown == *"Try again"* ]] || fail "retry button missing: $shown"
+  [[ $(asked 'login:' 'login state') == *'login: none' ]] || fail "login shown on database error"
+  [[ $(asked 'accounts:' accounts-state) == *'count=1 '*'ready=0'* ]] || fail "account recreated: $(asked 'accounts:' accounts-state)"
+  c db-retry 0.5
+  c tree 0.5
+  shown=$(awk '/^\*\* Message: .*: tree$/ { n = NR } { line[NR] = $0 } END { for (i = n; i <= NR; ++i) print line[i] }' \
+    "$WORK/log.txt")
+  [[ $shown == *"Couldn't unlock the database"* ]] || fail "database error gone after retry: $shown"
+  ! grep -E 'CRITICAL|Gtk-WARNING' "$WORK/log.txt" | grep -vE "$NOT_OURS" | head -3 | grep . || fail "GTK complained"
+  stop
+  echo "   ok"
+}
+section_database_error
 echo "PASS"

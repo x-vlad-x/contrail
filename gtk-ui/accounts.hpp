@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,9 @@ class Account final {
   [[nodiscard]] bool ready() const { return _ready; }
   // Was signed in at some point: a slot that never was is a sign-in given up, and goes without a trace.
   [[nodiscard]] bool everReady() const { return _everReady; }
+  // Opening the TDLib database failed (wrong/missing key or locked keyring).
+  [[nodiscard]] std::optional<Td::DatabaseError> databaseError() const { return _databaseError; }
+  void retryDatabaseOpen();
   // The id of the last authorization state (0 before the first).
   [[nodiscard]] std::int32_t state() const { return _state; }
   // Chats with unread messages that notify, as the tray icon's badge counts them; none while not signed in.
@@ -56,6 +60,7 @@ class Account final {
  private:
   friend class Accounts;
   void authorization(Td::api::AuthorizationState &state);
+  void databaseFailed(Td::DatabaseError error);
   void cacheDisplay();
   void callChanged();
 
@@ -71,6 +76,7 @@ class Account final {
   std::unique_ptr<CallView> _call;
   Td::Lifetime _lifetime;
   AccountDisplay _display;
+  std::optional<Td::DatabaseError> _databaseError;
   std::int32_t _state = 0;
   int _unreadUnmuted = 0;
   bool _ready = false;

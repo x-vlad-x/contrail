@@ -39,6 +39,22 @@ CallBackend::Factory MediaFactory() {
   return Calls::StartMedia;
 }
 
+Td::SessionConfig::KeyResolver MakeKeyResolver() {
+#ifdef CONTRAIL_TEST_HOOKS
+  if (ScenarioMode()) {
+    if (g_strcmp0(g_getenv("CONTRAIL_SCENARIO"), "db-error") == 0) {
+      return [](bool, std::function<void(Td::DatabaseKey)> done) {
+        done(Td::DatabaseKey{Td::DatabaseKey::State::Ready, std::string(32, '\x42')});
+      };
+    }
+    return {};
+  }
+#endif
+  return [](bool fresh, std::function<void(Td::DatabaseKey)> done) {
+    Td::ResolveDatabaseKey(std::move(done), fresh);
+  };
+}
+
 }  // namespace
 
 // --- Account -----------------------------------------------------------------------
@@ -46,7 +62,7 @@ CallBackend::Factory MediaFactory() {
 Account::Account(Accounts &owner, int slot, const std::string &language)
     : _owner(owner), _slot(slot), _display(AccountDisplayOf(slot)) {
   _session = std::make_unique<Td::Session>(
-      MakeTransport(), Td::SessionConfig{Td::AccountDirectory(slot), language, kContrailVersion});
+      MakeTransport(), Td::SessionConfig{Td::AccountDirectory(slot), language, kContrailVersion, MakeKeyResolver()});
   // From the first update on: TDLib sends what it knows about chats only once, so the store lives with the client.
   _store = std::make_unique<Td::Store>(_session->client(), [this](const api::message &message) {
     return Td::MessagePreview(message, *_store);
@@ -79,10 +95,22 @@ Account::Account(Accounts &owner, int slot, const std::string &language)
     _owner.unreadChanged();
   }, _lifetime);
   _session->setClosedHandler([this](bool lost) { _owner.closed(*this, lost); });
+  _session->setDatabaseErrorHandler([this](Td::DatabaseError error) { databaseFailed(error); });
   _session->setAuthorizationHandler([this](api::AuthorizationState &state) { authorization(state); });
 }
 
 Account::~Account() = default;
+
+void Account::retryDatabaseOpen() {
+  _databaseError.reset();
+  _session->retryOpen();
+}
+
+void Account::databaseFailed(Td::DatabaseError error) {
+  _databaseError = error;
+  g_warning("accounts: slot %d database error (%d)", _slot, int(error));
+  if (_owner.active() == this) _owner.window().showDatabaseError(error);
+}
 
 CallView &Account::callView() {
   if (!_call) _call = std::make_unique<CallView>(_owner.window(), *_store, *_callBackend);
@@ -101,6 +129,7 @@ std::string Account::name() const {
 }
 
 void Account::authorization(api::AuthorizationState &state) {
+  _databaseError.reset();
   _state = state.get_id();
   _ready = _state == api::authorizationStateReady::ID;
   if (_ready) {
@@ -165,7 +194,7 @@ bool Accounts::multipleReady() const {
 }
 
 bool Accounts::canCancelLogin() const {
-  return _active && !_active->everReady() && _accounts.size() > 1;
+  return _active && !_active->everReady() && !_active->databaseError() && _accounts.size() > 1;
 }
 
 Account &Accounts::start(int slot) {
@@ -363,6 +392,7 @@ CallView *Accounts::activeCall() const {
 
 const char *Accounts::restartBlocker() const {
   for (const auto &account : _accounts) {
+    if (account->databaseError()) return "database-error";
     if (!account->ready()) return "signing-in";
     if (account->store().transferring()) return "files";
     if (account->notifier() && account->notifier()->busy()) return "notifying";

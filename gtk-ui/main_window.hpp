@@ -17,6 +17,10 @@
 
 namespace Contrail {
 
+namespace Td {
+enum class DatabaseError;
+}  // namespace Td
+
 class Account;
 class Accounts;
 class AudioPlayer;
@@ -85,6 +89,8 @@ class MainWindow final {
   void authorization(Td::api::AuthorizationState &state);
   // Telegram ended the session: says why instead of just showing the login again.
   void showSessionLost();
+  // Opening the TDLib database failed: says why and offers a retry without deleting data.
+  void showDatabaseError(Td::DatabaseError error);
   // The accounts of the program (Accounts tells the window about itself); the window shows `slot` from now on.
   void setAccounts(Accounts *accounts) { _accounts = accounts; }
   [[nodiscard]] Accounts *accounts() const { return _accounts; }
@@ -172,6 +178,7 @@ class MainWindow final {
   void updateTray();
 
   void debugLogin(const std::string &step, const std::string &value);
+  void debugRetryDatabase();
   void debugOpenChat(int index);
   void debugOpenTopic(int index);
   void debugBack();
@@ -182,6 +189,7 @@ class MainWindow final {
   void discardAccountRecording();
   void stringsReady();
   void showLogin(Td::api::AuthorizationState &state);
+  void buildDatabaseError();
   // A link that waits for the chats, if it is a proxy's: the login takes it at once, as it may need it to connect.
   void offerLinkToLogin();
   void showChats();
@@ -233,6 +241,8 @@ class MainWindow final {
   bool _stringsAsked = false;
   bool _stringsReady = false;  // Pages are built with their text: nothing is shown before the strings.
   std::unique_ptr<LoginView> _login;
+  AdwStatusPage *_dbErrorPage = nullptr;
+  GtkWidget *_dbErrorRetry = nullptr;
   bool _loginShown = false;  // This client went through the login: it isn't confirmed yet.
 
   // The app in the background.

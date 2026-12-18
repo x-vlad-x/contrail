@@ -47,6 +47,7 @@ void StartAccounts() {
   // The language Contrail 0.3 used, if this one came after it; otherwise the system's.
   const auto chosen = ChosenLanguage();
   const auto language = chosen.empty() ? SystemLanguage() : chosen;
+  SetLanguage(language);
   // Every account's TDLib client starts now; the window shows the one that was active.
   program.accounts = std::make_unique<Accounts>(*program.window, language);
   GetApp().accounts = program.accounts.get();
@@ -91,6 +92,7 @@ void Shutdown(GApplication *) {
   if (program.window) program.window->detach();
   GetApp().accounts = nullptr;
   program.accounts.reset();
+  Td::ClearCachedDatabaseKey();
   GetApp().window = nullptr;
   program.window.reset();
   Calls::WaitForStoppedMedia();

@@ -18,6 +18,8 @@ using TrArgument = std::pair<const char *, std::string>;
 
 // The language pack id for the system's language: "ru", "pt-br". English when it can't be told.
 [[nodiscard]] std::string SystemLanguage();
+// Sets the active language for built-in and Contrail's own strings before TDLib answers.
+void SetLanguage(const std::string &language);
 
 // Asks TDLib for every string the interface uses, once its options are set. Until the answer, and for whatever it
 // lacks, the built-in English stays. `done` runs either way.
