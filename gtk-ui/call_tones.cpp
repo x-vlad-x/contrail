@@ -1,79 +1,72 @@
 #include "call_tones_decode.hpp"
 #include "media/openal_devices.hpp"
 #include "media/worker_thread.hpp"
-#include "call_sounds.h"
 
 #include <AL/al.h>
 #include <AL/alc.h>
-extern "C" {
-#include <libavformat/avformat.h>
-#include <libavcodec/avcodec.h>
-#include <libswresample/swresample.h>
-}
 
 #include <algorithm>
-#include <array>
-#include <cerrno>
-#include <cstdio>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
-#include <cstring>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <mutex>
+#include <numbers>
 #include <span>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace Contrail::Calls {
 namespace {
-std::span<const unsigned char> Sound(Tone tone) {
-  switch (tone) {
-    case Tone::Incoming: return kIncoming;
-    case Tone::Outgoing: return kOutgoing;
-    case Tone::Connecting: return kConnecting;
-    case Tone::Ended: return kEnded;
-    case Tone::Busy: return kBusy;
-    default: return {};
+constexpr double kTwoPi = 2.0 * std::numbers::pi;
+
+void AddBurst(std::vector<std::int16_t> &pcm, double startSec, double durationSec,
+              std::span<const std::pair<double, double>> partials, double attackSec, double releaseSec,
+              double decayRate = 0.0) {
+  if (!std::isfinite(startSec) || !std::isfinite(durationSec) || durationSec <= 0.0) return;
+  const auto totalFrames = pcm.size() / 2;
+  const auto startFrame =
+      std::min<std::size_t>(totalFrames, std::size_t(std::llround(std::max(0.0, startSec) * kToneSampleRate)));
+  const auto lengthFrames = std::size_t(std::llround(durationSec * kToneSampleRate));
+  const auto endFrame = startFrame + std::min(totalFrames - startFrame, lengthFrames);
+  const auto attackFrames = std::max<double>(1.0, attackSec * kToneSampleRate);
+  const auto releaseFrames = std::max<double>(1.0, releaseSec * kToneSampleRate);
+
+  for (auto frame = startFrame; frame < endFrame; ++frame) {
+    const auto local = double(frame - startFrame);
+    const auto remaining = double(endFrame - 1 - frame);
+    auto envelope = 1.0;
+    if (local < attackFrames) {
+      envelope *= 0.5 * (1.0 - std::cos(std::numbers::pi * local / attackFrames));
+    }
+    if (remaining < releaseFrames) {
+      envelope *= 0.5 * (1.0 - std::cos(std::numbers::pi * remaining / releaseFrames));
+    }
+    if (decayRate > 0.0) {
+      envelope *= std::exp(-decayRate * (local / kToneSampleRate));
+    }
+    auto value = 0.0;
+    const auto timeSec = local / kToneSampleRate;
+    for (const auto &[freq, amp] : partials) {
+      value += amp * std::sin(kTwoPi * freq * timeSec);
+    }
+    const auto raw = pcm[frame * 2] + value * envelope * 32767.0;
+    const auto sample = std::isfinite(raw) ? std::clamp<double>(raw, -32767.0, 32767.0) : 0.0;
+    const auto quantized = static_cast<std::int16_t>(std::llround(sample));
+    pcm[frame * 2] = quantized;
+    pcm[frame * 2 + 1] = quantized;
   }
 }
 
-struct Decoder {
-  AVFormatContext *format = nullptr;
-  AVIOContext *io = nullptr;
-  AVCodecContext *codec = nullptr;
-  AVPacket *packet = nullptr;
-  AVFrame *frame = nullptr;
-  SwrContext *resample = nullptr;
-  ~Decoder() {
-    swr_free(&resample);
-    av_frame_free(&frame);
-    av_packet_free(&packet);
-    avcodec_free_context(&codec);
-    avformat_close_input(&format);
-    if (io) { av_freep(&io->buffer); avio_context_free(&io); }
-  }
-};
-
-struct Source {
-  std::span<const unsigned char> bytes;
-  std::int64_t offset = 0;
-  static int Read(void *data, unsigned char *output, int size) {
-    auto &source = *static_cast<Source *>(data);
-    const auto count = std::min<std::int64_t>(size, source.bytes.size() - source.offset);
-    if (count <= 0) return AVERROR_EOF;
-    std::memcpy(output, source.bytes.data() + source.offset, count);
-    source.offset += count;
-    return int(count);
-  }
-  static std::int64_t Seek(void *data, std::int64_t offset, int whence) {
-    auto &source = *static_cast<Source *>(data);
-    if (whence & AVSEEK_SIZE) return source.bytes.size();
-    whence &= ~AVSEEK_FORCE;
-    const auto target = whence == SEEK_SET ? offset : whence == SEEK_CUR ? source.offset + offset
-        : whence == SEEK_END ? std::int64_t(source.bytes.size()) + offset : -1;
-    if (target < 0 || target > std::int64_t(source.bytes.size())) return AVERROR(EINVAL);
-    return source.offset = target;
-  }
-};
+std::vector<std::int16_t> AllocateStereoSeconds(double seconds) {
+  if (!std::isfinite(seconds) || seconds <= 0.0) return {};
+  return std::vector<std::int16_t>(std::size_t(std::llround(seconds * kToneSampleRate)) * 2, 0);
+}
 
 // OpenAL's thread-local context keeps call tones apart from the voice module's own context.
 class Output final {
@@ -191,72 +184,48 @@ class Player final : public TonePlayer {
 } // namespace
 
 std::vector<std::int16_t> DecodeCallTone(Tone tone) {
-  auto source = Source{Sound(tone)};
-  if (source.bytes.empty()) return {};
-  auto decoder = Decoder();
-  auto *buffer = static_cast<unsigned char *>(av_malloc(4096));
-  if (!buffer) return {};
-  decoder.io = avio_alloc_context(buffer, 4096, 0, &source, Source::Read, nullptr, Source::Seek);
-  if (!decoder.io) { av_free(buffer); return {}; }
-  decoder.format = avformat_alloc_context();
-  if (!decoder.format) return {};
-  decoder.format->pb = decoder.io;
-  decoder.format->flags |= AVFMT_FLAG_CUSTOM_IO;
-  if (avformat_open_input(&decoder.format, nullptr, nullptr, nullptr) < 0
-      || avformat_find_stream_info(decoder.format, nullptr) < 0) return {};
-  const AVCodec *codec = nullptr;
-  const auto stream = av_find_best_stream(decoder.format, AVMEDIA_TYPE_AUDIO, -1, -1, &codec, 0);
-  if (stream < 0 || !codec) return {};
-  decoder.codec = avcodec_alloc_context3(codec);
-  if (!decoder.codec || avcodec_parameters_to_context(decoder.codec, decoder.format->streams[stream]->codecpar) < 0) return {};
-  decoder.codec->pkt_timebase = decoder.format->streams[stream]->time_base;
-  if (avcodec_open2(decoder.codec, codec, nullptr) < 0) return {};
-  decoder.packet = av_packet_alloc();
-  decoder.frame = av_frame_alloc();
-  if (!decoder.packet || !decoder.frame) return {};
-  auto pcm = std::vector<std::int16_t>();
-  const auto receive = [&] {
-    while (avcodec_receive_frame(decoder.codec, decoder.frame) >= 0) {
-      if (!decoder.resample) {
-        AVChannelLayout stereo = AV_CHANNEL_LAYOUT_STEREO;
-        if (swr_alloc_set_opts2(&decoder.resample, &stereo, AV_SAMPLE_FMT_S16, kToneSampleRate,
-            &decoder.frame->ch_layout, AVSampleFormat(decoder.frame->format), decoder.frame->sample_rate, 0, nullptr) < 0
-            || swr_init(decoder.resample) < 0) return false;
+  switch (tone) {
+    case Tone::Outgoing: {
+      auto pcm = AllocateStereoSeconds(3.0);
+      constexpr std::pair<double, double> notes[] = {{440.0, 0.11}, {480.0, 0.11}};
+      AddBurst(pcm, 0.0, 1.0, notes, 0.02, 0.02);
+      return pcm;
+    }
+    case Tone::Incoming: {
+      auto pcm = AllocateStereoSeconds(2.2);
+      constexpr std::pair<double, double> first[] = {{587.33, 0.14}, {880.00, 0.08}, {1174.66, 0.04}};
+      constexpr std::pair<double, double> second[] = {{659.25, 0.14}, {987.77, 0.08}, {1318.51, 0.04}};
+      AddBurst(pcm, 0.0, 0.38, first, 0.015, 0.06, 2.5);
+      AddBurst(pcm, 0.50, 0.42, second, 0.015, 0.07, 2.5);
+      return pcm;
+    }
+    case Tone::Connecting: {
+      auto pcm = AllocateStereoSeconds(0.40);
+      constexpr std::pair<double, double> first[] = {{523.25, 0.15}, {1046.50, 0.04}};
+      constexpr std::pair<double, double> second[] = {{659.25, 0.16}, {1318.51, 0.04}};
+      AddBurst(pcm, 0.0, 0.14, first, 0.01, 0.04, 5.0);
+      AddBurst(pcm, 0.12, 0.26, second, 0.01, 0.06, 5.0);
+      return pcm;
+    }
+    case Tone::Ended: {
+      auto pcm = AllocateStereoSeconds(0.46);
+      constexpr std::pair<double, double> first[] = {{587.33, 0.15}, {1174.66, 0.04}};
+      constexpr std::pair<double, double> second[] = {{440.00, 0.16}, {880.00, 0.04}};
+      AddBurst(pcm, 0.0, 0.15, first, 0.01, 0.04, 4.5);
+      AddBurst(pcm, 0.14, 0.30, second, 0.01, 0.08, 4.5);
+      return pcm;
+    }
+    case Tone::Busy: {
+      auto pcm = AllocateStereoSeconds(1.44);
+      constexpr std::pair<double, double> notes[] = {{480.0, 0.11}, {620.0, 0.11}};
+      for (int i = 0; i < 3; ++i) {
+        AddBurst(pcm, i * 0.48, 0.24, notes, 0.01, 0.01);
       }
-      const auto maximum = swr_get_out_samples(decoder.resample, decoder.frame->nb_samples);
-      if (maximum <= 0) return false;
-      const auto before = pcm.size();
-      pcm.resize(before + maximum * 2);
-      auto *output = reinterpret_cast<unsigned char *>(pcm.data() + before);
-      if (decoder.frame->ch_layout.nb_channels < 1 || decoder.frame->ch_layout.nb_channels > 2) return false;
-      auto inputs = std::array<const unsigned char *, 2>{decoder.frame->extended_data[0],
-          decoder.frame->ch_layout.nb_channels > 1 && av_sample_fmt_is_planar(AVSampleFormat(decoder.frame->format))
-              ? decoder.frame->extended_data[1] : nullptr};
-      const auto count = swr_convert(decoder.resample, &output, maximum, inputs.data(), decoder.frame->nb_samples);
-      if (count < 0) return false;
-      pcm.resize(before + count * 2);
+      return pcm;
     }
-    return true;
-  };
-  while (av_read_frame(decoder.format, decoder.packet) >= 0) {
-    if (decoder.packet->stream_index == stream &&
-        (avcodec_send_packet(decoder.codec, decoder.packet) < 0 || !receive())) return {};
-    av_packet_unref(decoder.packet);
+    default:
+      return {};
   }
-  avcodec_send_packet(decoder.codec, nullptr);
-  if (!receive()) return {};
-  if (decoder.resample) {
-    const auto maximum = swr_get_out_samples(decoder.resample, 0);
-    if (maximum > 0) {
-      const auto before = pcm.size();
-      pcm.resize(before + maximum * 2);
-      auto *output = reinterpret_cast<unsigned char *>(pcm.data() + before);
-      const auto count = swr_convert(decoder.resample, &output, maximum, nullptr, 0);
-      if (count < 0) return {};
-      pcm.resize(before + count * 2);
-    }
-  }
-  return pcm;
 }
 
 std::unique_ptr<TonePlayer> MakeTonePlayer() { return std::make_unique<Player>(); }

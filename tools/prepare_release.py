@@ -14,11 +14,13 @@ import argparse
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import tarfile
 
+import build_inputs_lock
 from collect_debian_sources import verify_dsc
 from package import ARCHES, FORMATS, STATIC_LIBRARIES
 
@@ -119,12 +121,12 @@ def tdlib_archive(destination, tdlib_commit):
 
 
 def tgcalls_archive(destination):
-    """tgcalls, compiled into calls from Telegram Desktop's sources (tdesktop/, at its release tag)."""
-    core = ROOT / "tdesktop"
-    tgcalls = core / "Telegram/ThirdParty/tgcalls"
-    revisions = (f"tgcalls {git('rev-parse', 'HEAD', cwd=tgcalls)} (https://github.com/TelegramMessenger/tgcalls),\n"
-                 f"as a submodule of Telegram Desktop {git('describe', '--tags', cwd=core)} "
-                 f"{git('rev-parse', 'HEAD', cwd=core)}\n").encode()
+    """tgcalls, compiled into calls from the pinned TelegramMessenger/tgcalls commit."""
+    tgcalls = Path(os.environ.get("TGCALLS_DIR") or ROOT / "deps-tgcalls").resolve()
+    lock = build_inputs_lock.load_lock()
+    build_inputs_lock.verify_tgcalls(tgcalls, lock)
+    tgcalls_lock = lock["tgcalls"]
+    revisions = f"tgcalls {tgcalls_lock['commit']} ({tgcalls_lock['url']})\n".encode()
     return git_archive(destination, "tgcalls", tgcalls, "tgcalls", revisions)
 
 

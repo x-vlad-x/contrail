@@ -25,10 +25,28 @@ CONTAINERFILES = (
     "build-env/Containerfile.smoke",
 )
 WORKFLOWS = (".github/workflows/ci.yml", ".github/workflows/release.yml")
-CALL_SOUNDS = ("call_busy.mp3", "call_connect.mp3", "call_end.mp3", "call_incoming.mp3", "call_outgoing.mp3")
-HEX40_RE = re.compile(r"^[0-9a-f]{40}$")
-HEX64_RE = re.compile(r"^[0-9a-f]{64}$")
-DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+BUILD_FILES = (
+    "build-env/build-deps.sh",
+    "build-env/td-probes.sh",
+    "gtk-ui/CMakeLists.txt",
+    "gtk-ui/call_media.cmake",
+    "tools/build-packages.sh",
+    "tools/ci-local.sh",
+    "tools/fetch-tgcalls.sh",
+    "tools/package.py",
+    "tools/prepare_release.py",
+    "tools/td-strings.py",
+)
+REMOVED_TOOLS = ("tools/fetch-tdesktop.sh", "tools/td-call-sounds.py")
+TDESKTOP_REF_RE = re.compile(
+    r"tdesktop/Telegram|/src/tdesktop|fetch-tdesktop\.sh|td-call-sounds\.py|verify-tdesktop"
+    r"|(?:\$\{ROOT\}\s*/|ROOT\s*/\s*[\"']?)tdesktop\b"
+)
+GITHUB_REPO_RE = re.compile(r"^https://github\.com/([A-Za-z0-9._-]+)/([A-Za-z0-9._-]+)\Z")
+SAFE_TAG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]*\Z")
+HEX40_RE = re.compile(r"^[0-9a-f]{40}\Z")
+HEX64_RE = re.compile(r"^[0-9a-f]{64}\Z")
+DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}\Z")
 PIPE_SHELL_RE = re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:env\s+)?(?:ba|da|z|k)?sh\b")
 USER_AGENT = "contrail-build-inputs-lock/1.0"
 MANIFEST_ACCEPT = ", ".join([
@@ -60,21 +78,6 @@ def get_value(data, dotted_key):
     return str(node)
 
 
-def parse_tdesktop_dockerfile(text):
-    """Extracts rnnoise tag and tg_owt commit from tdesktop's centos_env Dockerfile."""
-    rnnoise_match = re.search(r"git\s+clone\s+-b\s+(\S+)\b[^\n]*xiph/rnnoise\.git", text)
-    if not rnnoise_match:
-        raise ValueError("Could not find rnnoise tag in tdesktop Dockerfile")
-    tg_owt_match = re.search(
-        r"git\s+remote\s+add\s+origin\s+\S*desktop-app/tg_owt\.git.*?git\s+fetch\s+--depth=1\s+origin\s+([0-9a-f]{40})",
-        text,
-        re.S,
-    )
-    if not tg_owt_match:
-        raise ValueError("Could not find tg_owt commit in tdesktop Dockerfile")
-    return {"rnnoise_tag": rnnoise_match.group(1), "tg_owt_commit": tg_owt_match.group(1)}
-
-
 def parse_dsc_sha256(text):
     """Parses the Checksums-Sha256 stanza from a Debian .dsc file."""
     sums = {}
@@ -102,9 +105,9 @@ def _validate_images(images, errors):
     for name, spec in images.items():
         ref = spec.get("ref", "") if isinstance(spec, dict) else ""
         digest = spec.get("digest", "") if isinstance(spec, dict) else ""
-        if not ref or ":" not in ref or "@sha256:" in ref:
+        if not isinstance(ref, str) or not ref or ":" not in ref or "@sha256:" in ref:
             errors.append(f"images.{name}.ref must be a repository:tag without digest: {ref!r}")
-        if not DIGEST_RE.match(digest):
+        if not isinstance(digest, str) or not DIGEST_RE.match(digest):
             errors.append(f"images.{name}.digest must be sha256:<64 hex>: {digest!r}")
 
 
@@ -115,13 +118,14 @@ def _validate_ffmpeg(ffmpeg, errors):
     version = ffmpeg.get("version", "")
     debian_version = ffmpeg.get("debian_version", "")
     files = ffmpeg.get("files", {})
-    if not re.match(r"^\d+\.\d+(\.\d+)?$", version):
+    if not isinstance(version, str) or not re.match(r"^\d+\.\d+(\.\d+)?\Z", version):
         errors.append(f"ffmpeg.version is invalid: {version!r}")
+        version = ""
     elif tuple(int(p) for p in version.split(".")) < (7, 1, 6):
         errors.append(f"ffmpeg.version must be >= 7.1.6: {version!r}")
-    if ":" not in debian_version:
+    if not isinstance(debian_version, str) or ":" not in debian_version:
         errors.append(f"ffmpeg.debian_version missing epoch: {debian_version!r}")
-    else:
+    elif version:
         revision = debian_version.split(":", 1)[1]
         if not revision.startswith(version + "-"):
             errors.append(f"ffmpeg.debian_version {debian_version!r} does not match {version!r}")
@@ -137,43 +141,127 @@ def _validate_ffmpeg(ffmpeg, errors):
             )
     if isinstance(files, dict):
         for fname, sha in files.items():
-            if not HEX64_RE.match(str(sha)):
+            if not isinstance(sha, str) or not HEX64_RE.match(sha):
                 errors.append(f"ffmpeg.files.{fname} must be 64 hex chars: {sha!r}")
+
+
+def _is_safe_https_url(value):
+    if not isinstance(value, str) or not value or any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return False
+    parsed = urllib.parse.urlsplit(value)
+    return parsed.scheme == "https" and bool(parsed.netloc) and "@" not in parsed.netloc and not parsed.query and not parsed.fragment
+
+
+def _is_clean_relative_posix_path(value):
+    if not isinstance(value, str) or not value or value.startswith("/"):
+        return False
+    if any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return False
+    parts = value.split("/")
+    return all(part and part not in {".", ".."} for part in parts)
+
+
+def _is_single_line_text(value):
+    return isinstance(value, str) and bool(value.strip()) and "\n" not in value and "\r" not in value
+
+
+def _validate_lang_strings(lang, errors):
+    if not isinstance(lang, dict):
+        errors.append("lang_strings must be an object")
+        return
+    repo = lang.get("repo", "")
+    path = lang.get("path", "")
+    ref = lang.get("ref", "")
+    license_name = lang.get("license", "")
+    commit = lang.get("commit", "")
+    url = lang.get("url", "")
+    repo_match = GITHUB_REPO_RE.match(repo.rstrip("/")) if isinstance(repo, str) else None
+    repo_ok = bool(repo_match and repo_match.group(1) not in {".", ".."} and repo_match.group(2) not in {".", ".."})
+    if not repo_ok:
+        errors.append(f"lang_strings.repo must be https://github.com/<owner>/<repo>: {repo!r}")
+    commit_ok = isinstance(commit, str) and bool(HEX40_RE.match(commit))
+    if not commit_ok:
+        errors.append(f"lang_strings.commit must be a 40-char commit SHA: {commit!r}")
+    path_ok = _is_clean_relative_posix_path(path)
+    if not path_ok:
+        errors.append(f"lang_strings.path must be a clean relative POSIX path: {path!r}")
+    if not _is_single_line_text(ref):
+        errors.append("lang_strings.ref must be a non-empty single-line string")
+    if not _is_single_line_text(license_name):
+        errors.append("lang_strings.license must be a non-empty single-line string")
+    if not _is_safe_https_url(url):
+        errors.append(f"lang_strings.url must be a safe https:// URL: {url!r}")
+    elif repo_ok and commit_ok and path_ok:
+        expected_url = (
+            f"https://raw.githubusercontent.com/{repo_match.group(1)}/{repo_match.group(2)}/"
+            f"{commit}/{path}"
+        )
+        if url != expected_url:
+            errors.append(f"lang_strings.url {url!r} does not match expected {expected_url!r}")
 
 
 def validate_lock_schema(data):
     """Validates structure and hash/commit formats of the lock dictionary."""
     errors = []
-    required = {"images", "tdlib", "tdesktop", "rnnoise", "tg_owt", "ffmpeg"}
+    required = {"images", "tdlib", "tgcalls", "lang_strings", "rnnoise", "tg_owt", "ffmpeg"}
     if not isinstance(data, dict) or not required.issubset(data):
         return [f"Missing top-level keys: {sorted(required - set(data or {}))}"]
 
     _validate_images(data["images"], errors)
     _validate_ffmpeg(data["ffmpeg"], errors)
 
+    bad_sections = False
+    for section in ("tdlib", "tgcalls", "lang_strings", "rnnoise", "tg_owt"):
+        if not isinstance(data[section], dict):
+            errors.append(f"{section} must be an object")
+            bad_sections = True
+    if bad_sections:
+        return errors
+
     commits = {
         "tdlib.commit": data["tdlib"].get("commit", ""),
-        "tdesktop.commit": data["tdesktop"].get("commit", ""),
-        "tdesktop.tgcalls.commit": data["tdesktop"].get("tgcalls", {}).get("commit", ""),
+        "tgcalls.commit": data["tgcalls"].get("commit", ""),
         "rnnoise.commit": data["rnnoise"].get("commit", ""),
         "tg_owt.commit": data["tg_owt"].get("commit", ""),
     }
-    for sub_path, sub_sha in data["tg_owt"].get("submodules", {}).items():
-        commits[f"tg_owt.submodules.{sub_path}"] = sub_sha
+    submodules = data["tg_owt"].get("submodules", {})
+    if not isinstance(submodules, dict):
+        errors.append("tg_owt.submodules must be an object")
+    else:
+        for sub_path, sub_sha in submodules.items():
+            commits[f"tg_owt.submodules.{sub_path}"] = sub_sha
     for key, val in commits.items():
-        if not HEX40_RE.match(str(val)):
+        if not isinstance(val, str) or not HEX40_RE.match(val):
             errors.append(f"{key} must be a 40-char commit SHA: {val!r}")
 
-    sounds = data["tdesktop"].get("call_sounds", {})
-    if set(sounds) != set(CALL_SOUNDS):
-        errors.append(f"tdesktop.call_sounds must have keys {list(CALL_SOUNDS)}")
+    for section in ("tdlib", "tgcalls", "rnnoise", "tg_owt", "ffmpeg"):
+        url = data[section].get("url", "")
+        if not _is_safe_https_url(url):
+            errors.append(f"{section}.url must be a safe https:// URL: {url!r}")
+
+    rnnoise_tag = data["rnnoise"].get("tag", "")
+    if not isinstance(rnnoise_tag, str) or not SAFE_TAG_RE.match(rnnoise_tag):
+        errors.append(f"rnnoise.tag must be a valid git tag: {rnnoise_tag!r}")
+
+    _validate_lang_strings(data["lang_strings"], errors)
+
+    rnnoise_model = data["rnnoise"].get("model", {})
+    if not isinstance(rnnoise_model, dict):
+        errors.append("rnnoise.model must be an object")
+        rnnoise_sha = ""
+    else:
+        rnnoise_sha = rnnoise_model.get("sha256", "")
+        if not _is_safe_https_url(rnnoise_model.get("url", "")):
+            errors.append(f"rnnoise.model.url must be a safe https:// URL: {rnnoise_model.get('url', '')!r}")
+        model_name = rnnoise_model.get("name", "")
+        if not _is_clean_relative_posix_path(model_name) or "/" in model_name:
+            errors.append(f"rnnoise.model.name must be a clean filename: {model_name!r}")
     hashes = {
-        "rnnoise.model.sha256": data["rnnoise"].get("model", {}).get("sha256", ""),
-        "tdesktop.lang_strings.sha256": data["tdesktop"].get("lang_strings", {}).get("sha256", ""),
-        **{f"tdesktop.call_sounds.{k}": v for k, v in sounds.items()},
+        "rnnoise.model.sha256": rnnoise_sha,
+        "lang_strings.sha256": data["lang_strings"].get("sha256", ""),
     }
     for key, val in hashes.items():
-        if not HEX64_RE.match(str(val)):
+        if not isinstance(val, str) or not HEX64_RE.match(val):
             errors.append(f"{key} must be a 64-char SHA-256: {val!r}")
     return errors
 
@@ -218,7 +306,7 @@ def _check_safety_scans(root):
     errors = []
     targets = [p for p in (root / "build-env").rglob("*") if p.is_file()]
     targets.extend(p for p in (root / ".github/workflows").rglob("*") if p.is_file())
-    for rel in ("tools/fetch-tdesktop.sh", "tools/build-packages.sh"):
+    for rel in ("tools/fetch-tgcalls.sh", "tools/build-packages.sh"):
         candidate = root / rel
         if candidate.is_file():
             targets.append(candidate)
@@ -232,8 +320,49 @@ def _check_safety_scans(root):
     return errors
 
 
+def _check_provenance(root, lock, errors):
+    lang = lock["lang_strings"]
+    strings_inc = root / "gtk-ui/td/strings_en.inc"
+    if not strings_inc.is_file():
+        errors.append("Missing gtk-ui/td/strings_en.inc")
+    else:
+        header = "\n".join(strings_inc.read_text(encoding="utf-8").splitlines()[:10])
+        for token in (lang["repo"], lang["path"], lang["ref"], lang["commit"], lang["sha256"], lang["license"]):
+            if token not in header:
+                errors.append(f"gtk-ui/td/strings_en.inc header missing provenance token: {token}")
+
+    plural_inc = root / "gtk-ui/td/plural_rules.inc"
+    if not plural_inc.is_file():
+        errors.append("Missing gtk-ui/td/plural_rules.inc")
+    else:
+        header = "\n".join(plural_inc.read_text(encoding="utf-8").splitlines()[:10])
+        if not re.search(r"^// Provenance:\s*https://\S+$", header, re.M):
+            errors.append("gtk-ui/td/plural_rules.inc header missing Provenance: URL")
+        if not re.search(r"^//\s+ref:\s+\S+\s+\([0-9a-f]{40}\)$", header, re.M):
+            errors.append("gtk-ui/td/plural_rules.inc header missing ref/40-char commit SHA")
+        if not re.search(r"^//\s+sha256:\s+[0-9a-f]{64}$", header, re.M):
+            errors.append("gtk-ui/td/plural_rules.inc header missing 64-char sha256")
+        if not re.search(r"^//\s+license:\s+\S+", header, re.M):
+            errors.append("gtk-ui/td/plural_rules.inc header missing license:")
+
+
+def _check_no_tdesktop_checkout_refs(root, errors):
+    for rel in REMOVED_TOOLS:
+        if (root / rel).exists():
+            errors.append(f"Legacy tdesktop tool still exists: {rel}")
+    for rel in (*BUILD_FILES, *CONTAINERFILES, *WORKFLOWS):
+        path = root / rel
+        if not path.is_file():
+            errors.append(f"Missing build file: {rel}")
+            continue
+        text = path.read_text(encoding="utf-8", errors="replace")
+        match = TDESKTOP_REF_RE.search(text)
+        if match:
+            errors.append(f"{rel}: still references tdesktop checkout ({match.group(0)})")
+
+
 def verify_repo(root=ROOT, lock=None):
-    """Verifies lock schema, Containerfiles, workflows, LICENSES.md, and safety checks offline."""
+    """Verifies lock schema, Containerfiles, workflows, LICENSES.md, provenance, and safety checks offline."""
     root = Path(root)
     lock = load_lock(root / "build-env/build-inputs.lock.json") if lock is None else lock
     errors = validate_lock_schema(lock)
@@ -265,6 +394,8 @@ def verify_repo(root=ROOT, lock=None):
     if not licenses.is_file() or expected_ffmpeg not in licenses.read_text(encoding="utf-8"):
         errors.append(f"packaging/LICENSES.md does not reference {expected_ffmpeg}")
 
+    _check_provenance(root, lock, errors)
+    _check_no_tdesktop_checkout_refs(root, errors)
     errors.extend(_check_safety_scans(root))
     return errors
 
@@ -275,11 +406,6 @@ def _git(cwd, *args, text=True):
 
 def _sha256_bytes(data):
     return hashlib.sha256(data).hexdigest()
-
-
-def _sha256_file(path):
-    with Path(path).open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def verify_submodules(repo_dir, expected_submodules):
@@ -297,40 +423,25 @@ def verify_submodules(repo_dir, expected_submodules):
         raise RuntimeError(f"Submodule mismatch in {repo_dir}: expected {expected_submodules}, got {actual}")
 
 
-def verify_tdesktop(tdesktop_dir, lock=None):
-    """Verifies tdesktop checkout, tgcalls submodule, call tones, and lang.strings."""
+def verify_tgcalls(tgcalls_dir, lock=None):
+    """Verifies standalone tgcalls checkout against lock file."""
     lock = load_lock() if lock is None else lock
-    td = lock["tdesktop"]
-    tdesktop_dir = Path(tdesktop_dir)
-    head = _git(tdesktop_dir, "rev-parse", "HEAD").strip()
-    if head != td["commit"]:
-        raise RuntimeError(f"tdesktop HEAD is {head}, expected {td['commit']}")
-
-    tgcalls_rel = td["tgcalls"]["path"]
-    sub_line = _git(tdesktop_dir, "submodule", "status", "--", tgcalls_rel).rstrip("\n")
-    if not sub_line.startswith(" "):
-        raise RuntimeError(f"tgcalls submodule is not cleanly checked out: {sub_line!r}")
-    sub_sha = sub_line.strip().split()[0]
-    tgcalls_dir = tdesktop_dir / tgcalls_rel
-    tgcalls_head = _git(tgcalls_dir, "rev-parse", "HEAD").strip()
-    if sub_sha != td["tgcalls"]["commit"] or tgcalls_head != td["tgcalls"]["commit"]:
-        raise RuntimeError(f"tgcalls at {tgcalls_head}, expected {td['tgcalls']['commit']}")
-
-    if _git(tdesktop_dir, "status", "--porcelain", "--", ".", ":(exclude)Telegram/ThirdParty").strip():
-        raise RuntimeError("tdesktop has local changes")
+    expected = lock["tgcalls"]["commit"]
+    tgcalls_dir = Path(tgcalls_dir)
+    if not tgcalls_dir.is_dir():
+        raise RuntimeError(f"tgcalls directory is missing: {tgcalls_dir}")
+    head = _git(tgcalls_dir, "rev-parse", "HEAD").strip()
+    if head != expected:
+        raise RuntimeError(f"tgcalls at {head}, expected {expected}")
     if _git(tgcalls_dir, "status", "--porcelain").strip():
         raise RuntimeError("tgcalls has local changes")
-    if not (tgcalls_dir / "tgcalls/Instance.cpp").is_file():
+    tgcalls_subdir = tgcalls_dir / "tgcalls"
+    instance_cpp = tgcalls_subdir / "Instance.cpp"
+    if tgcalls_subdir.is_symlink() or instance_cpp.is_symlink() or not instance_cpp.is_file():
         raise RuntimeError("tgcalls/Instance.cpp is missing")
-
-    for name, expected_sha in td["call_sounds"].items():
-        path = tdesktop_dir / "Telegram/Resources/sounds" / name
-        if not path.is_file() or _sha256_file(path) != expected_sha:
-            raise RuntimeError(f"Call sound {path} does not match lock SHA-256 {expected_sha}")
-
-    lang = tdesktop_dir / td["lang_strings"]["path"]
-    if not lang.is_file() or _sha256_file(lang) != td["lang_strings"]["sha256"]:
-        raise RuntimeError(f"Language file {lang} does not match lock SHA-256 {td['lang_strings']['sha256']}")
+    license_file = tgcalls_dir / "LICENSE"
+    if license_file.is_symlink() or not license_file.is_file():
+        raise RuntimeError("tgcalls LICENSE is missing")
 
 
 def _http_open(url, method="GET", headers=None):
@@ -379,12 +490,14 @@ def resolve_image_digest(ref):
 
 
 def _git_fetch_commit(url, commit, workdir):
-    subprocess.run(["git", "init", "-q", str(workdir)], check=True)
-    _git(workdir, "remote", "add", "origin", url)
+    if not _is_safe_https_url(url):
+        raise RuntimeError(f"Unsafe git URL: {url!r}")
+    subprocess.run(["git", "init", "-q", "--", str(workdir)], check=True)
+    _git(workdir, "remote", "add", "origin", "--", url)
     try:
-        _git(workdir, "fetch", "-q", "--depth=1", "--filter=blob:none", "origin", commit)
+        _git(workdir, "fetch", "-q", "--depth=1", "--filter=blob:none", "origin", "--", commit)
     except subprocess.CalledProcessError:
-        _git(workdir, "fetch", "-q", "--depth=1", "origin", commit)
+        _git(workdir, "fetch", "-q", "--depth=1", "origin", "--", commit)
     head = _git(workdir, "rev-parse", "FETCH_HEAD").strip()
     if head != commit:
         raise RuntimeError(f"Fetched {head} instead of {commit} from {url}")
@@ -430,42 +543,41 @@ def resolve_tdlib(spec):
     return {"commit": spec["commit"], "url": spec["url"], "version": spec["version"]}
 
 
-def resolve_tdesktop(spec):
+def resolve_tgcalls(spec):
     with tempfile.TemporaryDirectory() as tmp:
-        subprocess.run(
-            ["git", "-c", "advice.detachedHead=false", "clone", "-q", "--depth=1", "--filter=blob:none",
-             "--no-checkout", "--branch", spec["tag"], spec["url"], tmp],
-            check=True,
-        )
-        commit = _git(tmp, "rev-parse", "HEAD").strip()
-        tgcalls_path = spec["tgcalls"]["path"]
-        tree_line = _git(tmp, "ls-tree", "HEAD", tgcalls_path).strip()
-        tgcalls_commit = tree_line.split("\t", 1)[0].split()[2]
-        modules = _parse_gitmodules(_git(tmp, "show", "HEAD:.gitmodules"), spec["url"])
-        call_sounds = {
-            name: _sha256_bytes(_git(tmp, "show", f"HEAD:Telegram/Resources/sounds/{name}", text=False))
-            for name in CALL_SOUNDS
-        }
-        lang_path = spec["lang_strings"]["path"]
-        lang_sha = _sha256_bytes(_git(tmp, "show", f"HEAD:{lang_path}", text=False))
-        dockerfile_text = _git(tmp, "show", "HEAD:Telegram/build/docker/centos_env/Dockerfile")
-    tdesktop_data = {
-        "call_sounds": call_sounds,
-        "commit": commit,
-        "lang_strings": {"path": lang_path, "sha256": lang_sha},
-        "tag": spec["tag"],
-        "tgcalls": {"commit": tgcalls_commit, "path": tgcalls_path, "url": modules[tgcalls_path]},
+        _git_fetch_commit(spec["url"], spec["commit"], tmp)
+        _git(tmp, "cat-file", "-e", "FETCH_HEAD:tgcalls/Instance.cpp")
+        _git(tmp, "cat-file", "-e", "FETCH_HEAD:LICENSE")
+        for line in _git(tmp, "ls-tree", "-r", "FETCH_HEAD").splitlines():
+            if line.startswith("160000 commit "):
+                raise RuntimeError(f"Unexpected submodule in tgcalls: {line}")
+    return {"commit": spec["commit"], "url": spec["url"]}
+
+
+def resolve_lang_strings(spec):
+    lang_errors = []
+    _validate_lang_strings(spec, lang_errors)
+    if lang_errors:
+        raise RuntimeError("; ".join(lang_errors))
+    return {
+        "commit": spec["commit"],
+        "license": spec["license"],
+        "path": spec["path"],
+        "ref": spec["ref"],
+        "repo": spec["repo"],
+        "sha256": _sha256_url(spec["url"]),
         "url": spec["url"],
     }
-    return tdesktop_data, dockerfile_text
 
 
-def resolve_rnnoise(dockerfile_text, url):
-    tag = parse_tdesktop_dockerfile(dockerfile_text)["rnnoise_tag"]
+def resolve_rnnoise(spec):
+    tag, url = spec["tag"], spec["url"]
+    if not _is_safe_https_url(url) or not isinstance(tag, str) or not SAFE_TAG_RE.match(tag):
+        raise RuntimeError(f"Invalid rnnoise spec: tag={tag!r}, url={url!r}")
     with tempfile.TemporaryDirectory() as tmp:
         subprocess.run(
             ["git", "-c", "advice.detachedHead=false", "clone", "-q", "--depth=1", "--filter=blob:none",
-             "--no-checkout", "--branch", tag, url, tmp],
+             "--no-checkout", f"--branch={tag}", "--", url, tmp],
             check=True,
         )
         commit = _git(tmp, "rev-parse", "HEAD").strip()
@@ -483,10 +595,9 @@ def resolve_rnnoise(dockerfile_text, url):
     }
 
 
-def resolve_tg_owt(dockerfile_text, url):
-    commit = parse_tdesktop_dockerfile(dockerfile_text)["tg_owt_commit"]
-    submodules = _collect_submodules(url, commit)
-    return {"commit": commit, "submodules": dict(sorted(submodules.items())), "url": url}
+def resolve_tg_owt(spec):
+    submodules = _collect_submodules(spec["url"], spec["commit"])
+    return {"commit": spec["commit"], "submodules": dict(sorted(submodules.items())), "url": spec["url"]}
 
 
 def resolve_ffmpeg(spec):
@@ -511,11 +622,20 @@ def regenerate(current_lock):
     images = {name: {"digest": resolve_image_digest(spec["ref"]), "ref": spec["ref"]}
               for name, spec in current_lock["images"].items()}
     tdlib = resolve_tdlib(current_lock["tdlib"])
-    tdesktop, dockerfile_text = resolve_tdesktop(current_lock["tdesktop"])
-    rnnoise = resolve_rnnoise(dockerfile_text, current_lock["rnnoise"]["url"])
-    tg_owt = resolve_tg_owt(dockerfile_text, current_lock["tg_owt"]["url"])
+    tgcalls = resolve_tgcalls(current_lock["tgcalls"])
+    lang_strings = resolve_lang_strings(current_lock["lang_strings"])
+    rnnoise = resolve_rnnoise(current_lock["rnnoise"])
+    tg_owt = resolve_tg_owt(current_lock["tg_owt"])
     ffmpeg = resolve_ffmpeg(current_lock["ffmpeg"])
-    return {"ffmpeg": ffmpeg, "images": images, "rnnoise": rnnoise, "tdesktop": tdesktop, "tdlib": tdlib, "tg_owt": tg_owt}
+    return {
+        "ffmpeg": ffmpeg,
+        "images": images,
+        "lang_strings": lang_strings,
+        "rnnoise": rnnoise,
+        "tdlib": tdlib,
+        "tg_owt": tg_owt,
+        "tgcalls": tgcalls,
+    }
 
 
 def check_lock(root=ROOT, lock_path=LOCK_PATH):
@@ -547,8 +667,8 @@ def main(argv=None):
     p_sub = sub.add_parser("verify-submodules", help="Verify git submodules against lock section")
     p_sub.add_argument("repo_dir")
     p_sub.add_argument("section")
-    p_td = sub.add_parser("verify-tdesktop", help="Verify tdesktop checkout and assets against lock file")
-    p_td.add_argument("tdesktop_dir")
+    p_tg = sub.add_parser("verify-tgcalls", help="Verify standalone tgcalls checkout against lock file")
+    p_tg.add_argument("tgcalls_dir")
     sub.add_parser("check", help="Verify repo and check lock file against upstream for drift")
     sub.add_parser("write", help="Regenerate and write build-env/build-inputs.lock.json")
     args = parser.parse_args(argv)
@@ -566,8 +686,8 @@ def main(argv=None):
             return 1
     elif args.command == "verify-submodules":
         verify_submodules(args.repo_dir, load_lock()[args.section]["submodules"])
-    elif args.command == "verify-tdesktop":
-        verify_tdesktop(args.tdesktop_dir)
+    elif args.command == "verify-tgcalls":
+        verify_tgcalls(args.tgcalls_dir)
     elif args.command == "check":
         ok, message = check_lock()
         print(message, file=sys.stdout if ok else sys.stderr)

@@ -16,7 +16,7 @@ on:
   push:
     tags: ['v*']
     branches: [main]
-    paths: ['build-env/**', 'patches/**', 'tools/build-packages.sh', 'tools/fetch-tdesktop.sh',
+    paths: ['build-env/**', 'patches/**', 'tools/build-packages.sh', 'tools/fetch-tgcalls.sh',
             'tools/build_inputs_lock.py', '.github/workflows/release.yml']
   workflow_dispatch:
     inputs:
@@ -88,13 +88,13 @@ jobs:
         run: python3 tools/build_inputs_lock.py verify-repo
       - id: keys
         name: Cache keys
-        # What decides each build: the recipe, the pinned commits, and for WebRTC Telegram Desktop's release tag.
+        # What decides each build: the recipe and the pinned commits.
         run: |
           tdlib=$(python3 tools/build_inputs_lock.py get tdlib.commit)
-          tdesktop=$(python3 tools/build_inputs_lock.py get tdesktop.commit)
-          [[ $tdlib =~ ^[0-9a-f]{40}$ && $tdesktop =~ ^[0-9a-f]{40}$ ]] ||
+          tg_owt=$(python3 tools/build_inputs_lock.py get tg_owt.commit)
+          [[ $tdlib =~ ^[0-9a-f]{40}$ && $tg_owt =~ ^[0-9a-f]{40}$ ]] ||
             { echo "::error::No pinned commit in build-env/build-inputs.lock.json"; exit 1; }
-          echo "deps=deps-aarch64-trixie-$tdesktop-${{ hashFiles('build-env/build-deps.sh', 'build-env/build-inputs.lock.json', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake', 'patches/**') }}" >> "$GITHUB_OUTPUT"
+          echo "deps=deps-aarch64-trixie-$tg_owt-${{ hashFiles('build-env/build-deps.sh', 'build-env/build-inputs.lock.json', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake', 'patches/**') }}" >> "$GITHUB_OUTPUT"
           echo "tdlib=tdlib-aarch64-$tdlib-${{ hashFiles('build-env/build-tdlib.sh', 'build-env/build-inputs.lock.json', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake') }}" >> "$GITHUB_OUTPUT"
 
   deps:
@@ -122,7 +122,6 @@ jobs:
       - name: Build
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          tools/fetch-tdesktop.sh
           CONTRAIL_ONLY=deps tools/build-packages.sh aarch64
           # What tools/build-packages.sh and tools/prepare_release.py look for: nothing less is cached.
           ls deps-aarch64-trixie/prefix/lib/libtg_owt.a deps-aarch64-trixie/prefix/share/contrail/own-libraries.json \
@@ -189,7 +188,7 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0  # the test version's number counts the commits since main
-      - run: tools/fetch-tdesktop.sh
+      - run: tools/fetch-tgcalls.sh
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |

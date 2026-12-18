@@ -336,6 +336,16 @@ class StringsTest(unittest.TestCase):
             for form in forms:
                 self.assertEqual(placeholders(form), expected, f"{key} form placeholders mismatch: {form!r}")
 
+    def test_russian_strings_have_no_ukrainian_typos(self):
+        _, plain = load_own_plain()
+        _, plural = load_own_plural()
+        entries = [(key, (ru,)) for key, (_en, ru, _uk) in plain.items()]
+        entries.extend((key, ru) for key, (_en, ru, _uk) in plural.items())
+        for key, forms in entries:
+            for form in forms:
+                self.assertNotRegex(form, r"[іїєґІЇЄҐ]", f"{key} ru contains Ukrainian letter: {form!r}")
+                self.assertNotRegex(form, r"(?i)\bспробуйте\b", f"{key} ru contains Ukrainian word: {form!r}")
+
     def test_tr_and_trcount_usage(self):
         _, builtin = load_builtin()
         _, own_plain = load_own_plain()
