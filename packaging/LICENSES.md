@@ -1,8 +1,8 @@
 # Licenses and sources of the Contrail packages
 
 Contrail is distributed under the GNU General Public License, version 3, with the OpenSSL exception — the
-same license as Telegram Desktop, parts of which it carries: the interface strings, the call tones, the sound
-device module for calls (`LICENSE`, `NOTICE`). The libraries listed below keep their own licenses.
+same license as Telegram Desktop, parts of which it carries: the interface strings, the plural rules, and the
+sound device module for calls (`LICENSE`, `NOTICE`). The libraries listed below keep their own licenses.
 
 Contrail is an unofficial client that uses the Telegram API. It is not affiliated with or endorsed by
 Telegram. Telegram is a trademark of Telegram FZ-LLC.
@@ -19,7 +19,7 @@ Compiled into the program from source:
 - **TDLib** (<https://github.com/tdlib/td>), Telegram's library for clients, at the commit pinned in
   `build-env/build-inputs.lock.json`, under the Boost Software License 1.0: `share/doc/<package>/tdlib`. TDLib's copy of
   SQLite is SQLCipher (Zetetic LLC, BSD-3-Clause): its notice is `share/doc/<package>/tdlib/sqlcipher/LICENSE`.
-- **For sound and video in calls**: tgcalls from Telegram Desktop's sources at its pinned release tag (LGPL-3.0), and
+- **For sound and video in calls**: tgcalls (<https://github.com/TelegramMessenger/tgcalls>, LGPL-3.0) and
   the libraries built by `build-env/build-deps.sh` at the commits and hashes pinned in
   `build-env/build-inputs.lock.json`:
   tg_owt (WebRTC, with Contrail's fix in `patches/tg_owt/`) and rnnoise (with its neural network model). Their
@@ -65,9 +65,9 @@ Each release offers, next to the packages:
 
 - `Contrail-<version>-sources.tar.gz`: Contrail's own sources at the release commit (with
   `SOURCE-REVISION.json`, a checksum manifest of the files);
-- `Contrail-<version>-corresponding-sources.tar` (in numbered parts, see `SOURCES.md`): TDLib at the pinned
-  commit, tgcalls at the commit of Telegram Desktop's release tag, the source archives of the libraries built by
-  `build-deps.sh` (tg_owt with its patch applied),
+- `Contrail-<version>-corresponding-sources.tar` (in numbered parts, see `SOURCES.md`): TDLib and tgcalls at
+  their pinned commits, the source archives of the libraries built by `build-deps.sh` (tg_owt with its patch
+  applied),
   the exact Debian source packages of everything the packages carry (FFmpeg's included, with the build options in
   `build-env/build-deps.sh`) and of the Debian libraries compiled into the programs (verified
   against the signed APT indexes and each `.dsc`).

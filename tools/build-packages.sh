@@ -15,12 +15,12 @@
 # names another deps-td, for example the main checkout's from a git worktree). It is built in the package
 # container, into deps-td-pkg/.
 #
-# Calls carry sound and video, as in 0.3.1: tgcalls is compiled from Telegram Desktop's sources (tdesktop/, the
-# release tag) against WebRTC (tg_owt) and rnnoise, which build-env/build-deps.sh builds in the same Debian 13
-# container, with the small FFmpeg of the packages, into deps-aarch64-trixie (deps-aarch64 is the phone's FuriOS
-# build and doesn't fit these packages). They are built there when missing; DEPS_ROOT names the checkout that has
-# them (by default this one, or the main checkout of a git worktree). CONTRAIL_CALLS=OFF builds without sound and
-# video in calls.
+# Calls carry sound and video, as in 0.3.1: tgcalls is compiled from TelegramMessenger/tgcalls (deps-tgcalls/,
+# fetched via tools/fetch-tgcalls.sh; TGCALLS_DIR names another checkout) against WebRTC (tg_owt) and rnnoise,
+# which build-env/build-deps.sh builds in the same Debian 13 container, with the small FFmpeg of the packages,
+# into deps-aarch64-trixie (deps-aarch64 is the phone's FuriOS build and doesn't fit these packages). They are
+# built there when missing; DEPS_ROOT names the checkout that has them (by default this one, or the main checkout
+# of a git worktree). CONTRAIL_CALLS=OFF builds without sound and video in calls.
 #
 # Telegram API credentials: TELEGRAM_API_ID and TELEGRAM_API_HASH from the environment or from
 # api-credentials.env (see README.md). CONTRAIL_TEST_API=1 builds with Telegram Desktop's public credentials
@@ -71,33 +71,45 @@ if [[ $TD_DIR != "$ROOT/deps-td" ]]; then
 fi
 mkdir -p deps-td
 
-# WebRTC and the small FFmpeg (build-deps.sh), and tgcalls' sources in tdesktop/: mounted where the containers look
-# for them. A worktree's tdesktop is a link to the main checkout's, mounted at the path the link names.
+# WebRTC and the small FFmpeg (build-deps.sh), and tgcalls' sources in deps-tgcalls/: mounted where the containers
+# look for them.
 CALLS="${CONTRAIL_CALLS:-ON}"
 [[ $ONLY != deps || $CALLS != OFF ]] || die "CONTRAIL_ONLY=deps builds the libraries for calls: CONTRAIL_CALLS=OFF has none"
+COMMON_GIT_DIR=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)
+MAIN_ROOT=${COMMON_GIT_DIR:+$(dirname "$COMMON_GIT_DIR")}
+MAIN_ROOT=${MAIN_ROOT:-$ROOT}
 # (The containers leave empty mount points behind in this checkout: only a finished prefix counts.)
 DEPS_ROOT="$(realpath -m "${DEPS_ROOT:-$(ls "$ROOT"/deps-aarch64-trixie/prefix/lib/libtg_owt.a >/dev/null 2>&1 &&
-  echo "$ROOT" || dirname "$(git rev-parse --path-format=absolute --git-common-dir)")}")"
-TDESKTOP="$(realpath -m "$ROOT/tdesktop")"
+  echo "$ROOT" || echo "$MAIN_ROOT")}")"
+if [[ -n ${TGCALLS_DIR:-} ]]; then
+  TGCALLS_DIR="$(realpath -m "$TGCALLS_DIR")"
+elif [[ -f $ROOT/deps-tgcalls/tgcalls/Instance.cpp ]]; then
+  TGCALLS_DIR="$ROOT/deps-tgcalls"
+elif [[ -f $MAIN_ROOT/deps-tgcalls/tgcalls/Instance.cpp ]]; then
+  TGCALLS_DIR="$MAIN_ROOT/deps-tgcalls"
+else
+  TGCALLS_DIR="$ROOT/deps-tgcalls"
+fi
 EXTRA_MOUNTS=()
 add_mount() {  # add_mount <host> <container>
   EXTRA_MOUNTS+=(-v "$1:$2:z")
   CONTRAIL_EXTRA_MOUNTS="${CONTRAIL_EXTRA_MOUNTS:+$CONTRAIL_EXTRA_MOUNTS;}$1:$2"
 }
-TGCALLS=/src/tdesktop/Telegram/ThirdParty/tgcalls
-if [[ $TDESKTOP != "$ROOT/tdesktop" ]]; then
-  add_mount "$TDESKTOP" "$TDESKTOP"
-  TGCALLS=$TDESKTOP/Telegram/ThirdParty/tgcalls
-fi
-if [[ $CALLS != OFF && $ONLY != tdlib ]]; then
-  [[ -f $TDESKTOP/Telegram/ThirdParty/tgcalls/tgcalls/Instance.cpp ]] ||
-    die "tdesktop/ has no tgcalls: check out Telegram Desktop there (tools/fetch-tdesktop.sh)"
-  python3 tools/build_inputs_lock.py verify-tdesktop "$TDESKTOP"
+TGCALLS=/src/deps-tgcalls
+if [[ $CALLS != OFF && -z $ONLY ]]; then
+  if [[ ! -f $TGCALLS_DIR/tgcalls/Instance.cpp ]]; then
+    tools/fetch-tgcalls.sh "$TGCALLS_DIR"
+  else
+    python3 tools/build_inputs_lock.py verify-tgcalls "$TGCALLS_DIR"
+  fi
+  if [[ $TGCALLS_DIR != "$ROOT/deps-tgcalls" ]]; then
+    add_mount "$TGCALLS_DIR" "$TGCALLS"
+  fi
 fi
 DEPS="deps-aarch64-trixie"
 mkdir -p "$DEPS_ROOT/$DEPS"
 [[ $DEPS_ROOT != "$ROOT" ]] && add_mount "$DEPS_ROOT/$DEPS" "/src/$DEPS"
-export CONTRAIL_EXTRA_MOUNTS DEPS_ROOT
+export CONTRAIL_EXTRA_MOUNTS DEPS_ROOT TGCALLS_DIR
 
 # in_container <image> <network: net|none> <command...>
 in_container() {

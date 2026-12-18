@@ -1,5 +1,7 @@
-# Telegram Desktop sources (tools/fetch-tdesktop.sh)
+# Legacy local Telegram Desktop checkout (no longer used by builds)
 /tdesktop/
+# tgcalls sources (tools/fetch-tgcalls.sh)
+/deps-tgcalls/
 # Libraries built from source for the cross build (rnnoise, tg_owt, FFmpeg)
 /deps-aarch64/
 /deps-x86_64/
