@@ -238,9 +238,9 @@ cross-compiled for ARM64 against Debian 13, once, and packaged two ways by `tool
 every library the program needs except the system's base ones (`tools/bundle.py`,
 `packaging/bundle-host-libraries.txt`), the Flatpak what its GNOME runtime doesn't have. FFmpeg
 is built by `build-env/build-deps.sh` from Debian's source package with the codecs Contrail uses.
-The build pins TDLib, Telegram Desktop's tgcalls, WebRTC dependencies, FFmpeg, and container base images in
-`build-env/build-inputs.lock.json`; `tools/fetch-tdesktop.sh` checks out Telegram Desktop's release tag they come from
-into `tdesktop/` and verifies it against the lock file. The first build takes a few hours, later ones minutes.
+The build pins TDLib, tgcalls, WebRTC dependencies, FFmpeg, and container base images in
+`build-env/build-inputs.lock.json`; `tools/fetch-tgcalls.sh` checks out `tgcalls` into `deps-tgcalls/`
+and verifies it against the lock file. The first build takes a few hours, later ones minutes.
 `tools/prepare_release.py` assembles the release files (packages, corresponding
 sources, checksums) in `out/release/`, see [packaging/LICENSES.md](packaging/LICENSES.md), and
 `tools/publish-release.sh` publishes them as a GitHub release.

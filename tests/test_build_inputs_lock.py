@@ -16,8 +16,8 @@ sys.path.insert(0, str(ROOT / "tools"))
 import build_inputs_lock  # noqa: E402
 
 
-def _load_call_sounds_module():
-    spec = importlib.util.spec_from_file_location("td_call_sounds", ROOT / "tools/td-call-sounds.py")
+def _load_td_strings_module():
+    spec = importlib.util.spec_from_file_location("td_strings", ROOT / "tools/td-strings.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -28,8 +28,17 @@ class BuildInputsLockTest(unittest.TestCase):
         self.lock = build_inputs_lock.load_lock()
 
     def _copy_repo(self, dest):
-        for rel in (*build_inputs_lock.CONTAINERFILES, *build_inputs_lock.WORKFLOWS,
-                    "build-env/build-inputs.lock.json", "packaging/LICENSES.md"):
+        rels = (
+            *build_inputs_lock.CONTAINERFILES,
+            *build_inputs_lock.WORKFLOWS,
+            *build_inputs_lock.BUILD_FILES,
+            "build-env/build-inputs.lock.json",
+            "packaging/LICENSES.md",
+            "gtk-ui/td/strings_en.inc",
+            "gtk-ui/td/plural_rules.inc",
+            "tools/fetch-tgcalls.sh",
+        )
+        for rel in rels:
             target = dest / rel
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / rel, target)
@@ -40,13 +49,17 @@ class BuildInputsLockTest(unittest.TestCase):
     def test_validate_schema_rejects_short_sha_bad_hash_and_unpinned_image(self):
         bad = copy.deepcopy(self.lock)
         bad["tdlib"]["commit"] = "13dc0eb"
+        bad["tgcalls"]["commit"] = "short"
         bad["rnnoise"]["model"]["sha256"] = "not-a-sha256"
+        bad["lang_strings"]["sha256"] = "bad"
         bad["images"]["debian_trixie"]["digest"] = "latest"
         bad["ffmpeg"]["version"] = "7.1.5"
         errors = build_inputs_lock.validate_lock_schema(bad)
         joined = "\n".join(errors)
         self.assertIn("tdlib.commit", joined)
+        self.assertIn("tgcalls.commit", joined)
         self.assertIn("rnnoise.model.sha256", joined)
+        self.assertIn("lang_strings.sha256", joined)
         self.assertIn("images.debian_trixie.digest", joined)
         self.assertIn("7.1.6", joined)
 
@@ -70,17 +83,22 @@ class BuildInputsLockTest(unittest.TestCase):
             self.assertIn("Verify-Peer=false", joined)
             self.assertIn("install-extra.sh", joined)
 
-    def test_parse_tdesktop_dockerfile_and_dsc(self):
-        dockerfile = (
-            "FROM builder AS rnnoise\n"
-            "git clone -b v0.2 --depth=1 https://github.com/xiph/rnnoise.git\n"
-            "git remote add origin https://github.com/desktop-app/tg_owt.git\n"
-            "git fetch --depth=1 origin 07fb35bc33b3e79125a1beab7690e830f183f5d8\n"
-        )
-        parsed = build_inputs_lock.parse_tdesktop_dockerfile(dockerfile)
-        self.assertEqual(parsed["rnnoise_tag"], "v0.2")
-        self.assertEqual(parsed["tg_owt_commit"], "07fb35bc33b3e79125a1beab7690e830f183f5d8")
+    def test_verify_repo_rejects_bad_provenance_and_tdesktop_checkout_ref(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self._copy_repo(repo)
+            (repo / "gtk-ui/td/strings_en.inc").write_text("// no provenance\n", encoding="utf-8")
+            (repo / "gtk-ui/td/plural_rules.inc").write_text("// no provenance\n", encoding="utf-8")
+            (repo / "gtk-ui/call_media.cmake").write_text(
+                'set(CONTRAIL_TGCALLS_DIR "${ROOT}/tdesktop/Telegram/ThirdParty/tgcalls")\n',
+                encoding="utf-8",
+            )
+            joined = "\n".join(build_inputs_lock.verify_repo(repo))
+            self.assertIn("strings_en.inc", joined)
+            self.assertIn("plural_rules.inc", joined)
+            self.assertIn("tdesktop/Telegram", joined)
 
+    def test_parse_dsc_sha256(self):
         dsc = (
             "Format: 3.0 (quilt)\n"
             "Checksums-Sha256:\n"
@@ -112,26 +130,60 @@ class BuildInputsLockTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "Submodule mismatch"):
                 build_inputs_lock.verify_submodules("/tmp/repo", expected)
 
-    def test_call_sounds_verifies_sha256(self):
-        mod = _load_call_sounds_module()
+    def test_verify_tgcalls_accepts_clean_and_rejects_mismatch_or_missing_files(self):
+        commit = self.lock["tgcalls"]["commit"]
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            (repo / "tgcalls").mkdir()
+            (repo / "tgcalls/Instance.cpp").write_text("// ok\n", encoding="utf-8")
+            (repo / "LICENSE").write_text("LGPL-3.0\n", encoding="utf-8")
+
+            def fake_git(_cwd, *args):
+                if args == ("rev-parse", "HEAD"):
+                    return commit + "\n"
+                if args == ("status", "--porcelain"):
+                    return ""
+                raise AssertionError(args)
+
+            with mock.patch.object(build_inputs_lock, "_git", side_effect=fake_git):
+                build_inputs_lock.verify_tgcalls(repo, self.lock)
+
+            with mock.patch.object(build_inputs_lock, "_git", return_value="0" * 40 + "\n"):
+                with self.assertRaisesRegex(RuntimeError, "expected"):
+                    build_inputs_lock.verify_tgcalls(repo, self.lock)
+
+            (repo / "LICENSE").unlink()
+            with mock.patch.object(build_inputs_lock, "_git", side_effect=fake_git):
+                with self.assertRaisesRegex(RuntimeError, "LICENSE is missing"):
+                    build_inputs_lock.verify_tgcalls(repo, self.lock)
+
+    def test_td_strings_check_and_provenance_generation(self):
+        mod = _load_td_strings_module()
+        self.assertEqual(mod.main(["--check"]), 0)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            sounds_dir = root / "sounds"
-            sounds_dir.mkdir()
-            hashes = {}
-            for name in build_inputs_lock.CALL_SOUNDS:
-                payload = f"audio-{name}".encode()
-                (sounds_dir / name).write_bytes(payload)
-                hashes[name] = hashlib.sha256(payload).hexdigest()
+            gtk_dir = root / "gtk-ui"
+            gtk_dir.mkdir()
+            (gtk_dir / "sample.cpp").write_text('Tr("lng_hello");\n', encoding="utf-8")
+            strings_src = root / "lang.strings"
+            payload = b'"lng_hello" = "Hello";\n'
+            strings_src.write_bytes(payload)
+            lock_data = copy.deepcopy(self.lock)
+            lock_data["lang_strings"]["sha256"] = hashlib.sha256(payload).hexdigest()
             lock_path = root / "lock.json"
-            lock_path.write_text(json.dumps({"tdesktop": {"call_sounds": hashes}}), encoding="utf-8")
-            header = root / "call_sounds.h"
-            self.assertEqual(mod.main([str(sounds_dir), str(header), "--lock", str(lock_path)]), 0)
-            self.assertIn("kIncoming[]", header.read_text(encoding="utf-8"))
+            lock_path.write_text(json.dumps(lock_data), encoding="utf-8")
+            out = root / "strings_en.inc"
+            self.assertEqual(
+                mod.main([str(strings_src), "--lock", str(lock_path), "--output", str(out), "--gtk-dir", str(gtk_dir)]),
+                0,
+            )
+            generated = out.read_text(encoding="utf-8")
+            self.assertIn(lock_data["lang_strings"]["commit"], generated)
+            self.assertIn('{"lng_hello", "Hello", nullptr},', generated)
 
-            (sounds_dir / "call_busy.mp3").write_bytes(b"tampered")
-            with self.assertRaisesRegex(SystemExit, "call_busy.mp3 SHA-256 mismatch"):
-                mod.main([str(sounds_dir), str(header), "--lock", str(lock_path)])
+            strings_src.write_bytes(b'"lng_hello" = "Tampered";\n')
+            with self.assertRaisesRegex(SystemExit, "SHA-256 mismatch"):
+                mod.main([str(strings_src), "--lock", str(lock_path), "--output", str(out), "--gtk-dir", str(gtk_dir)])
 
     def test_check_lock_detects_drift(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -17,18 +17,13 @@ case "$ARCH" in
   x86_64) TRIPLE=x86_64-linux-gnu; CROSS=0 ;;
   *) echo "Unknown architecture: $ARCH" >&2; exit 1 ;;
 esac
-SRC=/src/tdesktop
 DEPS=${CONTRAIL_DEPS:-/src/deps-$ARCH}
 PREFIX=$DEPS/prefix
 SOURCES=$DEPS/sources
 TOOLCHAIN=/src/build-env/$ARCH-toolchain.cmake
 JOBS=${CONTRAIL_JOBS:-$(nproc)}
 mkdir -p "$DEPS" "$PREFIX" "$SOURCES"
-if [[ -e $SRC/.git ]]; then
-  export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$SRC" log -1 --format=%ct)}
-else
-  export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C /src log -1 --format=%ct)}
-fi
+export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C /src log -1 --format=%ct)}
 
 lock_get() { python3 /src/tools/build_inputs_lock.py get "$1"; }
 

@@ -1,4 +1,9 @@
-// The plural rules of the Unicode CLDR, as Telegram Desktop has them (Telegram/SourceFiles/lang/lang_tag.cpp).
+// The plural rules of the Unicode CLDR, derived from Telegram Desktop.
+// Provenance: https://github.com/telegramdesktop/tdesktop
+//   path: Telegram/SourceFiles/lang/lang_tag.cpp
+//   ref: v7.3.3 (5c674f1f6a0f6ace55b67f8bc295138680fe588b)
+//   sha256: b145db542ca85a7250337f597a4301448efaf082db9d65e62aa203f579ca1737
+//   license: GPL-3.0-or-later WITH OpenSSL-exception (Copyright Telegram Desktop contributors)
 // n is the integer value, or -1 for a fraction; the others are the CLDR's operands. The result is a form.
 namespace {
 
