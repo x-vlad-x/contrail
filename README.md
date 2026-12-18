@@ -34,7 +34,7 @@ chat list and the chat side by side on a wider screen. It supports touch gesture
 and accent color. It has no Qt and no Telegram Desktop inside, and with the window closed it takes about 70 MiB of
 memory (see [Memory and speed](#memory-and-speed)).
 
-The current version is **0.6.0**; 0.4 was the first on TDLib. Coming from 0.3: sign in once, see
+The current version is **0.7.0**; 0.4 was the first on TDLib. Coming from 0.3: sign in once, see
 [Updating from 0.3](#updating-from-03).
 
 Contrail has its own [Flatpak repository](#from-the-flatpak-repository): add it once, and new versions come
@@ -130,6 +130,10 @@ release for x86_64 and the last one as an RPM or an AppImage. Its files stay on 
 - `tg://` and `t.me` links (invite links too), chat info, contacts, Saved Messages, settings. A link that hides
   its address shows the whole address and asks before it opens.
 - **Errors said plainly**: a message that couldn't be sent or an action that failed says why.
+- **Encrypted local database**: TDLib's message database (`td.binlog` and `db.sqlite`) is encrypted with a key
+  in the system keyring (Secret portal in Flatpak, Freedesktop Secret Service in DEB), migrating existing
+  databases in place once signed in (downloaded media in `files/` and settings in `state.ini` stay unencrypted;
+  see [How it works](#how-it-works)).
 - **Every language Telegram is translated into**: Telegram's own translations; on the first start the language
   follows the system.
 

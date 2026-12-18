@@ -70,6 +70,15 @@
     <content_attribute id="social-location">intense</content_attribute>
   </content_rating>
   <releases>
+    <release version="0.7.0" date="2026-12-18" type="stable">
+      <description>
+        <p>TDLib's local database is now encrypted with a key in the system keyring, migrating existing
+          databases in place and leaving data untouched if the keyring is locked or unavailable. A running
+          Contrail tells you when a new version is out and restarts into it. Every interface string now uses
+          Telegram's language pack and plural forms, chat layouts handle extreme entities, quotes and tall
+          albums safely, and call tones are synthesized directly.</p>
+      </description>
+    </release>
     <release version="0.6.0" date="2026-12-15" type="stable">
       <description>
         <p>Proxies can be set before signing in. With a proxy on, calls go through Telegram's servers, so the
