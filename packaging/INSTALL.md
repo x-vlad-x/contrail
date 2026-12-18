@@ -69,14 +69,17 @@ flatpak install --user --reinstall xvlad io.github.x_vlad_x.Contrail
 
 The sandbox allows what Contrail uses: the network, sound, the camera and microphone (all devices), the Downloads
 and Pictures folders, notifications, the tray icon, and on phones feedbackd (the ringtone), the session's lock
-state and the proximity sensor. Your location goes through the desktop portal, which asks you first. Files you
-attach are picked through the system's file chooser.
+state and the proximity sensor. Your location and database encryption key go through the desktop portals (Location
+and Secret); location asks you first. Files you attach are picked through the system's file chooser.
 
 ## Your account and chats
 
 Contrail keeps the account, the chats and the cache in `~/.local/share/contrail-data/td` (the DEB), separate
 from the official Telegram Desktop. The Flatpak keeps its own in
-`~/.var/app/io.github.x_vlad_x.Contrail/data/contrail-data/td`. Removing a package doesn't delete them.
+`~/.var/app/io.github.x_vlad_x.Contrail/data/contrail-data/td`. Removing a package doesn't delete them. TDLib's
+local database (`td.binlog` and `db.sqlite`) is encrypted with a key stored in the system keyring (through the
+Secret portal in the Flatpak, or the system keyring service in the DEB), falling back to an unencrypted database
+when no keyring is available; downloaded media in `files/` and UI settings in `state.ini` are not encrypted.
 
 Contrail 0.4 is the first version on TDLib. After the update from 0.3, sign in once. Contrail carries over the
 language, notification and background settings and retrieves your cloud chats again. The data of 0.3 stays in

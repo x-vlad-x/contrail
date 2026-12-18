@@ -337,6 +337,8 @@ void MainWindow::present() {
     // Otherwise the window waits for the next state: a session that ended in the background starts again.
     if (_authorized) {
       showChats();
+    } else if (_account && _account->databaseError()) {
+      showDatabaseError(*_account->databaseError());
     }
   }
   gtk_window_present(GTK_WINDOW(_window));
@@ -402,6 +404,10 @@ void MainWindow::attach(Account &account, const std::string &language) {
   _loginShown = false;
   _login = nullptr;
   if (_stack) gtk_stack_set_visible_child_name(_stack, "loading");
+  if (account.databaseError()) {
+    showDatabaseError(*account.databaseError());
+    return;
+  }
   // An account that has been running: its state won't come by itself.
   if (account.state()) {
     _session->client().send(api::make_object<api::getAuthorizationState>(),
@@ -860,6 +866,65 @@ void MainWindow::debugLogin(const std::string &step, const std::string &value) {
   else if (step == "state") g_message("login: none");
 }
 
+void MainWindow::debugRetryDatabase() {
+  if (_dbErrorRetry) g_signal_emit_by_name(_dbErrorRetry, "clicked");
+  else if (_account) _account->retryDatabaseOpen();
+}
+
+void MainWindow::buildDatabaseError() {
+  if (_dbErrorPage || !_stack) return;
+  auto *view = adw_toolbar_view_new();
+  auto *header = adw_header_bar_new();
+  adw_header_bar_set_show_title(ADW_HEADER_BAR(header), FALSE);
+  adw_toolbar_view_add_top_bar(ADW_TOOLBAR_VIEW(view), header);
+
+  auto *status = ADW_STATUS_PAGE(adw_status_page_new());
+  _dbErrorRetry = gtk_button_new_with_label(Tr("contrail_db_retry").c_str());
+  gtk_widget_add_css_class(_dbErrorRetry, "suggested-action");
+  gtk_widget_add_css_class(_dbErrorRetry, "pill");
+  gtk_widget_set_halign(_dbErrorRetry, GTK_ALIGN_CENTER);
+  OnClicked(_dbErrorRetry, [this] {
+    if (_stack) gtk_stack_set_visible_child_name(_stack, "loading");
+    if (_account) _account->retryDatabaseOpen();
+  });
+  adw_status_page_set_child(status, _dbErrorRetry);
+  adw_toolbar_view_set_content(ADW_TOOLBAR_VIEW(view), GTK_WIDGET(status));
+  _dbErrorPage = status;
+  gtk_stack_add_named(_stack, view, "db-error");
+}
+
+void MainWindow::showDatabaseError(Td::DatabaseError error) {
+  if (!_window) {
+    buildWindow();
+    gtk_window_present(GTK_WINDOW(_window));
+  }
+  buildDatabaseError();
+  const char *icon = "changes-prevent-symbolic";
+  const char *title = "contrail_db_open_failed_title";
+  const char *desc = "contrail_db_open_failed_desc";
+  switch (error) {
+    case Td::DatabaseError::WrongKey:
+      title = "contrail_db_wrong_key_title";
+      desc = "contrail_db_wrong_key_desc";
+      break;
+    case Td::DatabaseError::KeyMissing:
+      title = "contrail_db_missing_key_title";
+      desc = "contrail_db_missing_key_desc";
+      break;
+    case Td::DatabaseError::KeyringLocked:
+      title = "contrail_db_locked_title";
+      desc = "contrail_db_locked_desc";
+      break;
+    case Td::DatabaseError::OpenFailed:
+      icon = "dialog-error-symbolic";
+      break;
+  }
+  adw_status_page_set_icon_name(_dbErrorPage, icon);
+  adw_status_page_set_title(_dbErrorPage, Tr(title).c_str());
+  adw_status_page_set_description(_dbErrorPage, Tr(desc).c_str());
+  gtk_stack_set_visible_child_name(_stack, "db-error");
+}
+
 // --- Settings and the app in the background -------------------------------------------------------------
 
 void MainWindow::openSettings() {
@@ -993,6 +1058,8 @@ void MainWindow::releaseWindow() {
   _surface = nullptr;
   _split = nullptr;
   _contentPage = nullptr;
+  _dbErrorPage = nullptr;
+  _dbErrorRetry = nullptr;
   g_object_unref(std::exchange(_placeholder, nullptr));
   if (_session) _session->setOnline(false);
   _memoryGuard->setForeground(false);
@@ -1023,6 +1090,7 @@ const char *MainWindow::restartBlocker() const {
   if (_window) return "window";
   if (!Settings().background) return "foreground";
   if (!SurfacesUsed()) return "no-gpu";
+  if (_account && _account->databaseError()) return "database-error";
   if (!_authorized || !_store) return "signing-in";
   if (_accounts && _accounts->activeCall()) return "call";
   if (const auto context = accountContext(); context && context->recorder && context->recorder->active()) return "recording";

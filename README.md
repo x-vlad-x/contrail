@@ -305,6 +305,14 @@ opening the app returns to the same chat. TDLib handles call signaling and tgcal
 Contrail's settings are a GKeyFile in TDLib's data directory; on the first start they are read from 0.3's
 Telegram Desktop settings, if there are any (`gtk-ui/legacy_settings.cpp`).
 
+TDLib's local databases (`td.binlog` and `db.sqlite`) are encrypted with a key derived from a secret kept in
+the system keyring: through the desktop Secret portal in the Flatpak, or the Freedesktop Secret Service
+(`org.freedesktop.secrets`) in the DEB. Existing unencrypted databases from earlier versions are encrypted in
+place once signed in. If no keyring service is available on the system, Contrail falls back to an unencrypted
+database. When an encrypted database cannot be unlocked (wrong key, missing keyring, or locked keyring),
+Contrail shows an error and leaves the account's data intact instead of wiping or recreating it. Downloaded
+media in `files/` and UI settings in `state.ini` are not encrypted.
+
 ### Project layout
 
 | Path | Contents |

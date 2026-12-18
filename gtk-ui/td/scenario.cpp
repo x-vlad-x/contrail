@@ -550,6 +550,10 @@ class ScenarioTransport final : public Transport {
     }
     switch (function->get_id()) {
       case api::setTdlibParameters::ID:
+        if (g_strcmp0(g_getenv("CONTRAIL_SCENARIO"), "db-error") == 0) {
+          answer(id, api::make_object<api::error>(401, "Wrong database encryption key"));
+          break;
+        }
         answer(id, api::make_object<api::ok>());
         if (_instance >= 3 || g_getenv("CONTRAIL_SCENARIO_SIGNED_OUT")) {
           authorization(api::make_object<api::authorizationStateWaitPhoneNumber>());

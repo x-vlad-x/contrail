@@ -43,7 +43,7 @@
 //   next update doesn't install) | update-tap (its button) | update-dismiss (its close button)
 //   Accounts: accounts-state | account-add | account-switch SLOT | account-cancel (the sign-in given up) | account-logout [SLOT]
 //   account-notification SLOT CHAT (scenario only, opens a chat like a notification tap)
-//   login cancel (the Cancel under the phone number)
+//   login cancel (the Cancel under the phone number) | db-retry (Retry on a database error)
 //   Bots (bot_panel.cpp): bot-state | bot-menu | bot-command N | bot-start | bot-suggest TEXT | keyboard-toggle
 //   keyboard-tap ROW COL (the reply keyboard); the inline keyboard's buttons are the message's taps after its media
 //   mem-guard (its state) | mem-simulate low|critical | notify-state | notify-do CHAT open|read|reply TEXT (as its
@@ -388,6 +388,8 @@ void Run(MainWindow &window, const std::string &command) {
   } else if (name == "login") {
     const auto gap = rest.find(' ');
     window.debugLogin(rest.substr(0, gap), gap == std::string::npos ? std::string() : rest.substr(gap + 1));
+  } else if (name == "db-retry") {
+    window.debugRetryDatabase();
   } else if (name == "accounts-state" && GetApp().accounts) {
     GetApp().accounts->debugState();
   } else if (name == "account-menu" && window.chatList()) {

@@ -222,6 +222,12 @@ std::string SystemLanguage() {
   return "en";
 }
 
+void SetLanguage(const std::string &language) {
+  auto &pack = Current();
+  pack.language = language.empty() ? "en" : language;
+  pack.rule = RuleFor(pack.language);
+}
+
 void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::string &language,
                  std::function<void()> done) {
   namespace api = Td::api;
