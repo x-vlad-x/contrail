@@ -473,8 +473,7 @@ struct Item {
     const auto text = PinnedText(*related, item.s());
     if (!text.empty()) return Tr("lng_action_pinned_message", {{"from", item.from()}, {"text", text}});
   }
-  return pinned(Translated("a message", "\xD1\x81\xD0\xBE\xD0\xBE\xD0\xB1\xD1\x89\xD0\xB5\xD0\xBD\xD0\xB8\xD0\xB5",
-                           "\xD0\xBF\xD0\xBE\xD0\xB2\xD1\x96\xD0\xB4\xD0\xBE\xD0\xBC\xD0\xBB\xD0\xB5\xD0\xBD\xD0\xBD\xD1\x8F"));
+  return pinned(Tr("contrail_pinned_message_fallback"));
 }
 
 [[nodiscard]] std::string GameScoreText(const Item &item, const api::messageGameScore &score) {

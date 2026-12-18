@@ -12,6 +12,7 @@
 #include <cstring>
 #include <map>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -40,8 +41,63 @@ struct Own {
 constexpr Own kOwn[] = {
 #include "td/strings_own.inc"
 };
+
+struct OwnPlural {
+  const char *key;
+  struct English {
+    const char *one;
+    const char *other;
+  } english;
+  struct Slavic {
+    const char *one;
+    const char *few;
+    const char *many;
+  } russian, ukrainian;
+};
+
+constexpr OwnPlural kOwnPlural[] = {
+#include "td/strings_own_plural.inc"
+};
+
+template <typename Table>
+constexpr bool HasUniqueKeys(const Table &table) {
+  for (std::size_t i = 0; i < std::size(table); ++i) {
+    if (!table[i].key || !*table[i].key) return false;
+    for (std::size_t j = i + 1; j < std::size(table); ++j) {
+      if (std::string_view(table[i].key) == std::string_view(table[j].key)) return false;
+    }
+  }
+  return true;
+}
+
+constexpr bool BuiltInSortedUnique() {
+  for (std::size_t i = 0; i < std::size(kBuiltIn); ++i) {
+    if (!kBuiltIn[i].key || !*kBuiltIn[i].key || !kBuiltIn[i].value) return false;
+    if (i > 0 && std::string_view(kBuiltIn[i - 1].key) >= std::string_view(kBuiltIn[i].key)) return false;
+  }
+  return true;
+}
+
+constexpr bool OwnTablesDisjoint() {
+  for (const auto &plain : kOwn) {
+    for (const auto &plural : kOwnPlural) {
+      if (std::string_view(plain.key) == std::string_view(plural.key)) return false;
+    }
+  }
+  return true;
+}
+
+static_assert(BuiltInSortedUnique(), "strings_en.inc keys must be sorted and unique");
+static_assert(HasUniqueKeys(kOwn), "strings_own.inc has an empty or duplicate key");
+static_assert(HasUniqueKeys(kOwnPlural), "strings_own_plural.inc has an empty or duplicate key");
+static_assert(OwnTablesDisjoint(), "strings_own.inc and strings_own_plural.inc share a key");
 static_assert(std::ranges::all_of(kOwn, [](const Own &own) { return *own.english && *own.russian && *own.ukrainian; }),
               "an own string lacks a language");
+static_assert(std::ranges::all_of(kOwnPlural, [](const OwnPlural &own) {
+                return *own.english.one && *own.english.other && *own.russian.one && *own.russian.few
+                    && *own.russian.many && *own.ukrainian.one && *own.ukrainian.few && *own.ukrainian.many;
+              }),
+              "an own plural string lacks a form");
 
 struct Entry {
   // Indexed by the forms of plural_rules.inc; a plain string only has its value in kShiftOther.
@@ -104,6 +160,51 @@ std::string Substitute(std::string text, const char *name, const std::string &va
   return text;
 }
 
+std::string FormatArgs(std::string text, std::initializer_list<TrArgument> arguments) {
+  for (const auto &[name, value] : arguments) text = Substitute(std::move(text), name, value);
+  return text;
+}
+
+const Own *FindOwn(const char *key) {
+  const auto it = std::ranges::find_if(kOwn, [key](const Own &item) { return std::strcmp(item.key, key) == 0; });
+  return it == std::end(kOwn) ? nullptr : it;
+}
+
+const OwnPlural *FindOwnPlural(const char *key) {
+  const auto it =
+      std::ranges::find_if(kOwnPlural, [key](const OwnPlural &item) { return std::strcmp(item.key, key) == 0; });
+  return it == std::end(kOwnPlural) ? nullptr : it;
+}
+
+const char *PickOwn(const Own &own, const std::string &language) {
+  return language == "ru" ? own.russian : language == "uk" ? own.ukrainian : own.english;
+}
+
+std::string FormatPlural(const Entry &entry, ChoosePluralMethod rule, std::int64_t count,
+                         std::initializer_list<TrArgument> arguments) {
+  const auto form = Form(rule, count);
+  auto text = entry.forms[size_t(form)];
+  // TDLib leaves a form empty when the language doesn't use it.
+  if (text.empty()) text = entry.forms[kShiftOther];
+  text = Substitute(std::move(text), "count", std::to_string(count));
+  return FormatArgs(std::move(text), arguments);
+}
+
+std::string FormatOwnPlural(const OwnPlural &own, const std::string &language, std::int64_t count,
+                            std::initializer_list<TrArgument> arguments) {
+  const char *pattern = nullptr;
+  if (language == "ru" || language == "uk") {
+    const auto &forms = language == "ru" ? own.russian : own.ukrainian;
+    const auto form = Form(RuleFor(language), count);
+    pattern = form == kShiftOne ? forms.one : form == kShiftFew ? forms.few : forms.many;
+  } else {
+    // Non-ru/uk languages fall back to English text, so they must use English's plural rule.
+    const auto form = Form(RuleFor("en"), count);
+    pattern = form == kShiftOne ? own.english.one : own.english.other;
+  }
+  return FormatArgs(Substitute(pattern, "count", std::to_string(count)), arguments);
+}
+
 }  // namespace
 
 std::string SystemLanguage() {
@@ -124,7 +225,6 @@ std::string SystemLanguage() {
 void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::string &language,
                  std::function<void()> done) {
   namespace api = Td::api;
-  Find("");  // The built-in table: the answer replaces what it covers.
   auto &pack = Current();
   // The pack is the program's, not an account's: one that came serves every account, and an account switched to
   // never waits for it again (TDLib offline with no pack cached answers nothing, UX-096). One that didn't come is
@@ -135,10 +235,16 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
     return;
   }
   const auto behind = same && pack.asked;
+  if (!same) {
+    pack.strings.clear();
+    pack.loaded = false;
+  }
+  Find("");  // The built-in table: the answer replaces what it covers.
   pack.language = language;
   pack.rule = RuleFor(language);
   pack.asked = true;
   if (language == "en") {
+    pack.loaded = true;
     done();
     return;
   }
@@ -178,41 +284,37 @@ void LoadStrings(Td::Client &client, const Td::Lifetime &lifetime, const std::st
 }
 
 std::string Tr(const char *key) {
-  const auto own = std::ranges::find_if(kOwn, [key](const Own &item) { return std::strcmp(item.key, key) == 0; });
-  if (own != std::end(kOwn)) {
+  if (const auto own = FindOwn(key)) {
     // A Telegram key that Contrail translates too: the language pack's words once they came; until then (offline
     // with no pack cached) these, so that a text isn't half in English beside Contrail's own words.
     if (std::strncmp(key, "lng_", 4) == 0) {
       if (const auto entry = Find(key); entry && entry->fromPack) return entry->forms[kShiftOther];
     }
-    return Translated(own->english, own->russian, own->ukrainian);
+    return PickOwn(*own, Current().language);
   }
   const auto entry = Find(key);
   return entry ? entry->forms[kShiftOther] : std::string(key);
 }
 
 std::string Tr(const char *key, std::initializer_list<TrArgument> arguments) {
-  auto text = Tr(key);
-  for (const auto &[name, value] : arguments) text = Substitute(std::move(text), name, value);
-  return text;
+  return FormatArgs(Tr(key), arguments);
 }
 
 std::string TrCount(const char *key, std::int64_t count, std::initializer_list<TrArgument> arguments) {
+  auto &pack = Current();
+  if (const auto own = FindOwnPlural(key)) {
+    if (std::strncmp(key, "lng_", 4) == 0) {
+      if (const auto entry = Find(key); entry && entry->fromPack) {
+        return FormatPlural(*entry, pack.rule ? pack.rule : RuleFor(pack.language), count, arguments);
+      }
+    }
+    return FormatOwnPlural(*own, pack.language, count, arguments);
+  }
   const auto entry = Find(key);
   if (!entry) return key;
-  auto &pack = Current();
-  const auto form = Form(pack.rule ? pack.rule : RuleFor(pack.language), count);
-  auto text = entry->forms[size_t(form)];
-  // TDLib leaves a form empty when the language doesn't use it.
-  if (text.empty()) text = entry->forms[kShiftOther];
-  text = Substitute(std::move(text), "count", std::to_string(count));
-  for (const auto &[name, value] : arguments) text = Substitute(std::move(text), name, value);
-  return text;
-}
-
-std::string Translated(const char *english, const char *russian, const char *ukrainian) {
-  const auto &language = Current().language;
-  return language == "ru" ? russian : language == "uk" ? ukrainian : english;
+  // Built-in fallback strings are English even before the pack arrives for another language.
+  const auto rule = entry->fromPack ? (pack.rule ? pack.rule : RuleFor(pack.language)) : RuleFor("en");
+  return FormatPlural(*entry, rule, count, arguments);
 }
 
 int PluralForm(const std::string &language, std::int64_t count) {

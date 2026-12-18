@@ -101,7 +101,7 @@ void LaunchFailed(GError *error) {
   if (!g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_DISMISSED)
       && !g_error_matches(error, GTK_DIALOG_ERROR, GTK_DIALOG_ERROR_CANCELLED)) {
     g_warning("open: %s", error->message);
-    ShowToast(Translated("Nothing could open this", "Открыть нечем", "Відкрити нічим"));
+    ShowToast(Tr("contrail_open_no_app"));
   }
   g_error_free(error);
 }

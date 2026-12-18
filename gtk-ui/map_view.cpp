@@ -286,8 +286,8 @@ GtkWidget *MakeMapZoomButtons(GtkWidget *map) {
     Connect<void(GtkButton *)>(button, "clicked", [map, levels](GtkButton *) { MapZoomBy(map, levels); });
     gtk_box_append(GTK_BOX(box), button);
   };
-  add("zoom-in-symbolic", Translated("Zoom In", "Приблизить", "Наблизити"), 1);
-  add("zoom-out-symbolic", Translated("Zoom Out", "Отдалить", "Віддалити"), -1);
+  add("zoom-in-symbolic", Tr("lng_media_zoom_in"), 1);
+  add("zoom-out-symbolic", Tr("lng_media_zoom_out"), -1);
   return box;
 }
 
@@ -427,10 +427,10 @@ std::string FormatCoarseCoordinates(double lat, double lon) {
 
 std::string FormatDistance(double meters) {
   if (meters < 1000.) {
-    return std::to_string(std::lround(meters)) + ' ' + Translated("m", "м", "м");
+    return Tr("contrail_distance_m", {{"value", std::to_string(std::lround(meters))}});
   }
   const auto km = meters / 1000.;
-  return FormatNumber(km, km < 10. ? 1 : 0, true) + ' ' + Translated("km", "км", "км");
+  return Tr("contrail_distance_km", {{"value", FormatNumber(km, km < 10. ? 1 : 0, true)}});
 }
 
 std::string FormatNumber(double value, int decimals, bool localized) {

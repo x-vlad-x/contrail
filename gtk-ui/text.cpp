@@ -315,8 +315,7 @@ void OpenTelegramLink(const std::string &href) {
   // What isn't routed here yet: a web link goes to the browser (which may hand it back), a tg:// one can't.
   const auto elsewhere = [href] {
     if (g_ascii_strncasecmp(href.c_str(), "tg:", 3) == 0) {
-      ShowToast(Translated("This link can't be opened yet", "Эта ссылка пока не открывается",
-                           "Це посилання поки не відкривається"));
+      ShowToast(Tr("contrail_link_unsupported"));
     } else {
       OpenUri(href);
     }

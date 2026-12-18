@@ -937,7 +937,7 @@ void ChatView::buildHeader() {
   gtk_widget_add_css_class(avatar, "flat");
   gtk_widget_add_css_class(avatar, "circular");
   gtk_button_set_child(GTK_BUTTON(avatar), MakeAvatar(_store, _chat, 36, true));
-  const auto profile = Translated("Chat profile", "Профиль чата", "Профіль чату");
+  const auto profile = Tr("contrail_chat_profile");
   gtk_widget_set_tooltip_text(avatar, profile.c_str());
   gtk_accessible_update_property(GTK_ACCESSIBLE(avatar), GTK_ACCESSIBLE_PROPERTY_LABEL, profile.c_str(), -1);
   _signals.clicked(avatar, [this] { _window.openProfile(_chat); });
@@ -1000,8 +1000,7 @@ void ChatView::buildPinnedBar() {
   gtk_widget_set_overflow(_pinnedPreview, GTK_OVERFLOW_HIDDEN);
   gtk_widget_set_visible(_pinnedPreview, FALSE);
   _pinnedListButton = MakeIconButton(
-      "view-list-bullet-symbolic",
-      Translated("All Pinned Messages", "Все закреплённые сообщения", "Усі закріплені повідомлення").c_str(), "flat");
+      "view-list-bullet-symbolic", Tr("contrail_pinned_all").c_str(), "flat");
   gtk_widget_add_css_class(_pinnedListButton, "circular");
   _signals.clicked(_pinnedListButton, [this] { showPinnedList(); });
   _pinnedClose = MakeIconButton("window-close-symbolic", Tr("lng_pinned_hide_all_hide").c_str(), "flat");
@@ -1640,7 +1639,7 @@ void ChatView::buildList() {
 
   _toBottom = gtk_button_new_from_icon_name("go-bottom-symbolic");
   gtk_accessible_update_property(GTK_ACCESSIBLE(_toBottom), GTK_ACCESSIBLE_PROPERTY_LABEL,
-      Translated("Scroll to the latest messages", "К последним сообщениям", "До останніх повідомлень").c_str(), -1);
+                                 Tr("lng_jump_to_bottom").c_str(), -1);
   gtk_widget_add_css_class(_toBottom, "circular");
   gtk_widget_add_css_class(_toBottom, "osd");
   gtk_widget_add_css_class(_toBottom, "to-bottom");
@@ -2585,11 +2584,10 @@ void ChatView::buildJumpButtons(GtkWidget *overlay) {
   gtk_widget_set_margin_end(_jumpBox, kJumpMargin);
   gtk_widget_set_margin_bottom(_jumpBox, kJumpMargin);
   // The heart above the "@", as Telegram has them.
-  _toReactions = makeJumpButton("\xE2\x9D\xA4",
-                                Translated("Unread reactions", "Непрочитанные реакции", "Непрочитані реакції").c_str(),
+  _toReactions = makeJumpButton("\xE2\x9D\xA4", Tr("contrail_unread_reactions").c_str(),
                                 Unread::Reactions, &_toReactionsBadge);
   gtk_box_append(GTK_BOX(_jumpBox), _toReactions);
-  _toMentions = makeJumpButton("@", Translated("Unread mentions", "Непрочитанные упоминания", "Непрочитані згадки").c_str(),
+  _toMentions = makeJumpButton("@", Tr("contrail_unread_mentions").c_str(),
                                Unread::Mentions, &_toMentionsBadge);
   gtk_box_append(GTK_BOX(_jumpBox), _toMentions);
   gtk_overlay_add_overlay(GTK_OVERLAY(overlay), _jumpBox);
@@ -3105,7 +3103,7 @@ void ChatView::announce() {
   auto text = std::exchange(_announceText, std::string());
   if (!count || !gtk_widget_get_mapped(_root)) return;
   if (count > 1) {
-    text = std::to_string(count) + " " + Translated("new messages", "новых сообщений", "нових повідомлень");
+    text = TrCount("lng_sr_chat_unread", count);
   }
   gtk_accessible_announce(GTK_ACCESSIBLE(_list), text.c_str(), GTK_ACCESSIBLE_ANNOUNCEMENT_PRIORITY_MEDIUM);
   // Message text stays out of the journal outside debugging.

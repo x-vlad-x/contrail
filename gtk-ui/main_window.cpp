@@ -94,8 +94,7 @@ bool AccountAction::current() const {
   if (!_context || window != _window || !window) return false;
   if (_account.expired() || _attachment.expired() || window->accountContext() != _context) {
     // Short enough for a phone: a toast's title stays on one line and is cut off past ~290 lp.
-    window->showToast(Translated("Canceled: the account changed", "Отменено: аккаунт сменился",
-                                "Скасовано: обліковий запис змінено"));
+    window->showToast(Tr("contrail_account_changed_canceled"));
     return false;
   }
   return !_link || !_link->expired();
@@ -438,10 +437,8 @@ bool MainWindow::confirmAccountSwitch(std::function<void()> confirmed) {
   if (!context || !context->recorder || !context->recorder->active()) return false;
   present();
   if (!_window) return true;
-  const auto title = Translated("Discard voice message?", "Удалить голосовое сообщение?", "Видалити голосове повідомлення?");
-  const auto body = Translated("Switching accounts will discard this recording.",
-                               "При смене аккаунта запись будет удалена.",
-                               "Зміна облікового запису видалить цей запис.");
+  const auto title = Tr("contrail_discard_voice_title");
+  const auto body = Tr("contrail_discard_voice_body");
   auto *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(title.c_str(), body.c_str()));
   adw_alert_dialog_add_responses(dialog, "cancel", Tr("lng_cancel").c_str(),
                                "discard", Tr("lng_box_delete").c_str(), nullptr);
@@ -773,28 +770,12 @@ void MainWindow::openArchive() {
 }
 
 void MainWindow::warnAboutConfirmation() {
-  AlertInWindow(_window,
-                Translated("Confirm this login", "Подтвердите вход", "Підтвердьте вхід"),
-                Translated("Telegram may ask “Is it you?” in the app on your other device. Answer right away: "
-                           "an unconfirmed login is closed within minutes.",
-                           "На другом вашем устройстве Telegram может спросить «Это вы?». Ответьте сразу: "
-                           "неподтверждённый вход закрывается уже через несколько минут.",
-                           "На іншому вашому пристрої Telegram може запитати «Це ви?». Дайте відповідь одразу: "
-                           "непідтверджений вхід закривається вже за кілька хвилин."));
+  AlertInWindow(_window, Tr("contrail_login_confirm_title"), Tr("contrail_login_confirm_body"));
 }
 
 void MainWindow::showSessionLost() {
   present();
-  AlertInWindow(_window,
-                Translated("You were logged out", "Вы вышли из аккаунта", "Ви вийшли з акаунта"),
-                Translated("Telegram ended this session and its data on this device was deleted. This happens to a "
-                           "new login that was not confirmed on another device, or when the session is terminated "
-                           "from another device.",
-                           "Telegram завершил этот сеанс, его данные на устройстве удалены. Так бывает с новым "
-                           "входом, который не подтвердили на другом устройстве, или когда сеанс завершён с "
-                           "другого устройства.",
-                           "Telegram завершив цей сеанс, його дані на пристрої видалено. Так буває з новим входом, "
-                           "який не підтвердили на іншому пристрої, або коли сеанс завершено з іншого пристрою."));
+  AlertInWindow(_window, Tr("contrail_session_lost_title"), Tr("contrail_session_lost_body"));
 }
 
 void MainWindow::showForwardPicker(ForwardDraft draft) {
@@ -1149,9 +1130,7 @@ void MainWindow::openLinkWhenReady(const std::string &link) {
     OpenTelegramLink(link);
     return;
   }
-  auto *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(
-      Translated("Open link with which account?", "В каком аккаунте открыть ссылку?",
-                 "У якому обліковому записі відкрити посилання?").c_str(), nullptr));
+  auto *dialog = ADW_ALERT_DIALOG(adw_alert_dialog_new(Tr("contrail_open_link_account").c_str(), nullptr));
   auto choices = std::map<std::string, std::pair<int, std::weak_ptr<void>>>();
   for (const auto &account : _accounts->all()) {
     if (!account->ready()) continue;

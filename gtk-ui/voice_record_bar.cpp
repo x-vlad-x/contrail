@@ -277,10 +277,7 @@ void VoiceRecordBar::release() {
   if (g_get_monotonic_time() - _started < kMinHold) {
     // A tap: Telegram explains that the button is to be held.
     finish(false);
-    ShowToast(_touchHold ? Translated("Hold to record, release to send",
-                                    "Удерживайте для записи, отпустите для отправки",
-                                    "Утримуйте для запису, відпустіть для надсилання")
-                         : Tr("lng_record_hold_tip"));
+    ShowToast(_touchHold ? Tr("contrail_record_hold_touch") : Tr("lng_record_hold_tip"));
   } else {
     finish(true);
   }

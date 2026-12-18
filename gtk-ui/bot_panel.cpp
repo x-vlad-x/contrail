@@ -395,8 +395,7 @@ void BotPanel::refreshKeyboard() {
 // a chat need what this interface doesn't have.
 void BotPanel::keyboardTapped(const KeyboardButton &button) {
   if (button.type != api::keyboardButtonTypeText::ID) {
-    ShowToast(Translated("This button isn't supported here", "Эта кнопка здесь не поддерживается",
-                         "Ця кнопка тут не підтримується"));
+    ShowToast(Tr("contrail_bot_button_unsupported"));
     return;
   }
   _chat.sendText(button.text);

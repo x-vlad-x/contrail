@@ -191,17 +191,14 @@ std::string LiveLocationNames(const Td::Store &store, const ChatLiveLocations &l
     }
     names.push_back(name);
   }
-  if (mine) names.push_back(Translated("you", "вы", "ви"));
+  if (mine) names.push_back(Tr("contrail_live_location_you"));
   if (names.empty()) return {};
   if (names.size() == 1) return mine ? Tr("lng_from_you") : names.front();
   const auto last = names.back();
   names.pop_back();
   auto first = std::string();
   for (const auto &name : names) first += (first.empty() ? "" : ", ") + name;
-  auto result = Translated("{first} and {last}", "{first} и {last}", "{first} і {last}");
-  result.replace(result.find("{first}"), 7, first);
-  result.replace(result.find("{last}"), 6, last);
-  return result;
+  return Tr("contrail_list_and_last", {{"first", first}, {"last", last}});
 }
 
 ChatLiveBar::ChatLiveBar(MainWindow &window, Td::Store &store, Td::ChatId chat)

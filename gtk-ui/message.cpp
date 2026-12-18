@@ -540,7 +540,7 @@ void DropPicture(GtkWidget *picture) {
 
 // "12.3 / 45.6 MB · 27%"; before the first part comes (other downloads go first): waiting.
 [[nodiscard]] std::string DownloadText(std::int64_t offset, std::int64_t size) {
-  if (offset <= 0) return Translated("Waiting…", "Ожидание…", "Очікування…");
+  if (offset <= 0) return Tr("contrail_download_waiting");
   if (size <= 0) return FormatSize(offset);
   auto result = (size >= kMegabyte)   ? Tenths(offset, kMegabyte) + " / " + Tenths(size, kMegabyte) + " MB"
                 : (size >= kKilobyte) ? Tenths(offset, kKilobyte) + " / " + Tenths(size, kKilobyte) + " KB"
@@ -574,7 +574,7 @@ GtkWidget *MakeProgressRing() {
   constexpr auto kSize = 48;
   auto *ring = GTK_WIDGET(g_object_new(GTK_TYPE_DRAWING_AREA, "accessible-role", GTK_ACCESSIBLE_ROLE_PROGRESS_BAR, nullptr));
   gtk_accessible_update_property(GTK_ACCESSIBLE(ring), GTK_ACCESSIBLE_PROPERTY_LABEL,
-                                 Translated("Download", "Загрузка", "Завантаження").c_str(),
+                                 Tr("lng_sr_message_downloading").c_str(),
                                  GTK_ACCESSIBLE_PROPERTY_VALUE_MIN, 0., GTK_ACCESSIBLE_PROPERTY_VALUE_MAX, 100.,
                                  GTK_ACCESSIBLE_PROPERTY_VALUE_NOW, 0., -1);
   gtk_drawing_area_set_content_width(GTK_DRAWING_AREA(ring), kSize);
@@ -644,7 +644,7 @@ void DisableControllers(GtkWidget *widget) {
 }
 
 [[nodiscard]] std::string LoadingText() {
-  return Translated("Loading…", "Загрузка…", "Завантаження…");
+  return Tr("contrail_loading");
 }
 
 }  // namespace
@@ -812,7 +812,7 @@ void MessageWidget::describeRow(const std::string &time, const char *status) {
   auto &store = _chat.store();
   const auto chat = store.chat(_chat.chat());
   const auto broadcast = chat && chat->kind == Td::ChatKind::Channel;
-  auto label = first->data->is_outgoing_ && !broadcast ? Translated("You", "Вы", "Ви")
+  auto label = first->data->is_outgoing_ && !broadcast ? Tr("lng_from_you")
       : broadcast && chat                              ? chat->title
                                                        : SenderName(store, first->data->sender_id_.get());
   label += ": " + Td::MessagePreview(*main->data, store);
@@ -820,10 +820,10 @@ void MessageWidget::describeRow(const std::string &time, const char *status) {
   if (!time.empty()) label += ", " + time;
   if (status) {
     const auto is = [&](const char *icon) { return std::string_view(status) == icon; };
-    label += ", " + (is("dialog-error-symbolic")     ? Translated("not sent", "не отправлено", "не надіслано")
-                     : is(kClockIcon)                ? Translated("sending", "отправляется", "надсилається")
-                     : is("contrail-check-symbolic") ? Translated("sent", "отправлено", "надіслано")
-                                                     : Translated("read", "прочитано", "прочитано"));
+    label += ", " + (is("dialog-error-symbolic")     ? Tr("lng_sr_chat_failed")
+                     : is(kClockIcon)                ? Tr("lng_sr_chat_sending")
+                     : is("contrail-check-symbolic") ? Tr("lng_sr_chat_sent")
+                                                     : Tr("lng_sr_message_seen"));
   }
   if (label == _accessibleLabel) return;
   _accessibleLabel = label;
@@ -993,9 +993,7 @@ void MessageWidget::build() {
       gtk_box_append(GTK_BOX(bubble), MakeTextLabel(*richText));
     } else if (const auto widget = Cast<api::messageWidget>(ContentOf(first))) {
       // A bot's HTML page needs a web engine, tens of MiB on a phone: only its caption and where to see it.
-      auto *note = MakeTextLabel(Translated("Bot widget: open it in Telegram on another device",
-                                            "Виджет бота: откройте его в Telegram на другом устройстве",
-                                            "Віджет бота: відкрийте його в Telegram на іншому пристрої"));
+      auto *note = MakeTextLabel(Tr("contrail_bot_widget_note"));
       gtk_widget_add_css_class(note, "dim-label");
       const auto &caption = widget->caption_;
       auto *text = (caption && !caption->text_.empty()) ? MakeTextLabel(*caption) : nullptr;
@@ -2016,7 +2014,7 @@ void MessageWidget::updateStatus(Cell &cell, const Td::File &file) {
       text = DownloadText(file.downloaded, file.size);
       if (_chat.opensWhenLoaded(file.id)) {
         text += "\n";
-        text += Translated("Opens when downloaded", "Откроется после загрузки", "Відкриється після завантаження");
+        text += Tr("contrail_opens_when_downloaded");
       }
     }
   } else if (downloading || sending) {

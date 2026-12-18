@@ -265,8 +265,8 @@ void UpdatePlay(Viewer &viewer) {
   gtk_button_set_icon_name(GTK_BUTTON(viewer.play), playing ? "media-playback-pause-symbolic"
                                                     : ended ? "media-playlist-repeat-symbolic"
                                                             : "media-playback-start-symbolic");
-  gtk_widget_set_tooltip_text(viewer.play, playing ? Translated("Pause", "Пауза", "Пауза").c_str()
-                                                   : Translated("Play", "Воспроизвести", "Відтворити").c_str());
+  gtk_widget_set_tooltip_text(viewer.play, playing ? Tr("contrail_viewer_pause").c_str()
+                                                   : Tr("contrail_viewer_play").c_str());
 }
 
 void UpdatePanels(Viewer &viewer) {
@@ -735,7 +735,7 @@ void MakePage(Viewer &viewer) {
     chat.showAt(id);
   });
   viewer.external = MakeIconButton("document-open-symbolic",
-      Translated("Open in another app", "Открыть в другом приложении", "Відкрити в іншій програмі").c_str(), "flat");
+      Tr("contrail_viewer_open_external").c_str(), "flat");
   gtk_box_append(GTK_BOX(viewer.top), viewer.external);
   OnClicked(viewer.external, [&viewer] {
     const auto path = CompletePath(viewer, viewer.media().video);
@@ -781,10 +781,10 @@ void MakePage(Viewer &viewer) {
     OnClicked(button, [&viewer, direction] { Move(viewer, direction); });
     return button;
   };
-  viewer.previous = arrow("go-previous-symbolic", Translated("Previous", "Предыдущее", "Попереднє").c_str(), -1, GTK_ALIGN_START);
-  viewer.next = arrow("go-next-symbolic", Translated("Next", "Следующее", "Наступне").c_str(), 1, GTK_ALIGN_END);
+  viewer.previous = arrow("go-previous-symbolic", Tr("contrail_viewer_previous").c_str(), -1, GTK_ALIGN_START);
+  viewer.next = arrow("go-next-symbolic", Tr("contrail_viewer_next").c_str(), 1, GTK_ALIGN_END);
 
-  viewer.play = MakeIconButton("media-playback-start-symbolic", Translated("Play", "Воспроизвести", "Відтворити").c_str(), "circular");
+  viewer.play = MakeIconButton("media-playback-start-symbolic", Tr("contrail_viewer_play").c_str(), "circular");
   gtk_widget_add_css_class(viewer.play, "viewer-play");
   gtk_widget_set_visible(viewer.play, FALSE);
   overlay(viewer.play, GTK_ALIGN_CENTER, GTK_ALIGN_CENTER);
@@ -810,7 +810,7 @@ void MakePage(Viewer &viewer) {
   gtk_widget_set_visible(viewer.progress, FALSE);
   gtk_widget_set_margin_top(viewer.progress, 64);
   overlay(viewer.progress, GTK_ALIGN_CENTER, GTK_ALIGN_CENTER);
-  viewer.error = gtk_label_new(Translated("Couldn't open media", "Не удалось открыть медиа", "Не вдалося відкрити медіа").c_str());
+  viewer.error = gtk_label_new(Tr("contrail_viewer_error").c_str());
   gtk_widget_add_css_class(viewer.error, "viewer-panel");
   overlay(viewer.error, GTK_ALIGN_CENTER, GTK_ALIGN_CENTER);
 

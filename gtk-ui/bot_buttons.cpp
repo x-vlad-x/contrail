@@ -121,8 +121,7 @@ void LoginUrl(ChatView &chat, std::int64_t message, const api::inlineKeyboardBut
 }
 
 void Unsupported() {
-  ShowToast(Translated("This button isn't supported here", "Эта кнопка здесь не поддерживается",
-                       "Ця кнопка тут не підтримується"));
+  ShowToast(Tr("contrail_bot_button_unsupported"));
 }
 
 // What a tap does; empty for a button that does nothing here (it is shown insensitive).

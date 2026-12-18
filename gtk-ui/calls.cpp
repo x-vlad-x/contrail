@@ -38,9 +38,9 @@ const char *OutputIcon(OutputKind kind) {
 std::string OutputName(const AudioRoute::Output &output) {
   if (!output.name.empty()) return output.name;
   switch (output.kind) {
-    case OutputKind::Earpiece: return Translated("Phone", "Телефон", "Телефон");
-    case OutputKind::Speaker: return Translated("Speaker", "Динамик", "Гучномовець");
-    default: return Translated("Headphones", "Наушники", "Навушники");
+    case OutputKind::Earpiece: return Tr("contrail_call_output_phone");
+    case OutputKind::Speaker: return Tr("contrail_call_output_speaker");
+    default: return Tr("contrail_call_output_headphones");
   }
 }
 
@@ -54,8 +54,7 @@ std::string CallErrorText(const std::string &error, const std::string &user) {
   }
   if (error == "Call connection failed.") return Tr("lng_call_status_failed");
   if (error == "This build has no call media support.") {
-    return Translated("This build has no call support.", "В этой сборке нет поддержки звонков.",
-        "У цій збірці немає підтримки дзвінків.");
+    return Tr("contrail_call_unsupported_build");
   }
   return error;
 }
@@ -577,7 +576,7 @@ std::string CallView::accountName() const {
   for (const auto &account : accounts->all()) {
     if (&account->store() != &_store) continue;
     const auto &display = account->display().name;
-    return Translated("Account: ", "Аккаунт: ", "Обліковий запис: ") + (display.empty() ? account->name() : display);
+    return Tr("contrail_call_account", {{"account", display.empty() ? account->name() : display}});
   }
   return {};
 }

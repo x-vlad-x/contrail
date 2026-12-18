@@ -186,12 +186,11 @@ void Accounts::activate(Account &account) {
 bool Accounts::add() {
   // Said rather than nothing happening (the entry points are hidden at the limit; the debug command isn't).
   if (!canAdd()) {
-    ShowToast(Translated("No more accounts can be added", "Больше аккаунтов добавить нельзя",
-                         "Досягнуто межі облікових записів"));
+    ShowToast(Tr("contrail_accounts_limit"));
     return false;
   }
   if (_active && !_active->everReady()) {
-    ShowToast(Translated("Finish signing in first", "Сначала завершите вход", "Спершу завершіть вхід"));
+    ShowToast(Tr("contrail_accounts_finish_login"));
     return false;
   }
   later([this] {
@@ -281,7 +280,7 @@ bool Accounts::inCall(int slot) const {
 
 void Accounts::duplicate(Account &account, const Account &existing) {
   g_message("accounts: slot %d is the user of slot %d, signed out again", account.slot(), existing.slot());
-  ShowToast(Translated("This account is already added", "Этот аккаунт уже добавлен", "Цей обліковий запис уже додано"));
+  ShowToast(Tr("contrail_accounts_duplicate"));
   account._added = false;
   _duplicateSlot = account.slot();
   _previousSlot = existing.slot();
@@ -319,8 +318,8 @@ void Accounts::closed(Account &account, bool lost) {
       // Said when it was found out.
     } else if (wasActive && !only && _active && _active->everReady()) {
       // Which account is shown now, after logging out of the one that was (UX-085).
-      ShowToast(Translated("Logged out. Now: ", "Вы вышли. Открыт аккаунт: ", "Ви вийшли. Відкрито: ")
-                + (_active->display().name.empty() ? _active->name() : _active->display().name));
+      ShowToast(Tr("contrail_accounts_logged_out_now",
+                   {{"account", _active->display().name.empty() ? _active->name() : _active->display().name}}));
     }
   });
 }
