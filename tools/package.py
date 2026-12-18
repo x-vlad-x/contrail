@@ -30,6 +30,8 @@ import subprocess
 import tarfile
 import time
 
+import build_inputs_lock
+
 ROOT = Path(__file__).resolve().parents[1]
 # The flavour's names (configure()): the application ID, the package and command name, the start of file names.
 FLAVOURS = {
@@ -226,8 +228,9 @@ def static_notices(args, doc):
             raise RuntimeError(f"No license files found for the statically linked {name}")
     (target / "sources.json").write_text(json.dumps({name: manifest[name] for name in STATIC_LIBRARIES},
                                                    indent=2, sort_keys=True) + "\n")
-    tgcalls = Path(os.environ.get("TGCALLS_DIR", ROOT / "deps-tgcalls")).resolve()
-    (target / "tgcalls").mkdir()
+    tgcalls = Path(os.environ.get("TGCALLS_DIR") or ROOT / "deps-tgcalls").resolve()
+    build_inputs_lock.verify_tgcalls(tgcalls)
+    (target / "tgcalls").mkdir(exist_ok=True)
     shutil.copy2(tgcalls / "LICENSE", target / "tgcalls/LICENSE")
     return True
 

@@ -66,6 +66,7 @@ export CONTAINER_ENGINE="$ENGINE"
 TD_MOUNT=()
 if [[ $TD_DIR != "$ROOT/deps-td" ]]; then
   [[ -d $TD_DIR ]] || die "TD_DIR is not a directory: $TD_DIR"
+  [[ $TD_DIR != *[:\;]* && $TD_DIR != *$'\n'* ]] || die "TD_DIR contains unsupported path character: $TD_DIR"
   TD_MOUNT=(-v "$TD_DIR:/src/deps-td:z")
   export CONTRAIL_EXTRA_MOUNTS="$TD_DIR:/src/deps-td"
 fi
@@ -92,8 +93,11 @@ else
 fi
 EXTRA_MOUNTS=()
 add_mount() {  # add_mount <host> <container>
-  EXTRA_MOUNTS+=(-v "$1:$2:z")
-  CONTRAIL_EXTRA_MOUNTS="${CONTRAIL_EXTRA_MOUNTS:+$CONTRAIL_EXTRA_MOUNTS;}$1:$2"
+  local host=$1 container=$2
+  [[ $host != *[:\;]* && $host != *$'\n'* ]] || die "Mount host path contains unsupported character: $host"
+  [[ $container != *[:\;]* && $container != *$'\n'* ]] || die "Mount container path contains unsupported character: $container"
+  EXTRA_MOUNTS+=(-v "$host:$container:z")
+  CONTRAIL_EXTRA_MOUNTS="${CONTRAIL_EXTRA_MOUNTS:+$CONTRAIL_EXTRA_MOUNTS;}$host:$container"
 }
 TGCALLS=/src/deps-tgcalls
 if [[ $CALLS != OFF && -z $ONLY ]]; then

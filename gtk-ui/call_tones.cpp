@@ -10,10 +10,16 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <mutex>
 #include <numbers>
 #include <span>
+#include <string>
 #include <thread>
+#include <utility>
+#include <vector>
 
 namespace Contrail::Calls {
 namespace {
@@ -22,10 +28,12 @@ constexpr double kTwoPi = 2.0 * std::numbers::pi;
 void AddBurst(std::vector<std::int16_t> &pcm, double startSec, double durationSec,
               std::span<const std::pair<double, double>> partials, double attackSec, double releaseSec,
               double decayRate = 0.0) {
+  if (!std::isfinite(startSec) || !std::isfinite(durationSec) || durationSec <= 0.0) return;
   const auto totalFrames = pcm.size() / 2;
-  const auto startFrame = std::min<std::size_t>(totalFrames, std::size_t(std::llround(startSec * kToneSampleRate)));
+  const auto startFrame =
+      std::min<std::size_t>(totalFrames, std::size_t(std::llround(std::max(0.0, startSec) * kToneSampleRate)));
   const auto lengthFrames = std::size_t(std::llround(durationSec * kToneSampleRate));
-  const auto endFrame = std::min(totalFrames, startFrame + lengthFrames);
+  const auto endFrame = startFrame + std::min(totalFrames - startFrame, lengthFrames);
   const auto attackFrames = std::max<double>(1.0, attackSec * kToneSampleRate);
   const auto releaseFrames = std::max<double>(1.0, releaseSec * kToneSampleRate);
 
@@ -47,7 +55,8 @@ void AddBurst(std::vector<std::int16_t> &pcm, double startSec, double durationSe
     for (const auto &[freq, amp] : partials) {
       value += amp * std::sin(kTwoPi * freq * timeSec);
     }
-    const auto sample = std::clamp<double>(pcm[frame * 2] + value * envelope * 32767.0, -32767.0, 32767.0);
+    const auto raw = pcm[frame * 2] + value * envelope * 32767.0;
+    const auto sample = std::isfinite(raw) ? std::clamp<double>(raw, -32767.0, 32767.0) : 0.0;
     const auto quantized = static_cast<std::int16_t>(std::llround(sample));
     pcm[frame * 2] = quantized;
     pcm[frame * 2 + 1] = quantized;
@@ -55,6 +64,7 @@ void AddBurst(std::vector<std::int16_t> &pcm, double startSec, double durationSe
 }
 
 std::vector<std::int16_t> AllocateStereoSeconds(double seconds) {
+  if (!std::isfinite(seconds) || seconds <= 0.0) return {};
   return std::vector<std::int16_t>(std::size_t(std::llround(seconds * kToneSampleRate)) * 2, 0);
 }
 

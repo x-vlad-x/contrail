@@ -4,6 +4,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <utility>
 #include <vector>
 
 using Contrail::Calls::DecodeCallTone;
@@ -22,6 +26,7 @@ int PeakAmplitude(const std::vector<std::int16_t> &pcm) {
 
 int main() {
   g_assert_true(DecodeCallTone(Tone::None).empty());
+  g_assert_true(DecodeCallTone(static_cast<Tone>(999)).empty());
 
   std::vector<std::vector<std::int16_t>> decoded;
   for (const auto tone : {Tone::Incoming, Tone::Outgoing, Tone::Connecting, Tone::Ended, Tone::Busy}) {
