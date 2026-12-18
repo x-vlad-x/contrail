@@ -24,7 +24,7 @@ jobs:
   tdlib:
     name: TDLib
     runs-on: ubuntu-24.04
-    container: docker.io/library/debian:trixie-20261005
+    container: docker.io/library/debian:trixie-20261005@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5
     outputs:
       key: ${{ steps.key.outputs.key }}
     steps:
@@ -32,14 +32,15 @@ jobs:
         run: |
           apt-get update
           DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build gperf git ca-certificates libssl-dev zlib1g-dev
+            build-essential cmake ninja-build gperf git ca-certificates python3 libssl-dev zlib1g-dev
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # TDLib's pinned commit, the rest of build-env/build-tdlib.sh (its flags) and the image above decide the build.
+      # TDLib's pinned commit, build-env/build-tdlib.sh (its flags) and the image above decide the build.
       - id: key
         name: Cache key
         run: |
-          commit=$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' build-env/build-tdlib.sh)
-          echo "key=tdlib-x86_64-$commit-${{ hashFiles('build-env/build-tdlib.sh') }}-trixie-20261005" >> "$GITHUB_OUTPUT"
+          commit=$(python3 tools/build_inputs_lock.py get tdlib.commit)
+          digest=$(python3 tools/build_inputs_lock.py get images.debian_trixie.digest)
+          echo "key=tdlib-x86_64-$commit-${{ hashFiles('build-env/build-tdlib.sh', 'build-env/build-inputs.lock.json') }}-${digest#sha256:}" >> "$GITHUB_OUTPUT"
       - id: cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -64,7 +65,7 @@ jobs:
     name: ${{ matrix.sanitize == 'ON' && 'Tests with ASan and UBSan' || 'Tests and the UI suite' }}
     needs: tdlib
     runs-on: ubuntu-24.04
-    container: docker.io/library/debian:trixie-20261005
+    container: docker.io/library/debian:trixie-20261005@sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5
     strategy:
       fail-fast: false
       matrix:
@@ -119,3 +120,12 @@ jobs:
           name: ui-suite
           path: ui-work
           if-no-files-found: ignore
+
+  build-inputs:
+    name: Build inputs lock file
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Regenerate lock file and check for drift
+        run: python3 tools/build_inputs_lock.py check

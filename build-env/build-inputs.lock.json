@@ -1,0 +1,72 @@
+{
+  "ffmpeg": {
+    "debian_version": "7:7.1.6-0+deb13u1",
+    "files": {
+      "ffmpeg_7.1.6-0+deb13u1.debian.tar.xz": "9504822e5a1caadce53df763f24f4a9c0bf6b3b8b8832339cda0ba01fef7d860",
+      "ffmpeg_7.1.6-0+deb13u1.dsc": "fe268b2428ac75e082984ddb426dc142651c695a5191d6afa50d4e7a87219042",
+      "ffmpeg_7.1.6.orig.tar.xz": "d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f"
+    },
+    "url": "https://snapshot.debian.org/archive/debian-security/20261210T000000Z/pool/updates/main/f/ffmpeg",
+    "version": "7.1.6"
+  },
+  "images": {
+    "debian_testing": {
+      "digest": "sha256:d671983fe9e0d185db24542fb93cd9a006fa9d014ae52d6741061b69c8f42be7",
+      "ref": "docker.io/library/debian:testing-20260610"
+    },
+    "debian_trixie": {
+      "digest": "sha256:913f6706df59a68922d1dd08f78c2476560a8d367897200a6005b00e5f67c2d5",
+      "ref": "docker.io/library/debian:trixie-20261005"
+    }
+  },
+  "rnnoise": {
+    "commit": "904a876dce1f9ab8860c0a5000ed151f9f6eef58",
+    "model": {
+      "name": "rnnoise_data-0b50c45.tar.gz",
+      "sha256": "4ac81c5c0884ec4bd5907026aaae16209b7b76cd9d7f71af582094a2f98f4b43",
+      "url": "https://media.xiph.org/rnnoise/models/rnnoise_data-0b50c45.tar.gz",
+      "version": "0b50c45"
+    },
+    "tag": "v0.2",
+    "url": "https://github.com/xiph/rnnoise.git"
+  },
+  "tdesktop": {
+    "call_sounds": {
+      "call_busy.mp3": "8a0e8892c526ae1cf217942e216158394b2ed1669a300b9617d72cb6d887284c",
+      "call_connect.mp3": "55c2971ea069fa44e585b164993e85361a177e4835702b7fbcc184cde5ca555d",
+      "call_end.mp3": "182d87848a26c752e263d306d77dab96550aaf15e4ee47b01baad655ef72a511",
+      "call_incoming.mp3": "4947040b18cb04625bbac3d649873173dd3ec2dcf8cb5fb0bb6fde6cd94e6097",
+      "call_outgoing.mp3": "188c54ce60d9f52a9fdf5ccca5e6a0936905d4e0c9d2cc119d06595d6ad9c478"
+    },
+    "commit": "5c674f1f6a0f6ace55b67f8bc295138680fe588b",
+    "lang_strings": {
+      "path": "Telegram/Resources/langs/lang.strings",
+      "sha256": "064b380e46a639bc4eefb9667a2e7c7d6e87d63f8ac3d5437c92b8cccaf8a132"
+    },
+    "tag": "v7.3.3",
+    "tgcalls": {
+      "commit": "1c236c09f8d8569fead14bd68000618a52051225",
+      "path": "Telegram/ThirdParty/tgcalls",
+      "url": "https://github.com/TelegramMessenger/tgcalls.git"
+    },
+    "url": "https://github.com/telegramdesktop/tdesktop.git"
+  },
+  "tdlib": {
+    "commit": "13dc0eb1222c037858df722cb0141ec436bb23b2",
+    "url": "https://github.com/tdlib/td.git",
+    "version": "1.8.72"
+  },
+  "tg_owt": {
+    "commit": "07fb35bc33b3e79125a1beab7690e830f183f5d8",
+    "submodules": {
+      "src/third_party/abseil-cpp": "d7aaad83b488fd62bd51c81ecf16cd938532cc0a",
+      "src/third_party/crc32c/src": "21fc8ef30415a635e7351ffa0e5d5367943d4a94",
+      "src/third_party/crc32c/src/third_party/benchmark": "e991355c02b93fe17713efe04cbc2e278e00fdbd",
+      "src/third_party/crc32c/src/third_party/glog": "56523194b3ce1212414c93d55f31832e94677f55",
+      "src/third_party/crc32c/src/third_party/googletest": "3b49be074d5c1340eeb447e6a8e78427051e675a",
+      "src/third_party/libsrtp": "a566a9cfcd619e8327784aa7cff4a1276dc1e895",
+      "src/third_party/libyuv": "04821d1e7d60845525e8db55c7bcd41ef5be9406"
+    },
+    "url": "https://github.com/desktop-app/tg_owt.git"
+  }
+}

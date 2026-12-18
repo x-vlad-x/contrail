@@ -7,7 +7,8 @@
 set -euo pipefail
 cd /src
 ARCH=${1:?usage: $0 aarch64|x86_64}
-COMMIT=13dc0eb  # TDLib 1.8.72. Updating it is a step of its own: td_api changes between commits.
+TDLIB_URL=$(python3 /src/tools/build_inputs_lock.py get tdlib.url)
+COMMIT=$(python3 /src/tools/build_inputs_lock.py get tdlib.commit)  # Updating it is a step of its own: td_api changes between commits.
 JOBS=${JOBS:-$(nproc)}
 ROOT=/src/deps-td
 SRC=$ROOT/src
@@ -15,12 +16,13 @@ OUT=${TDLIB_OUT:-$ROOT/$ARCH}
 FLAGS="-ffunction-sections -fdata-sections"
 
 if [[ ! -d $SRC/.git ]]; then
-  git clone --filter=blob:none https://github.com/tdlib/td.git "$SRC"
+  git clone --filter=blob:none "$TDLIB_URL" "$SRC"
 fi
-if [[ $(git -C "$SRC" rev-parse --short=7 HEAD) != "$COMMIT" ]]; then
-  git -C "$SRC" fetch origin
+if [[ $(git -C "$SRC" rev-parse HEAD) != "$COMMIT" ]]; then
+  git -C "$SRC" cat-file -e "$COMMIT^{commit}" 2>/dev/null || git -C "$SRC" fetch origin "$COMMIT"
   git -C "$SRC" checkout -q "$COMMIT"
 fi
+[[ $(git -C "$SRC" rev-parse HEAD) == "$COMMIT" ]]
 
 # TDLib generates sources with programs it builds itself: those run on the build machine.
 if [[ ! -f $ROOT/host/.done-$COMMIT ]]; then

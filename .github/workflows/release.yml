@@ -17,7 +17,7 @@ on:
     tags: ['v*']
     branches: [main]
     paths: ['build-env/**', 'patches/**', 'tools/build-packages.sh', 'tools/fetch-tdesktop.sh',
-            '.github/workflows/release.yml']
+            'tools/build_inputs_lock.py', '.github/workflows/release.yml']
   workflow_dispatch:
     inputs:
       test_api:
@@ -84,16 +84,18 @@ jobs:
           echo "::add-mask::$TELEGRAM_API_HASH"
           [[ $TELEGRAM_API_ID =~ ^[0-9]+$ && $TELEGRAM_API_HASH =~ ^[0-9a-f]{32}$ ]] ||
             { echo "::error::Malformed Telegram API credentials (TELEGRAM_API_ID: digits, TELEGRAM_API_HASH: 32 hex digits)"; exit 1; }
+      - name: Verify build inputs
+        run: python3 tools/build_inputs_lock.py verify-repo
       - id: keys
         name: Cache keys
         # What decides each build: the recipe, the pinned commits, and for WebRTC Telegram Desktop's release tag.
         run: |
-          tdlib=$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' build-env/build-tdlib.sh)
-          tdesktop=$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' tools/fetch-tdesktop.sh)
-          [[ $tdlib =~ ^[0-9a-f]{7,40}$ && $tdesktop =~ ^[0-9a-f]{40}$ ]] ||
-            { echo "::error::No pinned commit in build-env/build-tdlib.sh or tools/fetch-tdesktop.sh"; exit 1; }
-          echo "deps=deps-aarch64-trixie-$tdesktop-${{ hashFiles('build-env/build-deps.sh', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake', 'patches/**') }}" >> "$GITHUB_OUTPUT"
-          echo "tdlib=tdlib-aarch64-$tdlib-${{ hashFiles('build-env/build-tdlib.sh', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake') }}" >> "$GITHUB_OUTPUT"
+          tdlib=$(python3 tools/build_inputs_lock.py get tdlib.commit)
+          tdesktop=$(python3 tools/build_inputs_lock.py get tdesktop.commit)
+          [[ $tdlib =~ ^[0-9a-f]{40}$ && $tdesktop =~ ^[0-9a-f]{40}$ ]] ||
+            { echo "::error::No pinned commit in build-env/build-inputs.lock.json"; exit 1; }
+          echo "deps=deps-aarch64-trixie-$tdesktop-${{ hashFiles('build-env/build-deps.sh', 'build-env/build-inputs.lock.json', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake', 'patches/**') }}" >> "$GITHUB_OUTPUT"
+          echo "tdlib=tdlib-aarch64-$tdlib-${{ hashFiles('build-env/build-tdlib.sh', 'build-env/build-inputs.lock.json', 'build-env/Containerfile.arm64', 'build-env/aarch64-toolchain.cmake') }}" >> "$GITHUB_OUTPUT"
 
   deps:
     name: WebRTC, rnnoise and FFmpeg for calls

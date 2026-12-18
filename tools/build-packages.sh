@@ -11,7 +11,7 @@
 # ("Contrail TDLib", io.github.x_vlad_x.Contrail.Devel, the package contrail-td); CONTRAIL_FLAVOUR=stable makes it
 # under Contrail's own ID and names. Only the test version has the debug actions and the scripted transport
 # (CONTRAIL_DEBUG, CONTRAIL_SCENARIO; tools/smoke-test.sh drives it with them): the release leaves them out.
-# TDLib is pinned in build-env/build-tdlib.sh; its sources are in deps-td/src (cloned there when missing; TD_DIR
+# TDLib is pinned in build-env/build-inputs.lock.json; its sources are in deps-td/src (cloned there when missing; TD_DIR
 # names another deps-td, for example the main checkout's from a git worktree). It is built in the package
 # container, into deps-td-pkg/.
 #
@@ -47,7 +47,7 @@ case "$FLAVOUR" in
   stable) APP_ID=io.github.x_vlad_x.Contrail APP_NAME=Contrail DATA_NAME=contrail-data/td COMMAND=contrail TEST_HOOKS=OFF ;;
   *) echo "CONTRAIL_FLAVOUR is devel or stable" >&2; exit 2 ;;
 esac
-TDLIB_COMMIT=$(sed -n 's/^COMMIT=\([0-9a-f]*\).*/\1/p' build-env/build-tdlib.sh)
+TDLIB_COMMIT=$(python3 tools/build_inputs_lock.py get tdlib.commit)
 TD_DIR="$(realpath -m "${TD_DIR:-$ROOT/deps-td}")"
 JOBS="${CONTRAIL_JOBS:-$(nproc)}"
 
@@ -89,8 +89,11 @@ if [[ $TDESKTOP != "$ROOT/tdesktop" ]]; then
   add_mount "$TDESKTOP" "$TDESKTOP"
   TGCALLS=$TDESKTOP/Telegram/ThirdParty/tgcalls
 fi
-[[ -f $TDESKTOP/Telegram/ThirdParty/tgcalls/tgcalls/Instance.cpp || $CALLS == OFF || $ONLY == tdlib ]] ||
-  die "tdesktop/ has no tgcalls: check out Telegram Desktop there (git submodule update --init --recursive)"
+if [[ $CALLS != OFF && $ONLY != tdlib ]]; then
+  [[ -f $TDESKTOP/Telegram/ThirdParty/tgcalls/tgcalls/Instance.cpp ]] ||
+    die "tdesktop/ has no tgcalls: check out Telegram Desktop there (tools/fetch-tdesktop.sh)"
+  python3 tools/build_inputs_lock.py verify-tdesktop "$TDESKTOP"
+fi
 DEPS="deps-aarch64-trixie"
 mkdir -p "$DEPS_ROOT/$DEPS"
 [[ $DEPS_ROOT != "$ROOT" ]] && add_mount "$DEPS_ROOT/$DEPS" "/src/$DEPS"

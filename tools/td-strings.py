@@ -5,22 +5,32 @@ They are what a first start without a network shows. Run it when a new key appea
     tools/td-strings.py [path/to/lang.strings]
 Every key listed is also what the program asks TDLib for in the user's language.
 """
+import hashlib
+import json
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SOURCE = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "tdesktop/Telegram/Resources/langs/lang.strings"
+DEFAULT_SOURCE = ROOT / "tdesktop/Telegram/Resources/langs/lang.strings"
+SOURCE = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else DEFAULT_SOURCE
 OUTPUT = ROOT / "gtk-ui/td/strings_en.inc"
+LOCK = ROOT / "build-env/build-inputs.lock.json"
 
 
 def main() -> None:
+    raw = SOURCE.read_bytes()
+    if SOURCE.resolve() == DEFAULT_SOURCE.resolve():
+        expected = json.loads(LOCK.read_text(encoding="utf-8"))["tdesktop"]["lang_strings"]["sha256"]
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest != expected:
+            raise SystemExit(f"{SOURCE} SHA-256 mismatch: got {digest}, expected {expected}")
     used = set()
     for path in ROOT.joinpath("gtk-ui").rglob("*"):
         if path.suffix in {".cpp", ".hpp"}:
             used.update(re.findall(r'\blng_[a-z0-9_]+', path.read_text(encoding="utf-8")))
     known: dict[str, dict[str, str]] = {}
-    for key, form, value in re.findall(r'^"(lng_[a-z0-9_]+)(#\w+)?"\s*=\s*"((?:[^"\\]|\\.)*)";', SOURCE.read_text(encoding="utf-8"), re.M):
+    for key, form, value in re.findall(r'^"(lng_[a-z0-9_]+)(#\w+)?"\s*=\s*"((?:[^"\\]|\\.)*)";', raw.decode("utf-8"), re.M):
         known.setdefault(key, {})[form.lstrip("#") or "value"] = value
     missing = sorted(key for key in used if key not in known)
     if missing:

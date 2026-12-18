@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Runs inside the build container. Builds the call libraries that the container's Debian doesn't package
-# (rnnoise, tg_owt) and, for release packages, Contrail's small FFmpeg. The commits for rnnoise and tg_owt
-# are taken from tdesktop's Telegram/build/docker/centos_env/Dockerfile. Each library is rebuilt only when
-# its commit changes.
+# (rnnoise, tg_owt) and, for release packages, Contrail's small FFmpeg. Their exact commits, models, and
+# source archive hashes are pinned in build-env/build-inputs.lock.json. Each library is rebuilt only when
+# its pin changes.
 #
 #   build-deps.sh [aarch64|x86_64]       (default: aarch64, cross-compiled)
 #
@@ -18,24 +18,19 @@ case "$ARCH" in
   *) echo "Unknown architecture: $ARCH" >&2; exit 1 ;;
 esac
 SRC=/src/tdesktop
-DOCKERFILE=$SRC/Telegram/build/docker/centos_env/Dockerfile
 DEPS=${CONTRAIL_DEPS:-/src/deps-$ARCH}
 PREFIX=$DEPS/prefix
 SOURCES=$DEPS/sources
 TOOLCHAIN=/src/build-env/$ARCH-toolchain.cmake
 JOBS=${CONTRAIL_JOBS:-$(nproc)}
 mkdir -p "$DEPS" "$PREFIX" "$SOURCES"
-export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$SRC" log -1 --format=%ct)}
+if [[ -e $SRC/.git ]]; then
+  export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C "$SRC" log -1 --format=%ct)}
+else
+  export SOURCE_DATE_EPOCH=${SOURCE_DATE_EPOCH:-$(git -C /src log -1 --format=%ct)}
+fi
 
-# commit_of <repo url fragment>: the commit fetched after "git remote add origin <url>".
-commit_of() {
-  awk -v repo="$1" '$0 ~ "remote add origin .*" repo {found=1; next}
-                    found && /git fetch --depth=1 origin/ {print $NF; exit}' "$DOCKERFILE"
-}
-# tag_of <repo url fragment>: the tag of "git clone -b <tag> ... <url>".
-tag_of() {
-  awk -v repo="$1" '$0 ~ "git clone -b .*" repo {for (i = 1; i < NF; i++) if ($i == "-b") print $(i + 1); exit}' "$DOCKERFILE"
-}
+lock_get() { python3 /src/tools/build_inputs_lock.py get "$1"; }
 
 fetch() {  # fetch <dir> <url> <commit or tag>
   rm -rf "$1"
@@ -76,26 +71,30 @@ done_marker() { echo "$DEPS/.$1-$2"; }
 built() { [[ -e $(done_marker "$1" "$2") && -e $SOURCES/$3.tar.xz ]]; }
 
 # --- rnnoise -------------------------------------------------------------------
-RNNOISE=$(tag_of xiph/rnnoise.git)
-if ! built rnnoise "$RNNOISE" rnnoise; then
-  echo "==> rnnoise $RNNOISE"
-  fetch "$DEPS/rnnoise" https://github.com/xiph/rnnoise.git "refs/tags/$RNNOISE"
-  # autogen.sh downloads the neural network model with wget: curl does the same here. The model is part of
-  # the kept source.
-  mkdir -p "$DEPS/bin"
-  printf '#!/bin/sh\nexec curl -fsSL -O "$@"\n' > "$DEPS/bin/wget"
-  chmod +x "$DEPS/bin/wget"
-  (cd "$DEPS/rnnoise" && PATH="$DEPS/bin:$PATH" ./download_model.sh >/dev/null)
+RNNOISE_URL=$(lock_get rnnoise.url)
+RNNOISE_COMMIT=$(lock_get rnnoise.commit)
+RNNOISE_MODEL_NAME=$(lock_get rnnoise.model.name)
+RNNOISE_MODEL_URL=$(lock_get rnnoise.model.url)
+RNNOISE_MODEL_SHA256=$(lock_get rnnoise.model.sha256)
+RNNOISE_ID="$RNNOISE_COMMIT-${RNNOISE_MODEL_SHA256:0:12}"
+if ! built rnnoise "$RNNOISE_ID" rnnoise; then
+  echo "==> rnnoise $RNNOISE_COMMIT"
+  fetch "$DEPS/rnnoise" "$RNNOISE_URL" "$RNNOISE_COMMIT"
+  [[ $(git -C "$DEPS/rnnoise" rev-parse HEAD) == "$RNNOISE_COMMIT" ]]
+  # Download and verify the pinned neural network model archive directly rather than via autogen.sh/wget.
+  curl -fsSL -o "$DEPS/rnnoise/$RNNOISE_MODEL_NAME" "$RNNOISE_MODEL_URL"
+  echo "$RNNOISE_MODEL_SHA256  $DEPS/rnnoise/$RNNOISE_MODEL_NAME" | sha256sum -c --quiet
+  tar -C "$DEPS/rnnoise" -xomf "$DEPS/rnnoise/$RNNOISE_MODEL_NAME"
   # v0.2's NEON code (aarch64) includes Opus's os_support.h, which isn't in the repository.
   printf '#ifndef OS_SUPPORT_H\n#define OS_SUPPORT_H\n#include <string.h>\n#include "common.h"\n#define OPUS_CLEAR(dst, n) (memset((dst), 0, (n)*sizeof(*(dst))))\n#define OPUS_COPY(dst, src, n) (memcpy((dst), (src), (n)*sizeof(*(dst))))\n#endif\n' \
     > "$DEPS/rnnoise/src/os_support.h"
-  keep_source rnnoise "$DEPS/rnnoise" https://github.com/xiph/rnnoise.git "$RNNOISE"
+  keep_source rnnoise "$DEPS/rnnoise" "$RNNOISE_URL" "$RNNOISE_COMMIT"
   (cd "$DEPS/rnnoise" && autoreconf -isf >/dev/null 2>&1 \
      && ./configure -q --host=$TRIPLE --prefix="$PREFIX" --enable-static --disable-shared \
           --disable-examples --disable-doc \
      && make -s -j"$JOBS" >/dev/null && make -s install >/dev/null)
   rm -rf "$DEPS/rnnoise" "$DEPS"/.rnnoise-*
-  touch "$(done_marker rnnoise "$RNNOISE")"
+  touch "$(done_marker rnnoise "$RNNOISE_ID")"
 fi
 
 # --- FFmpeg (release packages) ----------------------------------------------------
@@ -108,14 +107,10 @@ fi
 # development build for the phone uses the phone's own FFmpeg.
 # 7.1.6 (DSA-6684-1) carries security fixes for the demuxers and decoders that read other people's media. Before a
 # release, compare it with the newest trixie-security upload (tests/test_release_assets.py checks the pins agree).
-FFMPEG_VERSION=7.1.6
-FFMPEG_DEBIAN=7:7.1.6-0+deb13u1
-FFMPEG_URL=https://snapshot.debian.org/archive/debian-security/20261210T000000Z/pool/updates/main/f/ffmpeg
-FFMPEG_FILES=(
-  "ffmpeg_7.1.6-0+deb13u1.dsc fe268b2428ac75e082984ddb426dc142651c695a5191d6afa50d4e7a87219042"
-  "ffmpeg_7.1.6.orig.tar.xz d1406dea139dba8b99409d78222272fe25fe30cc5dad7e11c70874f45e4ed17f"
-  "ffmpeg_7.1.6-0+deb13u1.debian.tar.xz 9504822e5a1caadce53df763f24f4a9c0bf6b3b8b8832339cda0ba01fef7d860"
-)
+FFMPEG_VERSION=$(lock_get ffmpeg.version)
+FFMPEG_DEBIAN=$(lock_get ffmpeg.debian_version)
+FFMPEG_URL=$(lock_get ffmpeg.url)
+mapfile -t FFMPEG_FILES < <(python3 /src/tools/build_inputs_lock.py ffmpeg-files)
 FFMPEG_CONFIG=(
   --disable-autodetect --disable-everything --disable-programs --disable-doc --disable-debug
   --disable-avdevice --disable-postproc --disable-network --enable-shared --disable-static --enable-pic
@@ -189,16 +184,19 @@ fi
 
 # --- tg_owt ------------------------------------------------------------------
 # With Contrail's fixes (patches/tg_owt/), part of the kept source; changing them rebuilds it.
-TG_OWT=$(commit_of desktop-app/tg_owt.git)
+TG_OWT_URL=$(lock_get tg_owt.url)
+TG_OWT=$(lock_get tg_owt.commit)
 TG_OWT_PATCHES=$(cat /src/patches/tg_owt/*.patch 2>/dev/null | sha256sum | cut -c1-12)
 if ! built tg_owt "$TG_OWT-$TG_OWT_PATCHES" tg_owt; then
   echo "==> tg_owt $TG_OWT"
-  fetch "$DEPS/tg_owt" https://github.com/desktop-app/tg_owt.git "$TG_OWT"
+  fetch "$DEPS/tg_owt" "$TG_OWT_URL" "$TG_OWT"
+  [[ $(git -C "$DEPS/tg_owt" rev-parse HEAD) == "$TG_OWT" ]]
   git -C "$DEPS/tg_owt" submodule -q update --init --recursive --depth=1
+  python3 /src/tools/build_inputs_lock.py verify-submodules "$DEPS/tg_owt" tg_owt
   for patch in /src/patches/tg_owt/*.patch; do
     [[ -e $patch ]] && git -C "$DEPS/tg_owt" apply "$patch"
   done
-  keep_source tg_owt "$DEPS/tg_owt" https://github.com/desktop-app/tg_owt.git "$TG_OWT"
+  keep_source tg_owt "$DEPS/tg_owt" "$TG_OWT_URL" "$TG_OWT"
   cmake -S "$DEPS/tg_owt" -B "$DEPS/tg_owt/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=$TOOLCHAIN \
     -DCMAKE_INSTALL_PREFIX=$PREFIX -DTG_OWT_DLOPEN_PIPEWIRE=ON -DBUILD_SHARED_LIBS=OFF >/dev/null
   ninja -C "$DEPS/tg_owt/build" -j"$JOBS" >/dev/null
