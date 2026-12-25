@@ -384,7 +384,8 @@ void CallView::updateAudioRoute() {
       + (output ? "\n" + OutputName(*output) : std::string())).c_str());
   if (output && output->kind == OutputKind::Speaker) gtk_widget_add_css_class(_speaker, "active");
   else gtk_widget_remove_css_class(_speaker, "active");
-  if (_backend.active() && output && output->device != _output) {
+  // A port whose sink is still to appear has no device yet.
+  if (_backend.active() && output && !output->device.empty() && output->device != _output) {
     _output = output->device;
     _backend.setOutputDevice(_output);
     if (_tones) _tones->setOutputDevice(_output);
