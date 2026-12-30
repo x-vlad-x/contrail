@@ -213,7 +213,9 @@ including moving from the earlier SSH install to a package (`contrail-migrate-la
 Contrail is developed and tested on the FuriPhone FLX1s with FuriOS 14 (Phosh). Choosing where a call is heard
 needs `pactl` (PulseAudio, or PipeWire's PulseAudio server; the Flatpak carries it); the earpiece and the
 loudspeaker are the ports of FuriOS's PulseAudio Droid sink, or the profiles of an ALSA UCM sound card, as on Linux
-on a Pixel ("HiFi (Earpiece, Mic)" and "HiFi (Mic, Speaker)"). The dark screen at the ear needs a proximity sensor
+on a Pixel ("HiFi (Earpiece, Mic)" and "HiFi (Mic, Speaker)"). A cellular call on such a card ("Voice Call") keeps it:
+Contrail switches nothing until that call is over. If Contrail is killed in a call, the output and volume it changed are
+put back when it starts again. The dark screen at the ear needs a proximity sensor
 behind iio-sensor-proxy (or FuriOS's compatible service). The phone's ringtone comes from feedbackd.
 Full-screen call controls on the lock screen need Wayland layer shell. On FuriOS this is available to the
 native packages, and the Flatpak uses Phosh's lock-screen notification actions.

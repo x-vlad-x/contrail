@@ -5,6 +5,7 @@
 #include <chrono>
 #include <filesystem>
 #include <algorithm>
+#include <cstdlib>
 
 namespace Contrail {
 namespace {
@@ -30,6 +31,12 @@ std::string ProfileVerb(const std::string &profile) {
   return profile.substr(0, profile.find(" ("));
 }
 
+// The card is in a cellular call: UCM's verb for it. ("Voice Call IP" is for calls like ours.)
+bool ModemProfile(const std::string &profile) { return ProfileVerb(profile) == "Voice Call"; }
+
+// The sound server keeps volumes as fractions: the same one may come back a little different.
+bool SameVolume(int a, int b) { return std::abs(a - b) <= 2; }
+
 // A port as a key of the volumes file: UCM's "[Out] Earpiece" has characters a key can't have.
 std::string VolumeKey(const std::string &port) {
   auto result = std::string();
@@ -44,6 +51,7 @@ std::string VolumeKey(const std::string &port) {
 constexpr auto kNormalVolume = 65536;
 constexpr auto kEarpieceVolume = kNormalVolume * 4 / 5;
 constexpr auto kVolumesGroup = "call-volume";
+constexpr auto kRestoreGroup = "call-restore";
 // How long the destructor waits for pactl to put the port and volume back.
 constexpr auto kFinishTimeout = std::chrono::milliseconds(5000);
 
@@ -61,18 +69,101 @@ JsonArray *Array(JsonObject *object, const char *key) {
 
 } // namespace
 
-AudioRoute::AudioRoute(Changed changed, std::string volumesFile)
-    : _cancel(g_cancellable_new()), _changed(std::move(changed)), _volumesFile(std::move(volumesFile)) {
+AudioRoute::AudioRoute(Changed changed, std::string stateFile)
+    : _cancel(g_cancellable_new()), _changed(std::move(changed)), _stateFile(std::move(stateFile)) {
+  load();
+  // Left by a program that ended in a call, or a volume whose port was away: as after a call.
+  if (!_restoreSink.empty() || !_restoreCard.empty() || !_owed.empty()) query();
+}
+
+void AudioRoute::load() {
   auto *settings = g_key_file_new();
-  if (!_volumesFile.empty() && g_key_file_load_from_file(settings, _volumesFile.c_str(), G_KEY_FILE_NONE, nullptr)) {
-    auto **keys = g_key_file_get_keys(settings, kVolumesGroup, nullptr, nullptr);
-    for (auto **key = keys; key && *key; ++key) {
-      const auto volume = g_key_file_get_integer(settings, kVolumesGroup, *key, nullptr);
-      if (volume >= 0) _callVolumes[*key] = volume;
-    }
-    g_strfreev(keys);
+  if (_stateFile.empty() || !g_key_file_load_from_file(settings, _stateFile.c_str(), G_KEY_FILE_NONE, nullptr)) {
+    g_key_file_unref(settings);
+    return;
   }
+  auto **keys = g_key_file_get_keys(settings, kVolumesGroup, nullptr, nullptr);
+  for (auto **key = keys; key && *key; ++key) {
+    const auto volume = g_key_file_get_integer(settings, kVolumesGroup, *key, nullptr);
+    if (volume >= 0) _callVolumes[*key] = volume;
+  }
+  g_strfreev(keys);
+  const auto text = [&](const char *key) {
+    auto *value = g_key_file_get_string(settings, kRestoreGroup, key, nullptr);
+    const auto result = std::string(value ? value : "");
+    g_free(value);
+    return result;
+  };
+  const auto volume = [&](const char *key) {
+    return g_key_file_has_key(settings, kRestoreGroup, key, nullptr)
+        ? g_key_file_get_integer(settings, kRestoreGroup, key, nullptr) : -1;
+  };
+  _restoreCard = text("card");
+  if (!_restoreCard.empty()) {
+    _originalProfile = text("original-profile");
+    _selectedProfile = text("selected-profile");
+    if (_originalProfile.empty() || _selectedProfile.empty()) _restoreCard.clear();
+  } else if (_restoreSink = text("sink"); !_restoreSink.empty()) {
+    _originalPort = text("original-port");
+    _selectedPort = text("selected-port");
+    _originalVolume = volume("original-volume");
+    _appliedVolume = volume("applied-volume");
+    if (_originalPort.empty() || _selectedPort.empty()) _restoreSink.clear();
+  }
+  gsize count = 0, originals = 0, applied = 0;
+  auto **ports = g_key_file_get_string_list(settings, kRestoreGroup, "ports", &count, nullptr);
+  auto *before = g_key_file_get_integer_list(settings, kRestoreGroup, "port-original-volumes", &originals, nullptr);
+  auto *during = g_key_file_get_integer_list(settings, kRestoreGroup, "port-applied-volumes", &applied, nullptr);
+  if (count == originals && count == applied) for (gsize i = 0; i < count; ++i) {
+    if (before[i] >= 0) _owed[ports[i]] = {.original = before[i], .applied = during[i]};
+  }
+  g_strfreev(ports);
+  g_free(before);
+  g_free(during);
+  auto *data = g_key_file_to_data(settings, nullptr, nullptr);
+  _saved = data;
+  g_free(data);
   g_key_file_unref(settings);
+}
+
+void AudioRoute::save() {
+  if (_stateFile.empty()) return;
+  auto *settings = g_key_file_new();
+  for (const auto &[name, volume] : _callVolumes) g_key_file_set_integer(settings, kVolumesGroup, name.c_str(), volume);
+  const auto text = [&](const char *key, const std::string &value) {
+    g_key_file_set_string(settings, kRestoreGroup, key, value.c_str());
+  };
+  if (!_restoreCard.empty()) {
+    text("card", _restoreCard);
+    text("original-profile", _originalProfile);
+    text("selected-profile", _requested.empty() ? _selectedProfile : _requested);
+  } else if (!_restoreSink.empty()) {
+    text("sink", _restoreSink);
+    text("original-port", _originalPort);
+    text("selected-port", _requested.empty() ? _selectedPort : _requested);
+    g_key_file_set_integer(settings, kRestoreGroup, "original-volume", _originalVolume);
+    g_key_file_set_integer(settings, kRestoreGroup, "applied-volume", _appliedVolume);
+  }
+  if (!_owed.empty()) {
+    std::vector<const char *> ports;
+    std::vector<int> before, during;
+    for (const auto &[id, owed] : _owed) {
+      ports.push_back(id.c_str());
+      before.push_back(owed.original);
+      during.push_back(owed.applied);
+    }
+    g_key_file_set_string_list(settings, kRestoreGroup, "ports", ports.data(), ports.size());
+    g_key_file_set_integer_list(settings, kRestoreGroup, "port-original-volumes", before.data(), before.size());
+    g_key_file_set_integer_list(settings, kRestoreGroup, "port-applied-volumes", during.data(), during.size());
+  }
+  auto *data = g_key_file_to_data(settings, nullptr, nullptr);
+  g_key_file_unref(settings);
+  if (_saved != data) {
+    const auto directory = std::filesystem::path(_stateFile).parent_path().string();
+    g_mkdir_with_parents(directory.c_str(), 0700);
+    if (g_file_set_contents(_stateFile.c_str(), data, -1, nullptr)) _saved = data;
+  }
+  g_free(data);
 }
 
 AudioRoute::~AudioRoute() {
@@ -139,6 +230,8 @@ void AudioRoute::begin(bool video) {
   _active = true;
   _video = video;
   _currentId.clear();
+  _resumeId.clear();
+  _modem = false;
   _knownDefaultGroup.clear();
   _outputs.clear();
   startMonitor();
@@ -169,9 +262,12 @@ void AudioRoute::readEvent() {
           auto *self = pending->first;
           if (line && self->_events == G_DATA_INPUT_STREAM(source)) {
             const auto text = std::string(line);
-            if (self->_active && (text.find("sink #") != std::string::npos
-                || text.find("server") != std::string::npos || text.find("card #") != std::string::npos)) self->query();
+            if (text.find("sink #") != std::string::npos || text.find("server") != std::string::npos
+                || text.find("card #") != std::string::npos) self->query();
             self->readEvent();
+          } else if (!line && self->_events == G_DATA_INPUT_STREAM(source)) {
+            // The sound server is gone; the next call starts another.
+            self->stopMonitor();
           }
         }
         g_free(line);
@@ -182,6 +278,12 @@ void AudioRoute::stopMonitor() {
   if (_monitor) g_subprocess_force_exit(_monitor);
   g_clear_object(&_events);
   g_clear_object(&_monitor);
+}
+
+// Outside a call only while something waits to be put back.
+void AudioRoute::updateMonitor() {
+  if (_active || !_restoreCard.empty() || !_owed.empty()) startMonitor();
+  else stopMonitor();
 }
 
 void AudioRoute::query() {
@@ -354,6 +456,7 @@ const AudioRoute::Output *AudioRoute::preferred() const {
 
 // A card that has the earpiece and the loudspeaker in different profiles of the verb it is in now.
 void AudioRoute::addCardOutputs(const Card &card) {
+  if (ModemProfile(card.activeProfile)) return;
   const auto verb = ProfileVerb(card.activeProfile);
   const auto profileFor = [&](const CardPort &port) {
     const Profile *best = nullptr;
@@ -451,21 +554,20 @@ void AudioRoute::queried() {
   }
 
   if (!_active) {
-    // After the call. A call starting meanwhile queries after these commands and starts from the result.
-    if (_restoreCard.empty()) restore();
-    else restoreProfile();
-    _restoreSink.clear();
-    _originalPort.clear();
-    _selectedPort.clear();
-    _restoreCard.clear();
-    _originalProfile.clear();
-    _selectedProfile.clear();
-    _originalVolume = _appliedVolume = -1;
+    finish();
     notify();
     return;
   }
+  const auto modem = std::any_of(_cards.begin(), _cards.end(), [](const Card &card) {
+    return ModemProfile(card.activeProfile);
+  });
+  if (modem && !_modem) _resumeId = _currentId;
+  _modem = modem;
+  followProfile();
   settleProfile();
   trackVolume();
+  returnVolumes();
+  save();
 
   // During the call: follow the system to a newly connected device, as the phone apps do. The default sink
   // that a changed profile brings is the same device.
@@ -474,7 +576,9 @@ void AudioRoute::queried() {
   if (!group.empty()) _knownDefaultGroup = group;
   const Output *target = find(_currentId);
   if (!target || defaultChanged) {
-    target = preferred();
+    target = modem ? nullptr : find(_resumeId);
+    if (target) _resumeId.clear();
+    else target = preferred();
   } else if (!previous.empty()) {
     for (const auto &output : _outputs) {
       if (std::find(previous.begin(), previous.end(), output.id) == previous.end() && (output.kind == Kind::Headphones || output.kind == Kind::Bluetooth)) {
@@ -486,43 +590,115 @@ void AudioRoute::queried() {
   else notify();
 }
 
-// Puts the phone's port and volume back, unless the port was changed by someone else since.
-void AudioRoute::restore() {
-  const auto target = _restoreSink.empty() ? nullptr : sink(_restoreSink);
-  if (target) {
-    const auto name = target->name;
-    const auto ours = target->activePort == _selectedPort;
-    if (ours) trackVolume();
-    if (ours && _selectedPort != _originalPort) {
-      const auto original = _originalPort;
-      run({"set-sink-port", name, original}, [=, this](int code, const std::string &) {
-        if (code == 0) if (const auto target = sink(name)) target->activePort = original;
-      });
+// After the call. A call starting meanwhile queries after these commands and starts from the result.
+void AudioRoute::finish() {
+  // The call's last commands are still to run: these lists are older.
+  if (_profilesPending || _volumesPending) { query(); return; }
+  auto saving = false;
+  if (!_restoreCard.empty()) {
+    trackVolume();
+    _restoreSink.clear();
+    _settledId.clear();
+    _originalVolume = _appliedVolume = -1;
+    // The volume belongs to the port's own sink, so it goes back before the profile.
+    returnVolumes();
+    // In a cellular call the card is left alone; when that ends, it may come back to the profile it had in ours.
+    if (const auto target = card(_restoreCard); target && !ModemProfile(target->activeProfile)) {
+      saving = restoreProfile();
+      _restoreCard.clear();
+      _originalProfile.clear();
+      _selectedProfile.clear();
     }
-    // The volume goes back also after another app moved the port, unless that changed the volume too.
-    if (_originalVolume >= 0 && (ours || target->volume == _appliedVolume)
-        && (target->volume != _originalVolume || _volumesPending)) {
-      setVolume(name, _originalVolume, false);
+  } else {
+    returnVolumes();
+    // Without any sink the sound server isn't there (yet).
+    if (!_restoreSink.empty() && !_sinks.empty()) {
+      saving = restore();
+      _restoreSink.clear();
+      _originalPort.clear();
+      _selectedPort.clear();
+      _originalVolume = _appliedVolume = -1;
     }
   }
+  // Until pactl is done, the file still has what to put back.
+  if (!saving) save();
+  if (!_volumesPending) updateMonitor();
 }
 
-// The same for a card: the volume belongs to the port's own sink, so it goes back before the profile.
-void AudioRoute::restoreProfile() {
+// Puts the phone's port and volume back, unless the port was changed by someone else since. Returns whether
+// the state is saved when that is done.
+bool AudioRoute::restore() {
+  const auto target = sink(_restoreSink);
+  if (!target) return false;
+  const auto name = target->name;
+  const auto ours = target->activePort == _selectedPort;
+  if (ours) trackVolume();
+  // The volume goes back also after another app moved the port, unless that changed the volume too.
+  const auto volume = _originalVolume >= 0 && (ours || target->volume == _appliedVolume)
+      && target->volume != _originalVolume;
+  const auto port = ours && _selectedPort != _originalPort;
+  if (port) {
+    const auto original = _originalPort;
+    run({"set-sink-port", name, original}, [=, this](int code, const std::string &) {
+      if (code != 0) return;
+      if (const auto target = sink(name)) target->activePort = original;
+      if (!volume) save();
+    });
+  }
+  if (volume) setVolume(name, _originalVolume, false, [this](bool ok) { if (ok) save(); });
+  return port || volume;
+}
+
+// The same for a card's profile.
+bool AudioRoute::restoreProfile() {
   const auto target = card(_restoreCard);
-  if (!target) return;
-  if (const auto held = _restoreSink.empty() ? nullptr : sink(_restoreSink); held && _originalVolume >= 0) {
-    trackVolume();
-    if (held->volume != _originalVolume || _volumesPending) setVolume(held->name, _originalVolume, false);
+  if (!target || target->activeProfile != _selectedProfile || _selectedProfile == _originalProfile) return false;
+  run({"set-card-profile", target->name, _originalProfile}, [this](int code, const std::string &) {
+    if (code == 0) save();
+  });
+  return true;
+}
+
+void AudioRoute::returnVolume(const std::string &id, const std::string &sink) {
+  setVolume(sink, _owed[id].original, false, [=, this](bool ok) {
+    if (ok) _owed.erase(id);
+    // A profile still to be restored saves the state itself.
+    if (_active || _queue.empty()) save();
+    if (!_active && !_volumesPending) updateMonitor();
+  });
+}
+
+// The ports the call isn't on any more get their volumes back, each as soon as it has a sink and unless someone
+// else changed the volume. That may be in a cellular call: it would be heard at our call's volume otherwise.
+void AudioRoute::returnVolumes() {
+  if (_volumesPending || _profilesPending) return;
+  std::vector<std::pair<std::string, std::string>> due;
+  for (auto i = _owed.begin(); i != _owed.end();) {
+    auto &[id, owed] = *i;
+    const auto held = std::find_if(_sinks.begin(), _sinks.end(), [&](const Sink &sink) {
+      return !sink.card.empty() && sink.card + '/' + sink.activePort == id;
+    });
+    auto settled = false;
+    if (id == _settledId || held == _sinks.end() || held->volume < 0) {
+      // Not now.
+    } else if (SameVolume(held->volume, owed.applied)) {
+      settled = held->volume == owed.original;
+      if (!settled) due.push_back({id, held->name});
+    } else if (const auto owner = card(held->card); owner && !ModemProfile(owner->activeProfile)) {
+      settled = owed.different == held->volume;
+      owed.different = held->volume;
+    }
+    i = settled ? _owed.erase(i) : std::next(i);
   }
-  if (target->activeProfile == _selectedProfile && _selectedProfile != _originalProfile) {
-    run({"set-card-profile", target->name, _originalProfile}, nullptr);
-  }
+  for (const auto &[id, sink] : due) returnVolume(id, sink);
 }
 
 void AudioRoute::select(const std::string &id) {
   if (!_active) return;
-  if (const auto output = find(id)) apply(*output);
+  if (const auto output = find(id)) {
+    _resumeId = _modem ? id : std::string();
+    apply(*output);
+  }
 }
 
 void AudioRoute::apply(const Output &output) {
@@ -538,7 +714,10 @@ void AudioRoute::apply(const Output &output) {
     const auto name = output.sink;
     const auto port = output.port;
     if (target->activePort != port) {
+      _requested = port;
+      save();
       run({"set-sink-port", name, port}, [=, this](int code, const std::string &) {
+        if (_requested == port) _requested.clear();
         const auto target = sink(name);
         if (code == 0) {
           if (target) target->activePort = port;
@@ -548,6 +727,7 @@ void AudioRoute::apply(const Output &output) {
           const auto actual = find(name + '/' + target->activePort);
           _currentId = actual ? actual->id : std::string();
         }
+        save();
         notify();
       });
     }
@@ -571,14 +751,17 @@ void AudioRoute::applyProfile(const Output &output) {
       _originalProfile = _selectedProfile = target->activeProfile;
     }
     // The port the call leaves gets its volume back while it still has a sink.
-    if (!_restoreSink.empty() && _originalVolume >= 0) setVolume(_restoreSink, _originalVolume, false);
+    if (!_settledId.empty()) returnVolume(_settledId, _restoreSink);
     _restoreSink.clear();
+    _settledId.clear();
     _originalVolume = _appliedVolume = -1;
     const auto name = output.card;
     const auto profile = output.profile;
     ++_profilesPending;
+    _requested = profile;
+    save();
     run({"set-card-profile", name, profile}, [=, this](int code, const std::string &) {
-      --_profilesPending;
+      if (!--_profilesPending) _requested.clear();
       const auto target = card(name);
       if (code == 0) {
         _selectedProfile = profile;
@@ -589,6 +772,7 @@ void AudioRoute::applyProfile(const Output &output) {
           if (target && output.card == name && output.profile == target->activeProfile) _currentId = output.id;
         }
       }
+      save();
       // The port's sink is a new one: its volume is set when it is there (settleProfile).
       if (_active) query();
     });
@@ -602,6 +786,23 @@ void AudioRoute::applyProfile(const Output &output) {
   notify();
 }
 
+// Someone else changed the profile: the route is where the sound is now. The port it was on has no sink any more.
+void AudioRoute::followProfile() {
+  if (_profilesPending) return;
+  if (!_settledId.empty() && !sink(_restoreSink)) {
+    _restoreSink.clear();
+    _settledId.clear();
+    _originalVolume = _appliedVolume = -1;
+  }
+  const auto output = find(_currentId);
+  const auto target = output && !output->card.empty() ? card(output->card) : nullptr;
+  if (!target || target->activeProfile == output->profile) return;
+  for (const auto &other : _outputs) if (other.card == target->name && other.profile == target->activeProfile) {
+    _currentId = other.id;
+    return;
+  }
+}
+
 // Gives the current port of a card the call's volume, once its sink has appeared.
 void AudioRoute::settleProfile() {
   const auto output = find(_currentId);
@@ -609,22 +810,30 @@ void AudioRoute::settleProfile() {
   const auto target = sink(output->sink);
   if (!target || target->volume < 0) return;
   _restoreSink = target->name;
-  _originalVolume = target->volume;
+  _settledId = output->id;
+  auto &owed = _owed[output->id];
+  // Still at an earlier call's volume: what was there before that one goes back.
+  if (owed.original < 0 || !SameVolume(target->volume, owed.applied)) owed.original = target->volume;
   const auto saved = _callVolumes.find(VolumeKey(output->port));
   const auto volume = saved != _callVolumes.end() ? saved->second
       : output->kind == Kind::Earpiece ? kEarpieceVolume
       : target->volume;
+  owed.applied = volume;
+  owed.different = -1;
+  save();
   if (volume != target->volume) setVolume(target->name, volume);
   else _appliedVolume = volume;
 }
 
-void AudioRoute::setVolume(const std::string &name, int volume, bool call) {
+void AudioRoute::setVolume(const std::string &name, int volume, bool call, std::function<void(bool)> done) {
   ++_volumesPending;
   run({"set-sink-volume", name, std::to_string(volume)}, [=, this](int code, const std::string &) {
     --_volumesPending;
-    if (code != 0) return;
-    if (const auto target = sink(name)) target->volume = volume;
-    if (call) _appliedVolume = volume;
+    if (code == 0) {
+      if (const auto target = sink(name)) target->volume = volume;
+      if (call && name == _restoreSink) { _appliedVolume = volume; save(); }
+    }
+    if (done) done(code == 0);
   });
 }
 
@@ -636,25 +845,16 @@ void AudioRoute::trackVolume() {
       || target->volume < 0 || target->volume == _appliedVolume) {
     return;
   }
-  if (_appliedVolume >= 0) rememberVolume(output->port, target->volume);
+  if (_appliedVolume >= 0) _callVolumes[VolumeKey(output->port)] = target->volume;
   _appliedVolume = target->volume;
-}
-
-void AudioRoute::rememberVolume(const std::string &port, int volume) {
-  _callVolumes[VolumeKey(port)] = volume;
-  if (_volumesFile.empty()) return;
-  auto *settings = g_key_file_new();
-  for (const auto &[name, saved] : _callVolumes) g_key_file_set_integer(settings, kVolumesGroup, name.c_str(), saved);
-  const auto directory = std::filesystem::path(_volumesFile).parent_path().string();
-  g_mkdir_with_parents(directory.c_str(), 0700);
-  g_key_file_save_to_file(settings, _volumesFile.c_str(), nullptr);
-  g_key_file_unref(settings);
+  if (const auto owed = _owed.find(_settledId); owed != _owed.end()) owed->second.applied = target->volume;
 }
 
 void AudioRoute::end() {
   _active = false;
+  _resumeId.clear();
   stopMonitor();
-  if (!_restoreSink.empty() || !_restoreCard.empty()) query();
+  if (!_restoreSink.empty() || !_restoreCard.empty() || !_owed.empty()) query();
 }
 
 } // namespace Contrail

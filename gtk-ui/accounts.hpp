@@ -20,6 +20,7 @@ namespace Contrail {
 
 class Accounts;
 struct AccountContext;
+class AudioRoute;
 class CallBackend;
 class CallView;
 class LiveLocations;
@@ -140,6 +141,9 @@ class Accounts final {
 
   MainWindow &_window;
   const std::string _language;
+  // Where calls are heard, one for every account's: from the start on, to put back what a call left behind when
+  // the program ended in it. Outlives the accounts' call windows, which end their call on it.
+  std::unique_ptr<AudioRoute> _audio;
   std::vector<std::unique_ptr<Account>> _accounts;
   Account *_active = nullptr;
   int _previousSlot = 0;  // The account shown before the active one: where a given-up sign-in leads back.
