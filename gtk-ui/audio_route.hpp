@@ -84,7 +84,7 @@ private:
     std::vector<CardPort> ports;   // The available ones.
   };
   // The volume of a card's port before the call. The port has a sink only in some profiles: when someone else
-  // changes the profile, the volume goes back once the port is there again.
+  // changes the profile, the volume goes back once the port is there again outside a cellular call.
   struct Owed {
     int original = -1;
     int applied = -1;    // The call's: with another volume the port was changed by someone since.

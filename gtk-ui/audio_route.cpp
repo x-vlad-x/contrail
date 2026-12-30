@@ -669,7 +669,7 @@ void AudioRoute::returnVolume(const std::string &id, const std::string &sink) {
 }
 
 // The ports the call isn't on any more get their volumes back, each as soon as it has a sink and unless someone
-// else changed the volume. That may be in a cellular call: it would be heard at our call's volume otherwise.
+// else changed the volume. Not in a cellular call: its volume is the phone's to set (callaudiod), on the same port.
 void AudioRoute::returnVolumes() {
   if (_volumesPending || _profilesPending) return;
   std::vector<std::pair<std::string, std::string>> due;
@@ -678,13 +678,14 @@ void AudioRoute::returnVolumes() {
     const auto held = std::find_if(_sinks.begin(), _sinks.end(), [&](const Sink &sink) {
       return !sink.card.empty() && sink.card + '/' + sink.activePort == id;
     });
+    const auto owner = held == _sinks.end() ? nullptr : card(held->card);
     auto settled = false;
-    if (id == _settledId || held == _sinks.end() || held->volume < 0) {
+    if (id == _settledId || !owner || held->volume < 0) {
       // Not now.
     } else if (SameVolume(held->volume, owed.applied)) {
       settled = held->volume == owed.original;
-      if (!settled) due.push_back({id, held->name});
-    } else if (const auto owner = card(held->card); owner && !ModemProfile(owner->activeProfile)) {
+      if (!settled && !ModemProfile(owner->activeProfile)) due.push_back({id, held->name});
+    } else {
       settled = owed.different == held->volume;
       owed.different = held->volume;
     }

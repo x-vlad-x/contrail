@@ -123,7 +123,9 @@ else:
     if args[0] == 'set-card-profile' and args[1] == 'alsa_card.phone':
         state['profile'] = args[2]
         open(root + '/profiles', 'a').write(args[2] + '\n')
-    elif args[0] == 'set-sink-volume' and args[1] == name: state[port] = int(args[2])
+    elif args[0] == 'set-sink-volume' and args[1] == name:
+        state[port] = int(args[2])
+        open(root + '/volume-log', 'a').write(name + '\n')
     else: sys.exit(1)
     json.dump(state, open(path + '.new', 'w'))
     os.replace(path + '.new', path)
@@ -237,7 +239,7 @@ else:
     Wait([&] { return at(route, Kind::Earpiece) && has("\"Earpiece\": 30000"); });
     WaitMonitor(directory);
     outside("Voice Call (Earpiece, Mic)");
-    Wait([&] { return at(route, Kind::Other) && has("\"Earpiece\": 20000"); });
+    Wait([&] { return at(route, Kind::Other); });
     g_assert_cmpuint(route.outputs().size(), ==, 1);
     route.select("alsa_card.phone/[Out] Speaker");
     outside("Voice Call (Mic, Speaker)");
@@ -257,6 +259,23 @@ else:
     route.end();
     Wait([&] { return idle(route); });
     g_assert_true(has("HiFi (Mic, Speaker)") && has("\"Speaker\": 37483") && has("\"Earpiece\": 20000"));
+    g_assert_true(Read(directory + "/volume-log").find("Voice_Call") == std::string::npos);
+  }
+  // The phone gives the cellular call a volume of its own: that is what the earpiece has after ours.
+  reset(initial);
+  {
+    AudioRoute route([] {}, volumes);
+    route.begin(false);
+    Wait([&] { return at(route, Kind::Earpiece) && has("\"Earpiece\": 30000"); });
+    WaitMonitor(directory);
+    outside("Voice Call (Earpiece, Mic)");
+    Wait([&] { return at(route, Kind::Other); });
+    pactl("set-sink-volume", "alsa_output.phone.Voice_Call__Earpiece__sink", "45000");
+    outside("HiFi (Mic, Speaker)");
+    Wait([&] { return at(route, Kind::Earpiece) && has("\"Earpiece\": 30000"); });
+    route.end();
+    Wait([&] { return idle(route); });
+    g_assert_true(has("HiFi (Mic, Speaker)") && has("\"Earpiece\": 45000"));
   }
   // Ours starts and ends in a cellular call on the loudspeaker.
   reset(R"json({"profile": "Voice Call (Mic, Speaker)", "Speaker": 37483, "Earpiece": 20000, "bluetooth": false})json");
@@ -288,6 +307,7 @@ else:
   }
   // Someone else moves the sound to the loudspeaker: the route shows it, and one press goes back to the earpiece.
   reset(initial);
+  g_unlink((directory + "/volume-log").c_str());
   {
     AudioRoute route([] {}, volumes);
     route.begin(false);
@@ -303,11 +323,16 @@ else:
     route.end();
     WaitMonitor(directory);
     Wait([&] { return !route.busy() && has("\"Speaker\": 37483"); });
-    // The earpiece has no sink to set the volume of: it waits for one.
+    // The earpiece has no sink to set the volume of: it waits for one outside a cellular call.
     g_assert_true(has("\"Earpiece\": 30000") && has("HiFi (Mic, Speaker)"));
     outside("Voice Call (Earpiece, Mic)");
+    Wait([&] { return route.busy(); });
+    Wait([&] { return !route.busy(); });
+    g_assert_true(has("\"Earpiece\": 30000") && has("Voice Call (Earpiece, Mic)"));
+    outside("HiFi (Earpiece, Mic)");
     Wait([&] { return has("\"Earpiece\": 20000") && idle(route); });
-    g_assert_true(has("Voice Call (Earpiece, Mic)"));
+    g_assert_true(has("HiFi (Earpiece, Mic)"));
+    g_assert_true(Read(directory + "/volume-log").find("Voice_Call") == std::string::npos);
   }
   // The same after a restart, unless the volume was changed in the meantime.
   for (const auto changed : {false, true}) {
