@@ -14,7 +14,7 @@ namespace Contrail {
 
 class CallView final {
  public:
-  CallView(MainWindow &window, Td::Store &store, CallBackend &backend);
+  CallView(MainWindow &window, Td::Store &store, CallBackend &backend, AudioRoute &audio);
   ~CallView();
   void start(Td::UserId user, bool video = false);
   void present();
@@ -62,7 +62,7 @@ class CallView final {
   GtkWidget *_speaker = nullptr;
   GtkWidget *_localFrame = nullptr;
   GtkWidget *_shield = nullptr;
-  AudioRoute _audio;
+  AudioRoute &_audio;  // Every account's: a call of any of them takes it.
   Proximity _proximity;
   CallNotification _notification;
   Ringer _ringer;

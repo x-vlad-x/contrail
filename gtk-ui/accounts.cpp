@@ -2,6 +2,7 @@
 
 #include "account_context.hpp"
 #include "app.hpp"
+#include "audio_route.hpp"
 #include "calls.hpp"
 #include "contrail_version.h"
 #include "live_location.hpp"
@@ -113,7 +114,7 @@ void Account::databaseFailed(Td::DatabaseError error) {
 }
 
 CallView &Account::callView() {
-  if (!_call) _call = std::make_unique<CallView>(_owner.window(), *_store, *_callBackend);
+  if (!_call) _call = std::make_unique<CallView>(_owner.window(), *_store, *_callBackend, *_owner._audio);
   return *_call;
 }
 
@@ -171,7 +172,9 @@ void Account::cacheDisplay() {
 
 // --- Accounts ----------------------------------------------------------------------
 
-Accounts::Accounts(MainWindow &window, std::string language) : _window(window), _language(std::move(language)) {
+Accounts::Accounts(MainWindow &window, std::string language)
+    : _window(window), _language(std::move(language))
+    , _audio(std::make_unique<AudioRoute>(nullptr, Td::DataDirectory() + "/call-volumes.ini")) {
   _window.setAccounts(this);
   for (const auto slot : AccountSlots()) start(slot);
   activate(*bySlot(ActiveAccountSlot()));

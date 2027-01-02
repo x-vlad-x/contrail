@@ -65,11 +65,11 @@ std::vector<Calls::Camera> Cameras() {
 }
 } // namespace
 
-CallView::CallView(MainWindow &window, Td::Store &store, CallBackend &backend)
+CallView::CallView(MainWindow &window, Td::Store &store, CallBackend &backend, AudioRoute &audio)
     : _parent(window), _store(store)
     , _backend(backend)
     , _tones(Calls::MakeTonePlayer())
-    , _audio([this] { updateAudioRoute(); }, Td::DataDirectory() + "/call-volumes.ini")
+    , _audio(audio)
     , _proximity([this](bool near) { setProximityShield(near); })
     , _notification({.accept = [this] { _backend.accept(); }, .decline = [this] { _backend.hangup(); },
           .hangup = [this] { _backend.hangup(); }, .open = [this] { _parent.present(); present(); }})
@@ -207,6 +207,7 @@ CallView::~CallView() {
   _notification.close();
   _lockScreen.hide();
   if (_timer) g_source_remove(_timer);
+  if (_audioStarted) _audio.end();
   _signals.clear();
   gtk_window_destroy(GTK_WINDOW(_window));
   g_object_unref(_window);
@@ -308,7 +309,11 @@ void CallView::refresh() {
   _idle.set(active && !finishing);
   updateTone();
   if (incoming && (_systemRinger || !_tones)) _ringer.start(); else _ringer.stop();
-  if (!incoming && !finishing && !_audioStarted) { _audioStarted = true; _audio.begin(call.video); }
+  if (!incoming && !finishing && !_audioStarted) {
+    _audioStarted = true;
+    _audio.setChanged([this, token = _lifetime.token()] { if (!token.expired()) updateAudioRoute(); });
+    _audio.begin(call.video);
+  }
   if (finishing) {
     stopVideo();
     _proximity.setEnabled(false);
@@ -384,7 +389,8 @@ void CallView::updateAudioRoute() {
       + (output ? "\n" + OutputName(*output) : std::string())).c_str());
   if (output && output->kind == OutputKind::Speaker) gtk_widget_add_css_class(_speaker, "active");
   else gtk_widget_remove_css_class(_speaker, "active");
-  if (_backend.active() && output && output->device != _output) {
+  // A port whose sink is still to appear has no device yet.
+  if (_backend.active() && output && !output->device.empty() && output->device != _output) {
     _output = output->device;
     _backend.setOutputDevice(_output);
     if (_tones) _tones->setOutputDevice(_output);
